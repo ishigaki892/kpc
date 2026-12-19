@@ -35,6 +35,8 @@ pub enum Reached {
 /// 字句解析から意味検査までを通した結果（`kpc build` と言語サーバーが共有する。LSP 4.2）。
 pub struct Front {
     pub tokens: Vec<Token>,
+    /// コメントの位置（ソースの順）。
+    pub comments: Vec<kpc_base::Span>,
     pub ast: Ast,
     /// 診断が上限を超えて構文解析を打ち切ったか。
     pub truncated: bool,
@@ -53,11 +55,12 @@ pub fn front(
     strs: &mut StrTable,
     sink: &mut DiagnosticSink,
 ) -> Front {
-    let tokens = kpc_syntax::lex(text, interner, strs, sink);
+    let (tokens, comments) = kpc_syntax::lex_with_comments(text, interner, strs, sink);
     let parsed = kpc_syntax::parse(text, tokens.clone(), interner, sink);
     if sink.has_errors() {
         return Front {
             tokens,
+            comments,
             ast: parsed.ast,
             truncated: parsed.truncated,
             hir: None,
@@ -73,6 +76,7 @@ pub fn front(
     };
     Front {
         tokens,
+        comments,
         ast: parsed.ast,
         truncated: parsed.truncated,
         hir: Some(a.hir),

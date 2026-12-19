@@ -1,0 +1,33 @@
+---
+source: crates/kpc_lsp/tests/syntax.rs
+expression: "decode(text, &toks.data)"
+---
+0:0 3 keyword mod
+0:4 1 number 7
+1:0 6 keyword sample
+1:7 3 string """
+2:0 3 string """
+2:4 2 operator ->
+2:7 3 string """
+3:0 3 string """
+4:0 4 keyword read
+4:8 4 type int1
+4:17 4 type line
+5:0 6 label 'outer
+5:8 3 keyword for
+5:14 2 keyword in
+5:17 1 number 0
+5:18 2 operator ..
+6:6 1 operator =
+6:8 2 string f"
+6:13 1 string あ
+6:14 1 string "
+6:16 1 operator +
+6:18 4 string """a
+7:0 5 string bc"""
+8:4 5 keyword break
+8:10 6 label 'outer
+10:0 3 keyword gen
+10:12 3 number 1.5
+10:17 3 string 'c'
+10:22 4 keyword true

@@ -182,3 +182,7 @@ LSP 詳細設計書（`docs/design/lsp.md`）に書いていない細部を、�
 4. **時間切れ（4.5）**：解析スレッドが「始めた」と知らせた時刻から数える。時間切れなら新しい解析スレッドを作り、捨てたスレッドの列に積んであった依頼（ほかの文書を含む）を積み直す
 5. **再現用の本文**：パニック・時間切れのとき、本文を OS の一時ディレクトリの `kpc-lsp/crash-<プロセス番号>-<通し番号>.kp` に書き、その場所を `window/logMessage` に書く
 6. **解析時間（11 章の 5）**：開発機（Apple Silicon）で、`tests/programs` の大きいファイル（`run/structs.kp` 121 行、`syntax/all_constructs.kp` 161 行）は、プロセスの起動から C++ の出力までを含めて 1 回 4〜9 ms（release と debug）。待ち時間 150 ms・時間切れ 10 秒の仮置きのままで十分と見ている
+7. **保留のリクエスト（4.4）**：解析が今の版に追いついていないときに来たリクエストは、その版のスナップショットができたら答える。待っている間に版が進めば `ContentModified`（-32801）、`$/cancelRequest` なら `RequestCancelled`（-32800）、その版の解析がパニック・時間切れなら `RequestFailed`（-32803）で答える。開いていない文書へのリクエストは `InvalidParams`
+8. **アウトライン（7.6）**：`detail` は関数なら名前の後ろから本体の `{` の前までの綴り（空白はまとめる。`memo fn` は頭に `memo`）、フィールドと `const` は型の綴り。演算子のメソッドは名前を `+` などにし、名前の範囲は定義の頭の空の範囲。`sample` は「sample 1」「sample 2」と書いた順に番号を付ける。種類は関数 `Function`、メソッド `Method`、構造体 `Struct`、フィールド `Field`、`impl` `Class`、列挙型 `Enum`、列挙子 `EnumMember`、定数 `Constant`、`testcases` `Namespace`、`gen`・`brute` `Module`、`sample` `Event`。最上位の変数はまだ足していない（10 章の 4 で索引と一緒に足す）
+9. **折り畳み（7.7）**：`{ }` の閉じ括弧が行頭（空白の後）にあれば、その行は畳まずに残す（`end_line` を 1 つ手前にする）。`sample` は `Region`、コメントは `Comment`。行の途中から始まる `//` は、続いた `//` の列に入れない
+10. **セマンティックトークンの字句の部分（7.8）**：型名の予約語は `type`、ほかの予約語（`true`・`false`・`self` を含む）は `keyword`、数は `number`、文字・文字列・f 文字列の文字の部分は `string`、括弧・`,`・`;`・`:`・`::`・`.`・`@` 以外の記号は `operator`。文脈キーワードは `gen`・`brute`・`sample`・`mod` を `keyword`、`read` の `int1`・`line` を `type` にする（`directed`・`undirected` は名前解決の結果で決まるので、10 章の 4 で名前と一緒に扱う）

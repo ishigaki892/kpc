@@ -432,3 +432,23 @@ fn never_panics_on_odd_input() {
         let _ = run_bytes(src);
     }
 }
+
+/// コメントの位置の列（言語サーバーが使う。LSP 8 章）。
+#[test]
+fn comment_spans() {
+    let src = b"x = 1 // a\n/* b\n /* c */ */ y = 2\n\"// not\" // d";
+    let mut interner = kpc_syntax::new_interner();
+    let mut strs = kpc_base::StrTable::new();
+    let mut sink = kpc_base::DiagnosticSink::new();
+    let (toks, comments) = kpc_syntax::lex_with_comments(src, &mut interner, &mut strs, &mut sink);
+    let got: Vec<&str> = comments
+        .iter()
+        .map(|s| std::str::from_utf8(&src[s.lo as usize..s.hi as usize]).unwrap())
+        .collect();
+    assert_eq!(got, vec!["// a", "/* b\n /* c */ */", "// d"]);
+    // トークン列は lex と同じ
+    let mut i2 = kpc_syntax::new_interner();
+    let mut s2 = kpc_base::StrTable::new();
+    let mut k2 = kpc_base::DiagnosticSink::new();
+    assert_eq!(toks, kpc_syntax::lex(src, &mut i2, &mut s2, &mut k2));
+}

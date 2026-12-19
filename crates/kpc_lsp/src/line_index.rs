@@ -124,6 +124,14 @@ impl LineIndex {
         n
     }
 
+    /// 行の長さ（改行の文字を含まない。コード単位）。
+    pub fn line_len(&self, line: u32) -> u32 {
+        match self.lines.get(line as usize) {
+            Some(l) => self.units(l, l.end),
+            None => 0,
+        }
+    }
+
     /// バイト位置を LSP の位置にする。改行の文字を指す位置はその行の末尾にする。
     pub fn position(&self, byte: u32) -> Position {
         let byte = byte.min(self.text.len() as u32);

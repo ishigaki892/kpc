@@ -1,0 +1,12 @@
+---
+source: crates/kpc_lsp/tests/syntax.rs
+expression: "out.join(\"\\n\")"
+---
+b
+b[1]
+a + b[1]
+(a + b[1])
+(a + b[1]) * 2
+x = (a + b[1]) * 2
+{⏎    x = (a + b[1]) * 2⏎}
+fn f(a) {⏎    x = (a + b[1]) * 2⏎}

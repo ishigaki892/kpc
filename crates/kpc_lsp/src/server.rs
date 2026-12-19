@@ -6,6 +6,7 @@
 
 use crate::analysis::{self, Snapshot};
 use crate::line_index::{Encoding, LineIndex};
+use crate::requests::{self, ClientCaps};
 use crossbeam_channel::{Receiver, Sender, never, select};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types as lt;
@@ -66,7 +67,8 @@ pub fn serve(conn: Connection, cfg: Config) -> Result<(), Error> {
     } else {
         Encoding::Utf16
     };
-    let caps = lt::ServerCapabilities {
+    let client = ClientCaps::from_init(&init);
+    let mut caps = lt::ServerCapabilities {
         position_encoding: Some(if utf8 {
             lt::PositionEncodingKind::UTF8
         } else {
@@ -81,6 +83,7 @@ pub fn serve(conn: Connection, cfg: Config) -> Result<(), Error> {
         )),
         ..Default::default()
     };
+    requests::capabilities(&mut caps);
     let result = lt::InitializeResult {
         capabilities: caps,
         server_info: Some(lt::ServerInfo {
@@ -89,7 +92,7 @@ pub fn serve(conn: Connection, cfg: Config) -> Result<(), Error> {
         }),
     };
     conn.initialize_finish(id, serde_json::to_value(result)?)?;
-    Server::new(conn, cfg, enc).main_loop()
+    Server::new(conn, cfg, enc, client).main_loop()
 }
 
 /// 開いている文書（LSP 4.1）。
@@ -187,10 +190,27 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
+/// 解析の終わりを待つリクエスト（4.4）。
+struct Pending {
+    id: lsp_server::RequestId,
+    method: String,
+    params: serde_json::Value,
+    key: String,
+    /// リクエストを受けた時の版。
+    version: i32,
+}
+
+/// LSP のエラーコード（lsp-server の ErrorCode に無いもの）。
+const CONTENT_MODIFIED: i32 = -32801;
+const REQUEST_CANCELLED: i32 = -32800;
+const REQUEST_FAILED: i32 = -32803;
+
 struct Server {
     conn: Connection,
     cfg: Config,
     enc: Encoding,
+    client: ClientCaps,
+    pending: Vec<Pending>,
     docs: BTreeMap<String, Doc>,
     /// 文書ごとの最新の版（解析スレッドが古い依頼を飛ばすのに使う）。
     latest: Arc<Mutex<HashMap<String, i32>>>,
@@ -200,13 +220,15 @@ struct Server {
 }
 
 impl Server {
-    fn new(conn: Connection, cfg: Config, enc: Encoding) -> Server {
+    fn new(conn: Connection, cfg: Config, enc: Encoding, client: ClientCaps) -> Server {
         let latest = Arc::new(Mutex::new(HashMap::new()));
         let worker = spawn_worker(&cfg, enc, latest.clone());
         Server {
             conn,
             cfg,
             enc,
+            client,
+            pending: Vec::new(),
             docs: BTreeMap::new(),
             latest,
             worker,
@@ -299,16 +321,101 @@ impl Server {
             self.send(Message::Response(Response::new_ok(req.id, ())));
             return;
         }
+        if !requests::known(&req.method) {
+            self.send(Message::Response(Response::new_err(
+                req.id,
+                ErrorCode::MethodNotFound as i32,
+                format!("知らないリクエスト: {}", req.method),
+            )));
+            return;
+        }
+        let Some(key) = requests::doc_uri(&req.params) else {
+            self.fail(
+                req.id,
+                ErrorCode::InvalidParams as i32,
+                "textDocument が無い",
+            );
+            return;
+        };
+        let Some(doc) = self.docs.get(&key) else {
+            self.fail(req.id, ErrorCode::InvalidParams as i32, "開いていない文書");
+            return;
+        };
+        let p = Pending {
+            id: req.id,
+            method: req.method,
+            params: req.params,
+            key,
+            version: doc.version,
+        };
+        match &doc.snapshot {
+            Some(snap) if snap.version == doc.version => {
+                let snap = snap.clone();
+                self.reply(p, &snap);
+            }
+            _ => self.pending.push(p),
+        }
+    }
+
+    fn fail(&self, id: lsp_server::RequestId, code: i32, msg: &str) {
         self.send(Message::Response(Response::new_err(
-            req.id,
-            ErrorCode::MethodNotFound as i32,
-            format!("知らないリクエスト: {}", req.method),
+            id,
+            code,
+            msg.to_string(),
         )));
+    }
+
+    /// スナップショットから答える。パニックしたら `RequestFailed`（4.5）。
+    fn reply(&mut self, p: Pending, snap: &Snapshot) {
+        let client = self.client;
+        let method = p.method.clone();
+        let params = p.params;
+        let r = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            requests::answer(&method, params, snap, client)
+        }));
+        let resp = match r {
+            Ok(Ok(v)) => Response::new_ok(p.id, v),
+            Ok(Err((code, msg))) => Response::new_err(p.id, code, msg),
+            Err(e) => {
+                let msg = panic_message(e);
+                let text = Some(snap.index.text().to_vec());
+                self.report_bug(
+                    &p.key,
+                    p.version,
+                    &format!("{method} の応答中に止まった"),
+                    &msg,
+                    text,
+                );
+                Response::new_err(p.id, REQUEST_FAILED, format!("変換器のバグ: {msg}"))
+            }
+        };
+        self.send(Message::Response(resp));
+    }
+
+    /// 文書 `key` の保留のうち、`pred` に当たるものを取り出す。
+    fn take_pending(&mut self, pred: impl Fn(&Pending) -> bool) -> Vec<Pending> {
+        let (hit, rest): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|p| pred(p));
+        self.pending = rest;
+        hit
     }
 
     fn on_notification(&mut self, n: Notification) {
         use lt::notification::{DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument};
         match n.method.as_str() {
+            "$/cancelRequest" => {
+                let Ok(p) = serde_json::from_value::<lt::CancelParams>(n.params) else {
+                    return;
+                };
+                let id: lsp_server::RequestId = match p.id {
+                    lt::NumberOrString::Number(n) => n.into(),
+                    lt::NumberOrString::String(s) => s.into(),
+                };
+                for p in self.take_pending(|q| q.id == id) {
+                    self.fail(p.id, REQUEST_CANCELLED, "取り消された");
+                }
+            }
             DidOpenTextDocument::METHOD => {
                 let Ok(p) = serde_json::from_value::<lt::DidOpenTextDocumentParams>(n.params)
                 else {
@@ -354,7 +461,12 @@ impl Server {
                 doc.version = p.text_document.version;
                 doc.due = Some(Instant::now() + self.cfg.debounce);
                 doc.stuck = None;
-                self.latest.lock().unwrap().insert(key, doc.version);
+                let v = doc.version;
+                self.latest.lock().unwrap().insert(key.clone(), v);
+                // 古い版で受けたリクエストは答えても位置がずれるので ContentModified にする。
+                for p in self.take_pending(|q| q.key == key && q.version < v) {
+                    self.fail(p.id, CONTENT_MODIFIED, "文書が変わった");
+                }
             }
             DidCloseTextDocument::METHOD => {
                 let Ok(p) = serde_json::from_value::<lt::DidCloseTextDocumentParams>(n.params)
@@ -364,6 +476,9 @@ impl Server {
                 let key = p.text_document.uri.as_str().to_string();
                 self.docs.remove(&key);
                 self.latest.lock().unwrap().remove(&key);
+                for p in self.take_pending(|q| q.key == key) {
+                    self.fail(p.id, CONTENT_MODIFIED, "文書が閉じられた");
+                }
                 self.notify::<lt::notification::PublishDiagnostics>(lt::PublishDiagnosticsParams {
                     uri: p.text_document.uri,
                     diagnostics: Vec::new(),
@@ -411,6 +526,9 @@ impl Server {
                     Err(msg) => {
                         let text = self.docs.get(&key).map(|d| d.text.clone());
                         self.report_bug(&key, version, "解析中に止まった", &msg, text);
+                        for p in self.take_pending(|q| q.key == key && q.version == version) {
+                            self.fail(p.id, REQUEST_FAILED, "変換器のバグで解析できなかった");
+                        }
                     }
                 }
             }
@@ -430,6 +548,13 @@ impl Server {
         }
         let snap: Arc<Snapshot> = Arc::from(snap);
         doc.snapshot = Some(snap.clone());
+        let v = snap.version;
+        for p in self.take_pending(|q| q.key == key && q.version == v) {
+            self.reply(p, &snap);
+        }
+        let Some(doc) = self.docs.get(key) else {
+            return;
+        };
         // 古い版の診断は送らない（4.4）。
         if snap.version != doc.version {
             return;
@@ -504,6 +629,9 @@ impl Server {
             && d.version == version
         {
             d.stuck = Some(version);
+        }
+        for p in self.take_pending(|q| q.key == key && q.version == version) {
+            self.fail(p.id, REQUEST_FAILED, "変換器のバグで解析が終わらなかった");
         }
         self.worker = spawn_worker(&self.cfg, self.enc, self.latest.clone());
         // 捨てたスレッドの列に積んであった依頼を積み直す。

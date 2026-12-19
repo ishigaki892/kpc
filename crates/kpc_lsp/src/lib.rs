@@ -5,6 +5,8 @@
 
 pub mod analysis;
 pub mod line_index;
+pub mod requests;
 pub mod server;
 
 pub use server::{Config, run_stdio, serve};
+pub mod syntax;

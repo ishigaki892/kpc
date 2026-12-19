@@ -1,0 +1,7 @@
+---
+source: crates/kpc_lsp/tests/syntax.rs
+expression: out
+---
+Function f [(x)] 0:0-2:1 sel 0:3-0:4
+Struct Q 3:0-3:19 sel 3:7-3:8
+  Field a [int] 3:11-3:17 sel 3:11-3:12

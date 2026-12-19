@@ -339,3 +339,92 @@ fn position_encoding_negotiation() {
     assert_eq!(codes(&c.diags()), vec!["R0001@0:12"]);
     c.finish().unwrap();
 }
+
+#[test]
+fn requests_wait_for_current_version() {
+    let mut c = Client::start(
+        Config {
+            debounce: Duration::from_millis(200),
+            ..Config::default()
+        },
+        json!({"capabilities": {}}),
+    )
+    .0;
+    c.open("fn f() { }\n");
+    c.diags();
+    // 打った直後のリクエストは、その版の解析が終わるまで待って答える
+    c.change(2, json!([{"text": "struct P { x: int }\nfn g() { }\n"}]));
+    let syms = c.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    let names: Vec<&str> = syms
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["P", "g"]);
+    // 待っている間に版が進めば ContentModified
+    c.change(3, json!([{"text": "fn h() { }\n"}]));
+    let id = c.send_request(
+        "textDocument/foldingRange",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    c.change(4, json!([{"text": "fn k() { }\n"}]));
+    let r = c.wait_response(id);
+    assert_eq!(r.error.unwrap().code, -32801);
+    // 取り消し
+    c.change(5, json!([{"text": "fn m() { }\n"}]));
+    let id = c.send_request(
+        "textDocument/foldingRange",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    c.notify("$/cancelRequest", json!({"id": c.next_id}));
+    let r = c.wait_response(id);
+    assert_eq!(r.error.unwrap().code, -32800);
+    c.finish().unwrap();
+}
+
+#[test]
+fn syntax_requests_and_capabilities() {
+    let (mut c, r) = Client::start(fast(), json!({"capabilities": {}}));
+    let caps = &r["capabilities"];
+    assert_eq!(caps["documentSymbolProvider"], true);
+    assert_eq!(caps["foldingRangeProvider"], true);
+    assert_eq!(caps["selectionRangeProvider"], true);
+    assert_eq!(caps["semanticTokensProvider"]["full"], true);
+    assert!(
+        caps["semanticTokensProvider"]["legend"]["tokenTypes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("label"))
+    );
+    // 構文エラーのある版でも答える
+    c.open("fn f() {\n    x = (\n}\n");
+    c.diags();
+    let t = c.request(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    // fn・x の前の位置などを含む列（5 個ずつ）
+    let data = t["data"].as_array().unwrap();
+    assert!(!data.is_empty() && data.len() % 5 == 0);
+    let f = c.request(
+        "textDocument/foldingRange",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(f[0]["startLine"], 0);
+    let s = c.request(
+        "textDocument/selectionRange",
+        json!({"textDocument": {"uri": URI}, "positions": [{"line": 1, "character": 4}]}),
+    );
+    assert_eq!(s[0]["range"]["start"], json!({"line": 1, "character": 4}));
+    // 開いていない文書は InvalidParams
+    let id = c.send_request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": "file:///w/other.kp"}}),
+    );
+    assert_eq!(c.wait_response(id).error.unwrap().code, -32602);
+    c.finish().unwrap();
+}

@@ -13,7 +13,19 @@ pub fn lex(
     strs: &mut StrTable,
     sink: &mut DiagnosticSink,
 ) -> Vec<Token> {
+    lex_with_comments(src, interner, strs, sink).0
+}
+
+/// [`lex`] と同じトークン列と、コメントの位置の列（ソースの順。`//` は行末の手前まで、
+/// `/* */` は閉じまで）。言語サーバーの折り畳みと補完の判定が使う（LSP 8 章）。
+pub fn lex_with_comments(
+    src: &[u8],
+    interner: &mut Interner,
+    strs: &mut StrTable,
+    sink: &mut DiagnosticSink,
+) -> (Vec<Token>, Vec<Span>) {
     let mut lx = Lexer {
+        comments: Vec::new(),
         src,
         pos: 0,
         tokens: Vec::new(),
@@ -25,7 +37,7 @@ pub fn lex(
         sink,
     };
     lx.run();
-    lx.tokens
+    (lx.tokens, lx.comments)
 }
 
 /// `pos` を含む行の次の 1 行のバイトの範囲（改行を含まない）。
@@ -70,6 +82,7 @@ struct Lexer<'a> {
     fstack: Vec<FFrame>,
     /// L0012 の次の 1 行（バイトの範囲）。ここでは L0002 を出さない（open-questions Q1）。
     quiet: Vec<(usize, usize)>,
+    comments: Vec<Span>,
     interner: &'a mut Interner,
     strs: &'a mut StrTable,
     sink: &'a mut DiagnosticSink,
@@ -220,9 +233,11 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                 }
                 b'/' if self.peek_at(1) == Some(b'/') => {
+                    let lo = self.pos;
                     while self.peek().is_some() && !self.at_line_end() {
                         self.pos += 1;
                     }
+                    self.comments.push(self.span(lo, self.pos));
                 }
                 b'/' if self.peek_at(1) == Some(b'*') => self.block_comment(),
                 b'"' => {
@@ -291,6 +306,7 @@ impl<'a> Lexer<'a> {
                 Some(_) => self.pos += 1,
             }
         }
+        self.comments.push(self.span(lo, self.pos));
         if let Some(nl) = first_nl {
             // 改行を含むコメントは改行 1 つ（3.6）。埋め込み式の中なら L0012（3.5）。
             if !self.fstack.is_empty() {

@@ -8,7 +8,7 @@ pub mod sexpr;
 pub mod token;
 pub mod visit;
 
-pub use lexer::lex;
+pub use lexer::{lex, lex_with_comments};
 pub use parser::{ParseResult, parse};
 pub use token::{Keyword, Punct, Token, TokenKind, new_interner};
 
