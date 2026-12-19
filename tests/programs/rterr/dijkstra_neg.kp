@@ -1,0 +1,3 @@
+g = adj(2, [(0, 1, -3)], directed)
+print(1)
+print(dijkstra(g, 0))

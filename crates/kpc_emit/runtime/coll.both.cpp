@@ -232,3 +232,11 @@ bool kp_contains_eq(const C& c, const typename C::value_type& x) {
     }
     return false;
 }
+// sort_by_key の比較（C++出力 7.1）：キーを取り出すクロージャへのポインタと、キーの比較 Less。
+template <class T, class F, class Less>
+struct kp_key_less {
+    const F* f;
+    bool operator()(const T& a, const T& b) const {
+        return Less{}((*f)(a), (*f)(b));
+    }
+};

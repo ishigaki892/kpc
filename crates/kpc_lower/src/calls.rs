@@ -172,6 +172,21 @@ impl Builder<'_> {
                 }
                 t => panic!("変換器のバグ（未実装）: {t} の sum"),
             },
+            Builtin::Adj => {
+                self.use_rt(RuntimeId::Graph);
+                let weighted = matches!(&atys[1], Ty::Vec(e) if matches!(&**e, Ty::Tuple(ts) if ts.len() == 3));
+                let f = if weighted { "kp_adj_w" } else { "kp_adj_unw" };
+                call(f, vec![], vs, pos)
+            }
+            Builtin::Bfs | Builtin::Dijkstra | Builtin::Toposort => {
+                self.use_rt(RuntimeId::Graph);
+                let f = match b {
+                    Builtin::Bfs => "kp_bfs",
+                    Builtin::Dijkstra => "kp_dijkstra",
+                    _ => "kp_toposort",
+                };
+                call(f, vec![], vs, pos)
+            }
             Builtin::Sorted => {
                 let el = match &atys[0] {
                     Ty::Vec(el) => (**el).clone(),
@@ -646,6 +661,104 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Coll);
                 vs.insert(0, r);
                 value(pre, helper("kp_map_get_or", vec![c], vs, None))
+            }
+            (Ty::Vec(el), "sort_by_key") => {
+                // クロージャを一時変数に置き、安定なソートにする（7.1、14 章の仮案 3）。
+                self.use_rt(RuntimeId::Coll);
+                let ft = self.ty(cx, args[0].value.id);
+                let Ty::Closure(idx) = ft else {
+                    panic!("変換器のバグ: sort_by_key の引数がクロージャでない")
+                };
+                let key = self.typed.closures[idx as usize].ret.clone();
+                let fname = self.fresh(cx, "t");
+                let fct = self.cty(&ft);
+                pre.push(CStmt::Decl {
+                    ty: fct.clone(),
+                    name: fname.clone(),
+                    init: Some(vs.remove(0)),
+                    konst: true,
+                });
+                let less = self.less_ty(&key);
+                let st = self.elem_storage(el);
+                let r = if r.is_pure() {
+                    r
+                } else {
+                    self.pure_or_temp_force(cx, r, &rt, &mut pre)
+                };
+                let cmp = CExpr::Init {
+                    ty: CType::Named(format!("kp_key_less<{}, {}, {less}>", st.cpp(), fct.cpp())),
+                    elems: vec![CExpr::Unary("&", Box::new(CExpr::Var(fname)))],
+                };
+                unit_stmt(
+                    pre,
+                    CExpr::call(
+                        "std::stable_sort",
+                        vec![
+                            mcall(r.clone(), "begin", vec![]),
+                            mcall(r, "end", vec![]),
+                            cmp,
+                        ],
+                    ),
+                )
+            }
+            (Ty::Vec(el), "map") => {
+                // 前置きの文で展開する（7.1）。
+                let ft = self.ty(cx, args[0].value.id);
+                let Ty::Closure(idx) = ft else {
+                    panic!("変換器のバグ: map の引数がクロージャでない")
+                };
+                let ret = self.typed.closures[idx as usize].ret.clone();
+                let fname = self.fresh(cx, "t");
+                pre.push(CStmt::Decl {
+                    ty: self.cty(&ft),
+                    name: fname.clone(),
+                    init: Some(vs.remove(0)),
+                    konst: true,
+                });
+                let a = if r.is_pure() {
+                    r
+                } else {
+                    self.pure_or_temp_force(cx, r, &rt, &mut pre)
+                };
+                let out_ty = self.cty(&Ty::Vec(Box::new(ret.clone())));
+                let cname = self.fresh(cx, "c");
+                pre.push(CStmt::Decl {
+                    ty: out_ty,
+                    name: cname.clone(),
+                    init: None,
+                    konst: false,
+                });
+                pre.push(CStmt::Expr(mcall(
+                    CExpr::Var(cname.clone()),
+                    "reserve",
+                    vec![mcall(a.clone(), "size", vec![])],
+                )));
+                let xname = self.fresh(cx, "x");
+                let x = bool_cast(el, CExpr::Var(xname.clone()));
+                let mut v = CExpr::Invoke {
+                    callee: Box::new(CExpr::Var(fname)),
+                    args: vec![x],
+                };
+                if ret == Ty::Bool {
+                    v = CExpr::Cast(CType::Char, Box::new(v));
+                }
+                let (xt, kind) = if **el == Ty::Bool {
+                    (CType::Char, RefKind::Value)
+                } else {
+                    (self.cty(el), RefKind::ConstRef)
+                };
+                pre.push(CStmt::RangeFor {
+                    ty: xt,
+                    kind,
+                    var: xname,
+                    iter: a,
+                    body: vec![CStmt::Expr(mcall(
+                        CExpr::Var(cname.clone()),
+                        "push_back",
+                        vec![v],
+                    ))],
+                });
+                value(pre, CExpr::Var(cname))
             }
             (Ty::Range, "rev") => {
                 self.use_rt(RuntimeId::Range);

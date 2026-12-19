@@ -1398,6 +1398,7 @@ impl<'a> Builder<'a> {
             HirExprKind::Variant { enum_id, index } => Self::val(self.variant(*enum_id, *index)),
             HirExprKind::Match { scrut, arms } => self.match_expr(cx, e, scrut, arms),
             HirExprKind::Closure(c) => self.closure_new(cx, e, *c),
+            HirExprKind::AdjMode { directed } => value(vec![], CExpr::Lit(CLit::Bool(!directed))),
             HirExprKind::MemoClear(_) => self.memo_clear(cx, e),
             HirExprKind::Continue { target } => {
                 let s = self.jump(cx, *target, false);

@@ -1,0 +1,23 @@
+// グラフの組み込み（C++出力 8.5）
+read N: int, M: int, es: [(int1, int1); M]
+g = adj(N, es, directed)
+print(bfs(g, 0))
+print(toposort(g))
+u = adj(N, es, undirected)
+print(bfs(u, 3))
+read K: int, ws: [(int1, int1, int); K]
+w = adj(N, ws, directed)
+d = dijkstra(w, 0)
+print(d)
+print([if is_inf(x) { -1 } else { x } for x in d])
+cyc = adj(2, [(0, 1), (1, 0)], directed)
+print(len(toposort(cyc)))
+seen = [false; N]
+fn dfs(v) {
+    seen[v] = true
+    for x in g[v] {
+        if !seen[x] { dfs(x) }
+    }
+}
+dfs(0)
+print(yesno(all(seen)))

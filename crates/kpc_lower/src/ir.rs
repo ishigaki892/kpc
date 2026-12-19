@@ -356,12 +356,13 @@ pub enum RuntimeId {
     Hash,
     Memo,
     Clos,
+    Graph,
     In,
     Out,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 18] = [
+    pub const ALL: [RuntimeId; 19] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -378,6 +379,7 @@ impl RuntimeId {
         RuntimeId::Hash,
         RuntimeId::Memo,
         RuntimeId::Clos,
+        RuntimeId::Graph,
         RuntimeId::In,
         RuntimeId::Out,
     ];
@@ -402,6 +404,7 @@ impl RuntimeId {
             Hash => (&[Core], &[]),
             Memo => (&[Core], &[Fail]),
             Clos => (&[Fail], &[]),
+            Graph => (&[Coll, Inf], &[Fail]),
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
         }

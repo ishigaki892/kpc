@@ -1,0 +1,14 @@
+// クロージャを受け取る組み込み（C++出力 7.1）
+ps = [(1, 2), (3, 1), (2, 2), (0, 5)]
+ps.sort_by_key(|p| (p.1, -p.0))
+print(ps)
+names = ["bob", "al", "carol", "di"]
+names.sort_by_key(|s| len(s))
+print(names)
+k = 10
+print([1, 2, 3].map(|x| x * k))
+print([true, false, true].map(|b| !b))
+print([1, 2, 3].map(|x| x % 2 == 0))
+cs = ['b', 'a', 'c']
+cs.sort_by_key(|c| c)
+print(cs)

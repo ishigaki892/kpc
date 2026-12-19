@@ -189,10 +189,6 @@ impl Walker<'_> {
                     Callee::Builtin(b) => !matches!(
                         b,
                         Builtin::Dbg
-                            | Builtin::Adj
-                            | Builtin::Bfs
-                            | Builtin::Toposort
-                            | Builtin::Dijkstra
                             | Builtin::Segtree
                             | Builtin::LazySegtree
                             | Builtin::Dsu
@@ -297,7 +293,9 @@ impl Walker<'_> {
                 }
             }
             HirExprKind::Field { base, .. } => self.expr(base),
-            HirExprKind::Variant { .. } | HirExprKind::MemoClear(_) => {}
+            HirExprKind::Variant { .. }
+            | HirExprKind::MemoClear(_)
+            | HirExprKind::AdjMode { .. } => {}
             HirExprKind::Closure(c) => self.expr(&self.hir.closure(*c).body),
             HirExprKind::Match { scrut, arms } => {
                 self.expr(scrut);
@@ -308,7 +306,6 @@ impl Walker<'_> {
                     self.expr(&a.body);
                 }
             }
-            _ => self.no(e, "この式"),
         }
     }
 }
