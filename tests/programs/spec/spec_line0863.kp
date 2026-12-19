@@ -1,0 +1,10 @@
+gen {
+    N = rand(1, 8)
+    print(N)
+    print([rand(1, 10) for _ in 0..N])
+}
+
+brute {
+    read N: int, A: [int; N]
+    // O(2^N) の全探索など
+}

@@ -1,0 +1,6 @@
+match x {
+    0 => "zero",
+    1..=9 => "digit",
+    n if n < 0 => "negative",   // ガード条件
+    _ => "large",               // ワイルドカード
+}

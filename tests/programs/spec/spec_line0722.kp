@@ -1,0 +1,11 @@
+struct P { x: int, y: int }
+
+impl P {
+    fn norm2(self) { self.x ** 2 + self.y ** 2 }   // 読み取り専用
+    fn shift(ref self, d) { self.x += d }           // 自分を書き換える
+    fn +(self, o) { P(self.x + o.x, self.y + o.y) }  // 演算子オーバーロード
+}
+
+p = P(1, 2)            // 位置指定
+q = P { x: 3, y: 4 }   // 名前指定
+r = p + q

@@ -1,0 +1,10 @@
+fn main() {
+    seen = [false; N]
+    fn dfs(v) {          // seen を引数で引き回さなくてよい
+        seen[v] = true
+        for u in g[v] {
+            if !seen[u] { dfs(u) }
+        }
+    }
+    dfs(0)
+}

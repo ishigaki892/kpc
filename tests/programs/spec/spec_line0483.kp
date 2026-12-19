@@ -1,0 +1,6 @@
+read N: int, M: int
+read A: [int; N]
+read S: str
+read edges: [(int1, int1, int); M]   // int1 は読み取り時に自動で -1 する
+read grid: [str; H]
+read rows: [[int]; N]                // 各行の先頭に長さがある二次元配列

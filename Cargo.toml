@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+kpc_base = { path = "crates/kpc_base" }
+kpc_syntax = { path = "crates/kpc_syntax" }
+insta = { version = "1", features = ["glob"] }
+
+[profile.dev.package.insta]
+opt-level = 3
+[profile.dev.package.similar]
+opt-level = 3

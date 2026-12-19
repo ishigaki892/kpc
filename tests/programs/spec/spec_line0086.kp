@@ -1,0 +1,11 @@
+testcases {
+    read N: int, A: [int; N]
+    best = 0
+    i = 0
+    fn dfs(v) {
+        nonlocal i         // 宣言は関数の先頭に書く
+        best >?= A[v]      // 複合代入なので宣言なしで外側の best を更新できる
+        i = v              // nonlocal があるので外側の i を書き換える
+        // j = v           // 外側に j が無ければ dfs のローカル変数になる
+    }
+}

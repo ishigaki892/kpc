@@ -1,0 +1,11 @@
+seg = segtree(A, op = |a, b| max(a, b), e = -INF)
+seg.set(i, x)
+print(seg.prod(l, r), seg.all_prod())
+
+// 区間加算・区間最小
+lseg = lazy_segtree(A,
+    op = |a, b| min(a, b), e = INF,
+    mapping = |f, x| f + x,
+    composition = |f, g| f + g,
+    id = 0)
+lseg.apply(l, r, 5)
