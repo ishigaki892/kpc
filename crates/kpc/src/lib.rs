@@ -4,6 +4,7 @@
 //! - [`gxx`]：g++ を探して呼び出す（`KPC_GXX`・`KPC_ACL_DIR`）
 
 pub mod gxx;
+pub mod judge;
 
 use kpc_base::{DiagnosticSink, SourceFile, StrTable};
 use kpc_emit::{EmitOptions, Emitted};

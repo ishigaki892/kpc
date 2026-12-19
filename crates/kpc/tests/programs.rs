@@ -268,6 +268,51 @@ fn roots() {
     });
 }
 
+/// ドライバの `kpc test` / `kpc stress`（`tests/programs/driver`）を実行ファイルで動かす。
+#[test]
+fn driver() {
+    if gxx_or_skip().is_none() {
+        return;
+    }
+    let kpc = env!("CARGO_BIN_EXE_kpc");
+    let run = |args: &[&str]| {
+        let o = Command::new(kpc).args(args).output().unwrap();
+        (o.status.code(), s(&o.stdout))
+    };
+    let p = |sub: &str| programs_dir(sub).to_string_lossy().into_owned();
+    let (c, out) = run(&["test", &p("driver/samples_ok.kp")]);
+    assert_eq!(c, Some(0), "{out}");
+    assert!(out.contains("2 / 2 通過"), "{out}");
+    let (c, out) = run(&["test", &p("driver/samples_ng.kp")]);
+    assert_eq!(c, Some(1), "{out}");
+    assert!(
+        out.contains("sample 2: 不一致") && out.contains("1 / 2 通過"),
+        "{out}"
+    );
+    let (c, out) = run(&[
+        "stress",
+        &p("roots/stress.kp"),
+        "--iter",
+        "5",
+        "--seed",
+        "1",
+    ]);
+    assert_eq!(c, Some(0), "{out}");
+    let (c, out) = run(&[
+        "stress",
+        &p("driver/stress_bug.kp"),
+        "--iter",
+        "200",
+        "--seed",
+        "1",
+    ]);
+    assert_eq!(c, Some(1), "{out}");
+    assert!(
+        out.contains("（シード 4）: 本体と brute の出力が違う"),
+        "{out}"
+    );
+}
+
 fn all_programs() -> Vec<PathBuf> {
     let mut v = kp_files("run");
     v.extend(kp_files("rterr"));

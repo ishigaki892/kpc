@@ -488,6 +488,8 @@ pub struct CppProgram {
     pub helpers: Vec<GenHelper>,
     /// pb_ds（`ordset`）の include が要るか。
     pub pbds: bool,
+    /// gen のプログラムか（`main(argc, argv)` で kpc stress のシードを受け取る）。
+    pub is_gen: bool,
     /// `#include <atcoder/all>` を出すか（ACL の型か関数を使ったときだけ）。
     pub acl: bool,
     pub funcs: Vec<CFunc>,

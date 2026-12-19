@@ -1,0 +1,23 @@
+@seed 1
+// kpc stress が食い違いを見つけること（N == 7 のときだけ本体が誤る）
+const K = 3
+const W = [1, 2, 3]
+read N: int, A: [int; N]
+print(max(A) * K + (if N == 7 { 1 } else { 0 }))
+
+gen {
+    N = rand(1, 8)
+    print(N)
+    print([rand(1, 10) for _ in 0..N])
+    fn sq(x) { x * x * K }
+    print(sq(2), W)
+}
+
+brute {
+    read N: int, A: [int; N]
+    best = 0
+    for x in A {
+        best >?= x
+    }
+    print(best * K)
+}

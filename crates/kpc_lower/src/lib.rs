@@ -150,6 +150,10 @@ pub fn lower(
         globals: globals_ordered,
         helpers,
         pbds: b.pbds,
+        is_gen: matches!(
+            typed.instance(root).kind,
+            InstanceKind::Root(kpc_sema::typed::RootKind::Gen)
+        ),
         acl: used.contains(&RuntimeId::Modint) || used.contains(&RuntimeId::Acl),
         funcs,
         closures,

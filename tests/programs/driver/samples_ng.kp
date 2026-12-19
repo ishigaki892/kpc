@@ -1,0 +1,25 @@
+read N: int, W: int, items: [(int, int); N]
+dp = [-INF; W + 1]
+dp[0] = 0
+for (w, v) in items {
+    for j in (w..=W).rev() {
+        dp[j] >?= dp[j - w] + v
+    }
+}
+print(max(dp))
+
+sample """
+3 8
+3 30
+4 50
+5 60
+""" -> """
+90
+"""
+
+sample """
+1 5
+6 10
+""" -> """
+1
+"""

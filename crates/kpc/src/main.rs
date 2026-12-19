@@ -4,6 +4,9 @@
 //!   （`--gen` / `--brute` はその根のプログラム）。出力の既定は
 //!   提出用が `<名前>.cpp`、デバッグ用が `<名前>.debug.cpp`（`-o -` で標準出力）。デバッグ用は
 //!   `<出力>.lldbinit`・`<出力>.gdbinit` も書く
+//! - `kpc test <file.kp>`：デバッグ用をコンパイルし、すべての `sample` を動かして照合する
+//! - `kpc stress <file.kp> [--iter N] [--seed S]`：本体・`gen`・`brute` を別々に変換・コンパイルし、
+//!   `gen` の出力を本体と `brute` に与えて比べる。食い違ったら入力とシードを表示する
 //! - 開発用：`kpc lex <file>`（トークン列）、`kpc parse <file>`（AST の S 式と診断）
 
 use kpc::Mode;
@@ -16,7 +19,13 @@ use std::process::ExitCode;
 /// 長い演算子の連鎖（深い AST）でもあふれないよう大きく取る。
 const STACK_SIZE: usize = 256 << 20;
 
-const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc <lex|parse> <file.kp>";
+/// AtCoder の提出の長さの上限（512 KiB）。
+const SUBMIT_LIMIT: usize = 512 * 1024;
+
+/// サンプル・ストレステストの 1 回の実行の時間の上限。
+const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc <lex|parse> <file.kp>";
 
 fn main() -> ExitCode {
     std::thread::Builder::new()
@@ -29,8 +38,11 @@ fn main() -> ExitCode {
 
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("build") {
-        return build(&args[2..]);
+    match args.get(1).map(String::as_str) {
+        Some("build") => return build(&args[2..]),
+        Some("test") => return test(&args[2..]),
+        Some("stress") => return stress(&args[2..]),
+        _ => {}
     }
     if args.len() != 3 {
         eprintln!("{USAGE}");
@@ -150,6 +162,12 @@ fn build(args: &[String]) -> ExitCode {
     let Some(emitted) = outcome.emitted else {
         return ExitCode::from(1);
     };
+    if mode == Mode::Submit && emitted.cpp.len() > SUBMIT_LIMIT {
+        eprintln!(
+            "警告: 提出用の C++ が {} KiB あり、AtCoder の提出の上限 512 KiB を超えている",
+            emitted.cpp.len().div_ceil(1024)
+        );
+    }
     if out == "-" {
         print!("{}", emitted.cpp);
         return ExitCode::SUCCESS;
@@ -167,5 +185,271 @@ fn build(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    ExitCode::SUCCESS
+}
+
+/// 変換してコンパイルした実行ファイル。
+struct Built {
+    exe: std::path::PathBuf,
+}
+
+/// 作業用のディレクトリ（プロセスごと）。
+fn work_dir() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("kpc-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// デバッグ用に変換してコンパイルする。失敗したら表示して None。
+fn build_debug(text: &[u8], src_name: &str, root: kpc::RootKind, tag: &str) -> Option<Built> {
+    let opts = kpc::Options {
+        mode: Mode::Debug,
+        root,
+        line_directives: true,
+        src_name: src_name.to_string(),
+        out_name: format!("{tag}.cpp"),
+    };
+    let outcome = kpc::convert(text, &opts);
+    eprint!("{}", outcome.diagnostics);
+    let emitted = outcome.emitted?;
+    let Some(g) = kpc::gxx::find() else {
+        eprintln!("g++ が見つからない（KPC_GXX で指定できる）");
+        return None;
+    };
+    let dir = work_dir();
+    let cpp = dir.join(format!("{tag}.cpp"));
+    let exe = dir.join(tag);
+    if std::fs::write(&cpp, &emitted.cpp).is_err() {
+        eprintln!("{}: 書けない", cpp.display());
+        return None;
+    }
+    if let Err(msg) = g.compile(&cpp, &exe, Mode::Debug) {
+        // 内部エラー：#line を外した C++ も残す（全体 8 章）。
+        let plain = dir.join(format!("{tag}.noline.cpp"));
+        let stripped: String = emitted
+            .cpp
+            .lines()
+            .filter(|l| !l.starts_with("#line "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let _ = std::fs::write(&plain, stripped);
+        eprintln!(
+            "内部エラー（変換器のバグ）: 出力した C++ を g++ がコンパイルできない\nC++: {}\n#line を外した C++: {}\n{msg}",
+            cpp.display(),
+            plain.display()
+        );
+        return None;
+    }
+    Some(Built { exe })
+}
+
+fn read_input(args: &[String]) -> Result<(String, Vec<u8>), ExitCode> {
+    let Some(path) = args.first() else {
+        eprintln!("{USAGE}");
+        return Err(ExitCode::from(2));
+    };
+    match std::fs::read(path) {
+        Ok(t) => Ok((path.clone(), t)),
+        Err(e) => {
+            eprintln!("{path}: 読めない: {e}");
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
+fn file_name_of(p: &str) -> String {
+    Path::new(p)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.to_string())
+}
+
+fn show(b: &[u8]) -> String {
+    let s = String::from_utf8_lossy(b).into_owned();
+    if s.is_empty() || s.ends_with('\n') {
+        s
+    } else {
+        s + "\n"
+    }
+}
+
+/// 実行の失敗（終了コードが 0 でない・時間切れ）の説明。成功なら None。
+fn failure(r: &kpc::judge::Run) -> Option<String> {
+    if r.timed_out {
+        return Some(format!("時間切れ（{} 秒）", RUN_LIMIT.as_secs()));
+    }
+    match r.code {
+        Some(0) => None,
+        Some(101) => Some("実行時エラー".into()),
+        Some(c) => Some(format!("終了コード {c}")),
+        None => Some("シグナルで止まった".into()),
+    }
+}
+
+/// `kpc test`：すべての sample をデバッグ用で動かして照合する。
+fn test(args: &[String]) -> ExitCode {
+    if args.len() != 1 {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let (path, text) = match read_input(args) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let Some(built) = build_debug(&text, &file_name_of(&path), kpc::RootKind::Top, "main") else {
+        return ExitCode::from(1);
+    };
+    let Some(info) = kpc::judge::test_info(&text) else {
+        return ExitCode::from(1);
+    };
+    if info.samples.is_empty() {
+        println!("sample が無い");
+        return ExitCode::SUCCESS;
+    }
+    let mut ok = 0;
+    for (i, (input, expected)) in info.samples.iter().enumerate() {
+        let n = i + 1;
+        let r = match kpc::judge::run(&built.exe, &[], input, RUN_LIMIT) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("実行できない: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if let Some(why) = failure(&r) {
+            println!("sample {n}: {why}");
+            print!("{}", show(&r.stderr));
+        } else if kpc::judge::same_output(&r.stdout, expected, info.eps) {
+            println!("sample {n}: OK");
+            ok += 1;
+        } else {
+            println!(
+                "sample {n}: 不一致\n--- 入力 ---\n{}--- 期待 ---\n{}--- 実際 ---\n{}",
+                show(input),
+                show(expected),
+                show(&r.stdout)
+            );
+            if !r.stderr.is_empty() {
+                print!("--- stderr ---\n{}", show(&r.stderr));
+            }
+        }
+    }
+    let all = info.samples.len();
+    println!("{ok} / {all} 通過");
+    let _ = std::fs::remove_dir_all(work_dir());
+    if ok == all {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// `kpc stress`：gen の出力を本体と brute に与えて比べる。
+fn stress(args: &[String]) -> ExitCode {
+    let mut iter: u64 = 100;
+    let mut seed: Option<u64> = None;
+    let mut input: Vec<String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let num = |v: Option<&String>| v.and_then(|s| s.parse::<u64>().ok());
+        match a.as_str() {
+            "--iter" => match num(it.next()) {
+                Some(n) => iter = n,
+                None => {
+                    eprintln!("--iter の後に回数が要る\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--seed" => match num(it.next()) {
+                Some(n) => seed = Some(n),
+                None => {
+                    eprintln!("--seed の後に 0 以上の整数が要る\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            s if s.starts_with('-') => {
+                eprintln!("知らないオプション: {s}\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            s => input.push(s.to_string()),
+        }
+    }
+    if input.len() != 1 {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let (path, text) = match read_input(&input) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let name = file_name_of(&path);
+    let built: Vec<Built> = [
+        (kpc::RootKind::Top, "main"),
+        (kpc::RootKind::Gen, "gen"),
+        (kpc::RootKind::Brute, "brute"),
+    ]
+    .iter()
+    .filter_map(|(r, tag)| build_debug(&text, &name, *r, tag))
+    .collect();
+    let [main, gen_, brute] = built.as_slice() else {
+        return ExitCode::from(1);
+    };
+    let eps = kpc::judge::test_info(&text).and_then(|t| t.eps);
+    // シードは --seed か実行時刻から。i 回目は start + i（表示して再現できるようにする）。
+    let start = seed.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_secs() % 1_000_000_007)
+    });
+    println!("シード {start} から {iter} 回");
+    for i in 0..iter {
+        let s = start.wrapping_add(i) % (i64::MAX as u64);
+        let run = |exe: &Path, args: &[String], input: &[u8]| {
+            kpc::judge::run(exe, args, input, RUN_LIMIT)
+        };
+        let g = match run(&gen_.exe, &[s.to_string()], &[]) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("実行できない: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if let Some(why) = failure(&g) {
+            println!("gen が失敗した（シード {s}）: {why}\n{}", show(&g.stderr));
+            return ExitCode::from(1);
+        }
+        let (Ok(m), Ok(b)) = (
+            run(&main.exe, &[], &g.stdout),
+            run(&brute.exe, &[], &g.stdout),
+        ) else {
+            eprintln!("実行できない");
+            return ExitCode::from(1);
+        };
+        let bad = match (failure(&m), failure(&b)) {
+            (Some(w), _) => Some(format!("本体が失敗した: {w}")),
+            (None, Some(w)) => Some(format!("brute が失敗した: {w}")),
+            (None, None) if !kpc::judge::same_output(&m.stdout, &b.stdout, eps) => {
+                Some("本体と brute の出力が違う".to_string())
+            }
+            _ => None,
+        };
+        if let Some(why) = bad {
+            println!(
+                "{} 回目（シード {s}）: {why}\n--- 入力 ---\n{}--- 本体 ---\n{}--- brute ---\n{}",
+                i + 1,
+                show(&g.stdout),
+                show(&m.stdout),
+                show(&b.stdout)
+            );
+            for (who, r) in [("本体", &m), ("brute", &b)] {
+                if !r.stderr.is_empty() {
+                    print!("--- {who} の stderr ---\n{}", show(&r.stderr));
+                }
+            }
+            return ExitCode::from(1);
+        }
+    }
+    println!("{iter} 回とも一致");
+    let _ = std::fs::remove_dir_all(work_dir());
     ExitCode::SUCCESS
 }

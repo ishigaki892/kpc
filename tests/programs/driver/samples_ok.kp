@@ -1,0 +1,18 @@
+// kpc test：行末の空白・末尾の改行を無視し、@eps で誤差を許す
+@eps 1e-6
+read a: int, b: int
+print(a / b, float(a) / float(b))
+
+sample """
+7 2
+""" -> """
+3 3.5000001   
+
+
+"""
+
+sample """
+-7 2
+""" -> """
+-4 -3.5
+"""

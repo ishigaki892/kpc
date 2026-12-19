@@ -240,8 +240,21 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         w.line("}".into());
         w.blank();
     }
-    w.line("int main() {".into());
-    w.indent += 1;
+    if prog.is_gen {
+        w.line("int main(int argc, char** argv) {".into());
+        w.indent += 1;
+        if prog.runtime.contains(&kpc_lower::ir::RuntimeId::Rng) {
+            w.line("if (argc > 1) {".into());
+            w.line("    kp_seed_arg = std::atoll(argv[1]);".into());
+            w.line("}".into());
+        } else {
+            w.line("(void)argc;".into());
+            w.line("(void)argv;".into());
+        }
+    } else {
+        w.line("int main() {".into());
+        w.indent += 1;
+    }
     w.line("std::ios::sync_with_stdio(false);".into());
     w.line("std::cin.tie(nullptr);".into());
     w.line("std::cout << std::fixed << std::setprecision(kp_prec);".into());

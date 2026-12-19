@@ -1,0 +1,171 @@
+//! `kpc test` / `kpc stress` の中身（全体 10 章）：サンプルの取り出し、出力の照合、実行。
+
+use kpc_base::{DiagnosticSink, StrTable};
+use kpc_syntax::ast::{ItemKind, Lit, Setting};
+use kpc_syntax::{new_interner, parse_source};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// ソースに書いた `sample` と `@eps`。
+pub struct TestInfo {
+    /// （入力, 期待する出力）を書いた順に。
+    pub samples: Vec<(Vec<u8>, Vec<u8>)>,
+    pub eps: Option<f64>,
+}
+
+/// `sample` と `@eps` を取り出す。構文エラーがあれば None（変換の診断で報告する）。
+pub fn test_info(text: &[u8]) -> Option<TestInfo> {
+    let mut interner = new_interner();
+    let mut strs = StrTable::new();
+    let mut sink = DiagnosticSink::new();
+    let parsed = parse_source(text, &mut interner, &mut strs, &mut sink);
+    if sink.has_errors() {
+        return None;
+    }
+    let mut samples = Vec::new();
+    let mut eps = None;
+    for it in &parsed.ast.items {
+        match &it.kind {
+            ItemKind::Sample { input, output } => {
+                samples.push((strs.get(*input).to_vec(), strs.get(*output).to_vec()));
+            }
+            ItemKind::Setting(Setting::Attr { name, value })
+                if interner.resolve(name.sym) == "eps" =>
+            {
+                eps = match value {
+                    Some(Lit::Float(f)) => interner.resolve(*f).parse::<f64>().ok(),
+                    Some(Lit::Int(v)) => Some(*v as f64),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+    }
+    Some(TestInfo { samples, eps })
+}
+
+/// 行末の空白と末尾の改行を除いた行の列。
+fn lines(b: &[u8]) -> Vec<String> {
+    let s = String::from_utf8_lossy(b);
+    let mut v: Vec<String> = s.split('\n').map(|l| l.trim_end().to_string()).collect();
+    while v.last().is_some_and(|l| l.is_empty()) {
+        v.pop();
+    }
+    v
+}
+
+/// 出力が期待と合うか（行末の空白と末尾の改行は無視。`eps` があれば数は絶対誤差か
+/// 相対誤差が `eps` 以下なら等しいとみなす）。
+pub fn same_output(actual: &[u8], expected: &[u8], eps: Option<f64>) -> bool {
+    let (a, e) = (lines(actual), lines(expected));
+    if a.len() != e.len() {
+        return false;
+    }
+    a.iter().zip(&e).all(|(x, y)| {
+        if x == y {
+            return true;
+        }
+        let Some(eps) = eps else { return false };
+        let (xs, ys): (Vec<&str>, Vec<&str>) = (
+            x.split_whitespace().collect(),
+            y.split_whitespace().collect(),
+        );
+        xs.len() == ys.len()
+            && xs.iter().zip(&ys).all(|(p, q)| {
+                p == q
+                    || match (p.parse::<f64>(), q.parse::<f64>()) {
+                        (Ok(u), Ok(v)) => {
+                            let d = (u - v).abs();
+                            d <= eps || d <= eps * v.abs()
+                        }
+                        _ => false,
+                    }
+            })
+    })
+}
+
+/// 実行の結果。`code` が None ならシグナルで止まったか時間切れ。
+pub struct Run {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub timed_out: bool,
+}
+
+/// 実行ファイルに入力を与えて動かす。`limit` を過ぎたら止める。
+pub fn run(exe: &Path, args: &[String], input: &[u8], limit: Duration) -> std::io::Result<Run> {
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    let w = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let mut out = child.stdout.take().unwrap();
+    let mut err = child.stderr.take().unwrap();
+    let ro = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        b
+    });
+    let re = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err.read_to_end(&mut b);
+        b
+    });
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break Some(s);
+        }
+        if start.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            timed_out = true;
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let _ = w.join();
+    Ok(Run {
+        code: status.and_then(|s| s.code()),
+        stdout: ro.join().unwrap_or_default(),
+        stderr: re.join().unwrap_or_default(),
+        timed_out,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare() {
+        assert!(same_output(b"1 2\n3\n", b"1 2\n3", None));
+        assert!(same_output(b"1 2   \n3\n\n\n", b"1 2\n3\n", None));
+        assert!(!same_output(b"1 2\n", b"1  2\n", None));
+        assert!(!same_output(b"1\n2\n", b"1\n", None));
+        assert!(!same_output(b"0.5000001\n", b"0.5\n", None));
+        assert!(same_output(b"0.5000001\n", b"0.5\n", Some(1e-6)));
+        assert!(same_output(b"1000000.5\n", b"1000000.0\n", Some(1e-6)));
+        assert!(!same_output(b"0.51\n", b"0.5\n", Some(1e-6)));
+        assert!(!same_output(b"Yes\n", b"No\n", Some(1e-6)));
+    }
+
+    #[test]
+    fn info() {
+        let t = test_info(
+            b"@eps 1e-6\nread n: int\nprint(n)\nsample \"\"\"\n3\n\"\"\" -> \"\"\"\n3\n\"\"\"\n",
+        )
+        .unwrap();
+        assert_eq!(t.eps, Some(1e-6));
+        assert_eq!(t.samples, vec![(b"3\n".to_vec(), b"3\n".to_vec())]);
+    }
+}
