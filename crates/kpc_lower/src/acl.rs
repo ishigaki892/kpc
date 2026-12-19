@@ -1,0 +1,443 @@
+//! ACL の下げ（C++出力 8.4）。
+//!
+//! - セグ木・遅延セグ木は作った場所（AclSiteId）ごとに `op` などを名前付きの関数に切り出し、
+//!   `using kp_seg_<n> = atcoder::segtree<…>;` の別名を作る
+//! - 位置の引数は `kp_to_int(p)`（デバッグ用は `int` に収まるかを検査）
+//! - ACL が `int` / `std::vector<int>` を返すところは `i64` の表現へ直す
+//! - グローバルのセグ木は `std::optional` に入れ、使うときに `(*u_seg)`（デバッグ用は `kp_opt_get`）
+
+use crate::build::{Builder, FnCx, Lowered, Val};
+use crate::coll::{never, value};
+use crate::ir::*;
+use kpc_sema::hir::*;
+use kpc_sema::ty::{OpaqueTy, Ty};
+use kpc_sema::typed::AclKind;
+
+/// 切り出した関数と別名（9 段の 7 段目）。
+#[derive(Clone, PartialEq, Debug)]
+pub struct CAcl {
+    /// `op` などの関数（定義順）。
+    pub funcs: Vec<CFunc>,
+    /// （別名, 中身）。
+    pub alias: (String, String),
+}
+
+impl Builder<'_> {
+    /// ACL の不透明な型の C++ の型。
+    pub(crate) fn opaque_ty(&self, o: OpaqueTy) -> CType {
+        self.use_rt(RuntimeId::Acl);
+        CType::Named(
+            match o {
+                OpaqueTy::Dsu => "atcoder::dsu",
+                OpaqueTy::Fenwick => "atcoder::fenwick_tree<i64>",
+                OpaqueTy::SccGraph => "atcoder::scc_graph",
+                OpaqueTy::MfGraph => "atcoder::mf_graph<i64>",
+                OpaqueTy::McfGraph => "atcoder::mcf_graph<i64, i64>",
+                OpaqueTy::TwoSat => "atcoder::two_sat",
+            }
+            .into(),
+        )
+    }
+
+    /// セグ木の別名。
+    pub(crate) fn acl_alias(&self, idx: u32) -> CType {
+        self.use_rt(RuntimeId::Acl);
+        CType::Named(format!("kp_seg_{}", idx + 1))
+    }
+
+    /// グローバルに置いた ACL の変数（`std::optional` に入れる。全体 7.1 A.4）か。
+    pub(crate) fn is_opt(&self, s: SymbolId) -> bool {
+        self.plan.globals.contains_key(&s)
+            && matches!(self.typed.global_types.get(&s), Some(Ty::Acl(_)))
+    }
+
+    /// `kp_to_int(x)`（`x` は純粋）。
+    pub(crate) fn to_int(&self, x: CExpr, pos: Pos) -> CExpr {
+        self.use_rt(RuntimeId::Conv);
+        CExpr::Check {
+            f: "kp_to_int".into(),
+            inner: Box::new(CExpr::Cast(CType::Named("int".into()), Box::new(x.clone()))),
+            args: vec![x],
+            pos,
+        }
+    }
+
+    /// 場所ごとの関数と別名を作る。
+    pub fn build_acl(&mut self, idx: u32) -> CAcl {
+        let site = self.typed.acl_sites[idx as usize].clone();
+        let n = idx + 1;
+        let s = self.cty(&site.s);
+        let mut funcs = Vec::new();
+        let call = self
+            .acl_args
+            .get(&idx)
+            .cloned()
+            .expect("変換器のバグ: セグ木の生成を下げていない");
+        let named = |sym: Option<kpc_base::Sym>| -> HirExpr {
+            call.iter()
+                .find(|a| a.name.is_some_and(|(x, _)| Some(x) == sym))
+                .expect("変換器のバグ: 名前付き引数が無い")
+                .value
+                .clone()
+        };
+        let (sym_e, sym_id) = (self.plan.sym_e, self.plan.sym_id);
+        let op = self.closure_fn(
+            &format!("kp_op_{n}"),
+            site.op.expect("op がクロージャでない"),
+            &[s.clone(), s.clone()],
+            &s,
+        );
+        funcs.push(op);
+        let ex = named(sym_e);
+        let e = self.value_fn(&format!("kp_e_{n}"), site.inst, &ex, &s);
+        funcs.push(e);
+        let def = match site.kind {
+            AclKind::Segtree => format!("atcoder::segtree<{}, kp_op_{n}, kp_e_{n}>", s.cpp()),
+            AclKind::LazySegtree => {
+                let f = self.cty(site.f.as_ref().unwrap());
+                funcs.push(self.closure_fn(
+                    &format!("kp_mapping_{n}"),
+                    site.mapping.expect("mapping がクロージャでない"),
+                    &[f.clone(), s.clone()],
+                    &s,
+                ));
+                funcs.push(self.closure_fn(
+                    &format!("kp_composition_{n}"),
+                    site.composition.expect("composition がクロージャでない"),
+                    &[f.clone(), f.clone()],
+                    &f,
+                ));
+                let ix = named(sym_id);
+                funcs.push(self.value_fn(&format!("kp_id_{n}"), site.inst, &ix, &f));
+                format!(
+                    "atcoder::lazy_segtree<{}, kp_op_{n}, kp_e_{n}, {}, kp_mapping_{n}, kp_composition_{n}, kp_id_{n}>",
+                    s.cpp(),
+                    f.cpp()
+                )
+            }
+        };
+        CAcl {
+            funcs,
+            alias: (format!("kp_seg_{n}"), def),
+        }
+    }
+
+    /// クロージャの本体を値渡しの名前付きの関数にする（キャプチャは無いことを意味検査が保証）。
+    fn closure_fn(&mut self, name: &str, idx: u32, ptys: &[CType], ret: &CType) -> CFunc {
+        let tc = self.typed.closures[idx as usize].clone();
+        let cl = self.hir.closure(tc.closure);
+        let names = self.local_names(Owner::Closure(tc.closure), &[]);
+        let mut cx = FnCx::new(tc.owner, names);
+        let params: Vec<CParam> = cl
+            .params
+            .iter()
+            .zip(ptys)
+            .map(|(p, t)| CParam {
+                ty: t.clone(),
+                kind: RefKind::Value,
+                name: cx.names[&p.sym].clone(),
+            })
+            .collect();
+        let body = match &cl.body.kind {
+            HirExprKind::Block(b) => self.fn_body_block(&mut cx, b, &tc.ret),
+            _ => {
+                let mut body = Vec::new();
+                self.tail_return(&mut cx, &cl.body, &tc.ret, &mut body);
+                body
+            }
+        };
+        CFunc {
+            name: name.into(),
+            ret: ret.clone(),
+            params,
+            body,
+            span: self.span(cl.id),
+        }
+    }
+
+    /// `e`・`id` の値の式を `return 式;` だけの関数にする。
+    fn value_fn(
+        &mut self,
+        name: &str,
+        inst: kpc_sema::typed::InstanceId,
+        x: &HirExpr,
+        ret: &CType,
+    ) -> CFunc {
+        let mut cx = FnCx::new(inst, Default::default());
+        let l = self.expr(&mut cx, x);
+        let mut body = l.pre;
+        match l.val {
+            Val::Expr(v) => body.push(CStmt::Return(Some(v))),
+            _ => body.push(CStmt::Unreachable(self.pos(self.span(x.id)))),
+        }
+        CFunc {
+            name: name.into(),
+            ret: ret.clone(),
+            params: Vec::new(),
+            body,
+            span: self.span(x.id),
+        }
+    }
+
+    /// `segtree(A, op = …, e = …)` の値：`kp_seg_1{A}`。`op` などは関数に切り出したので評価しない。
+    pub(crate) fn acl_new(&mut self, cx: &mut FnCx, e: &HirExpr, args: &[HirArg]) -> Lowered {
+        let Ty::Acl(idx) = self.ty(cx, e.id) else {
+            panic!("変換器のバグ: セグ木の型が無い")
+        };
+        let a = args
+            .iter()
+            .find(|a| a.name.is_none())
+            .expect("変換器のバグ: セグ木の初期値が無い");
+        self.acl_args.insert(idx, args.to_vec());
+        let l = self.expr(cx, &a.value);
+        let pre = l.pre;
+        let Val::Expr(mut v) = l.val else {
+            return never(pre);
+        };
+        if self.typed.acl_sites[idx as usize].s == Ty::Bool {
+            v = CExpr::call("kp_v_char_to_bool", vec![v]);
+        }
+        value(
+            pre,
+            CExpr::Init {
+                ty: self.acl_alias(idx),
+                elems: vec![v],
+            },
+        )
+    }
+
+    /// ACL の組み込み関数（`dsu(n)`・`convolution` など）。`vs` は左から評価済みの実引数。
+    pub(crate) fn acl_builtin(
+        &mut self,
+        cx: &mut FnCx,
+        b: Builtin,
+        atys: &[Ty],
+        mut vs: Vec<CExpr>,
+        pre: &mut Vec<CStmt>,
+        pos: Pos,
+    ) -> CExpr {
+        self.use_rt(RuntimeId::Acl);
+        let o = match b {
+            Builtin::Dsu => Some(OpaqueTy::Dsu),
+            Builtin::Fenwick => Some(OpaqueTy::Fenwick),
+            Builtin::SccGraph => Some(OpaqueTy::SccGraph),
+            Builtin::MaxFlow => Some(OpaqueTy::MfGraph),
+            Builtin::McfGraph => Some(OpaqueTy::McfGraph),
+            Builtin::TwoSat => Some(OpaqueTy::TwoSat),
+            _ => None,
+        };
+        if let Some(o) = o {
+            let n = vs.pop().unwrap();
+            let n = self.pure_or_temp(cx, n, &Ty::Int, pre);
+            return CExpr::Init {
+                ty: self.opaque_ty(o),
+                elems: vec![self.to_int(n, pos)],
+            };
+        }
+        let i64v = |x: CExpr| CExpr::call("kp_v_int_to_i64", vec![x]);
+        match b {
+            Builtin::Convolution => match &atys[0] {
+                Ty::Vec(el) if matches!(**el, Ty::Mint(_)) => CExpr::Call {
+                    f: "atcoder::convolution".into(),
+                    targs: vec![self.cty(el)],
+                    args: vs,
+                    pos: None,
+                },
+                _ => CExpr::call("atcoder::convolution_ll", vs),
+            },
+            Builtin::SuffixArray | Builtin::ZAlgorithm => {
+                let f = if b == Builtin::SuffixArray {
+                    "atcoder::suffix_array"
+                } else {
+                    "atcoder::z_algorithm"
+                };
+                let targs = if atys[0] == Ty::Str {
+                    vec![]
+                } else {
+                    vec![CType::I64]
+                };
+                i64v(CExpr::Call {
+                    f: f.into(),
+                    targs,
+                    args: vs,
+                    pos: None,
+                })
+            }
+            Builtin::LcpArray => {
+                let sa = vs.pop().unwrap();
+                vs.push(CExpr::call("kp_v_i64_to_int", vec![sa]));
+                let targs = if atys[0] == Ty::Str {
+                    vec![]
+                } else {
+                    vec![CType::I64]
+                };
+                i64v(CExpr::Call {
+                    f: "atcoder::lcp_array".into(),
+                    targs,
+                    args: vs,
+                    pos: None,
+                })
+            }
+            Builtin::PowMod => {
+                let m = vs.pop().unwrap();
+                let m = self.pure_or_temp(cx, m, &Ty::Int, pre);
+                vs.push(self.to_int(m, pos));
+                CExpr::call("atcoder::pow_mod", vs)
+            }
+            Builtin::InvMod => CExpr::call("atcoder::inv_mod", vs),
+            Builtin::FloorSum => CExpr::call("atcoder::floor_sum", vs),
+            Builtin::Crt => CExpr::call("atcoder::crt", vs),
+            _ => unreachable!(),
+        }
+    }
+
+    /// セグ木・ACL の型のメソッド（8.4）。`r` は受け手、`vs` は評価済みの実引数。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn acl_method(
+        &mut self,
+        cx: &mut FnCx,
+        e: &HirExpr,
+        rt: &Ty,
+        name: &str,
+        r: CExpr,
+        vs: Vec<CExpr>,
+        args: &[HirArg],
+        mut pre: Vec<CStmt>,
+    ) -> Lowered {
+        let pos = self.pos(self.span(e.id));
+        let mcall = |r: CExpr, n: &str, args: Vec<CExpr>| CExpr::MethodCall {
+            recv: Box::new(r),
+            name: n.into(),
+            args,
+        };
+        let as_i64 = |x: CExpr| CExpr::Cast(CType::I64, Box::new(x));
+        let unit_stmt = |mut pre: Vec<CStmt>, x: CExpr| {
+            pre.push(CStmt::Expr(x));
+            Lowered {
+                pre,
+                val: Val::Unit,
+            }
+        };
+        match rt {
+            Ty::Acl(_) => match name {
+                "set" => {
+                    let a = self.acl_ints(cx, vs, &[true], &mut pre, pos);
+                    unit_stmt(pre, mcall(r, "set", a))
+                }
+                "get" | "prod" | "all_prod" => {
+                    let a = self.acl_ints(cx, vs, &[true, true], &mut pre, pos);
+                    value(pre, mcall(r, name, a))
+                }
+                "apply" => {
+                    let k = vs.len();
+                    let mut which = vec![true; k - 1];
+                    which.push(false);
+                    let a = self.acl_ints(cx, vs, &which, &mut pre, pos);
+                    unit_stmt(pre, mcall(r, "apply", a))
+                }
+                "max_right" | "min_left" => {
+                    let ft = self.ty(cx, args[1].value.id);
+                    let fct = self.cty(&ft);
+                    let mut vs = vs;
+                    let f = vs.pop().unwrap();
+                    let t = self.fresh(cx, "t");
+                    pre.push(CStmt::Decl {
+                        ty: fct.clone(),
+                        name: t.clone(),
+                        init: Some(f),
+                        konst: true,
+                    });
+                    let mut a = self.acl_ints(cx, vs, &[true], &mut pre, pos);
+                    a.push(CExpr::Var(t));
+                    value(pre, as_i64(mcall(r, &format!("{name}<{}>", fct.cpp()), a)))
+                }
+                _ => panic!("変換器のバグ（未実装）: セグ木のメソッド {name}"),
+            },
+            Ty::Opaque(o) => {
+                let all_int = |k: usize| vec![true; k];
+                match (o, name) {
+                    (OpaqueTy::Dsu, "merge" | "leader" | "size") => {
+                        let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
+                        value(pre, as_i64(mcall(r, name, a)))
+                    }
+                    (OpaqueTy::Dsu, "same") => {
+                        let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
+                        value(pre, mcall(r, name, a))
+                    }
+                    (OpaqueTy::Dsu, "groups") | (OpaqueTy::SccGraph, "scc") => value(
+                        pre,
+                        CExpr::call("kp_vv_int_to_i64", vec![mcall(r, name, vec![])]),
+                    ),
+                    (OpaqueTy::Fenwick, "add") => {
+                        let a = self.acl_ints(cx, vs, &[true], &mut pre, pos);
+                        unit_stmt(pre, mcall(r, "add", a))
+                    }
+                    (OpaqueTy::Fenwick, "sum") => {
+                        let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
+                        value(pre, mcall(r, "sum", a))
+                    }
+                    (OpaqueTy::SccGraph, "add_edge") => {
+                        let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
+                        unit_stmt(pre, mcall(r, "add_edge", a))
+                    }
+                    (OpaqueTy::MfGraph | OpaqueTy::McfGraph, "add_edge") => {
+                        let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
+                        value(pre, as_i64(mcall(r, "add_edge", a)))
+                    }
+                    (OpaqueTy::MfGraph | OpaqueTy::McfGraph, "flow") => {
+                        let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
+                        value(pre, mcall(r, "flow", a))
+                    }
+                    (OpaqueTy::TwoSat, "add_clause") => {
+                        let a = self.acl_ints(cx, vs, &[true, false, true, false], &mut pre, pos);
+                        unit_stmt(pre, mcall(r, "add_clause", a))
+                    }
+                    (OpaqueTy::TwoSat, "satisfiable") => value(pre, mcall(r, name, vec![])),
+                    (OpaqueTy::TwoSat, "answer") => value(
+                        pre,
+                        CExpr::call("kp_v_bool_to_char", vec![mcall(r, "answer", vec![])]),
+                    ),
+                    _ => panic!("変換器のバグ（未実装）: {} のメソッド {name}", o.name()),
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// 位置の引数（`which` が真のもの）を `kp_to_int` に通す。
+    fn acl_ints(
+        &mut self,
+        cx: &mut FnCx,
+        xs: Vec<CExpr>,
+        which: &[bool],
+        pre: &mut Vec<CStmt>,
+        pos: Pos,
+    ) -> Vec<CExpr> {
+        xs.into_iter()
+            .zip(which.iter().chain(std::iter::repeat(&false)))
+            .map(|(x, &w)| {
+                if w {
+                    let x = self.pure_or_temp(cx, x, &Ty::Int, pre);
+                    self.to_int(x, pos)
+                } else {
+                    x
+                }
+            })
+            .collect()
+    }
+
+    /// グローバルの ACL の変数を読む式（デバッグ用は構築前かを確かめる）。
+    pub(crate) fn opt_read(&self, cx: &FnCx, s: SymbolId, id: NodeId) -> CExpr {
+        let name = self.var_name(cx, s);
+        let Some(Ty::Acl(idx)) = self.typed.global_types.get(&s) else {
+            unreachable!()
+        };
+        self.use_rt(RuntimeId::Acl);
+        CExpr::Check {
+            f: format!("kp_opt_get<{}>", self.acl_alias(*idx).cpp()),
+            inner: Box::new(CExpr::Unary("*", Box::new(CExpr::Var(name.clone())))),
+            args: vec![CExpr::Var(name)],
+            pos: self.pos(self.span(id)),
+        }
+    }
+}

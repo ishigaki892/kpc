@@ -135,6 +135,14 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         w.line("};".to_string());
         w.blank();
     }
+    // 7 段目：ACL の切り出した関数の前方宣言とセグ木の別名
+    for a in &prog.acls {
+        for f in &a.funcs {
+            w.line(format!("{};", signature(f)));
+        }
+        w.line(format!("using {} = {};", a.alias.0, a.alias.1));
+        w.blank();
+    }
     // 8 段目：クロージャの構造体（ポインタのメンバーと operator() の宣言）
     for c in &prog.closures {
         w.line(format!("struct {} {{", c.name));
@@ -192,6 +200,16 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
     }
     // 11 段目：本体
     for f in &prog.funcs {
+        w.at_source(f.span);
+        w.line(format!("{} {{", signature(f)));
+        w.indent += 1;
+        w.stmts(&f.body);
+        w.indent -= 1;
+        w.line("}".into());
+        w.at_output();
+        w.blank();
+    }
+    for f in prog.acls.iter().flat_map(|a| &a.funcs) {
         w.at_source(f.span);
         w.line(format!("{} {{", signature(f)));
         w.indent += 1;

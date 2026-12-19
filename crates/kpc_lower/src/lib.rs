@@ -4,6 +4,7 @@
 //! D（ランタイム断片の依存を閉じる）の順に進む。診断は返さず、前提が崩れていたら
 //! 内部エラー（変換器のバグ）で止まる（CLAUDE.md 4 章の 2）。
 
+pub mod acl;
 pub mod build;
 mod calls;
 mod closures;
@@ -42,6 +43,7 @@ pub fn lower(
         src,
         plan: &plan,
         runtime: Default::default(),
+        acl_args: Default::default(),
         mode,
         helpers: Vec::new(),
         helper_names: BTreeSet::new(),
@@ -66,6 +68,9 @@ pub fn lower(
     let closures: Vec<CClosure> = (0..typed.closures.len())
         .map(|i| b.build_closure(i as u32))
         .collect();
+    let mut sites: Vec<u32> = b.acl_args.keys().copied().collect();
+    sites.sort();
+    let acls: Vec<acl::CAcl> = sites.into_iter().map(|i| b.build_acl(i)).collect();
     let enums = hir
         .enums
         .iter()
@@ -97,7 +102,14 @@ pub fn lower(
     let mut globals_ordered: Vec<CGlobal> = gs
         .into_iter()
         .map(|(s, n)| CGlobal {
-            ty: b.cty(&typed.global_types[s]),
+            ty: if b.is_opt(*s) {
+                CType::Named(format!(
+                    "std::optional<{}>",
+                    b.cty(&typed.global_types[s]).cpp()
+                ))
+            } else {
+                b.cty(&typed.global_types[s])
+            },
             name: n.clone(),
         })
         .collect();
@@ -134,9 +146,10 @@ pub fn lower(
         globals: globals_ordered,
         helpers,
         pbds: b.pbds,
-        acl: used.contains(&RuntimeId::Modint),
+        acl: used.contains(&RuntimeId::Modint) || used.contains(&RuntimeId::Acl),
         funcs,
         closures,
+        acls,
         main,
     };
     // 段階 C
@@ -230,5 +243,10 @@ fn has_unreachable(prog: &CppProgram) -> bool {
     }
     prog.funcs.iter().any(|f| walk(&f.body))
         || prog.closures.iter().any(|c| walk(&c.op.body))
+        || prog
+            .acls
+            .iter()
+            .flat_map(|a| &a.funcs)
+            .any(|f| walk(&f.body))
         || walk(&prog.main)
 }

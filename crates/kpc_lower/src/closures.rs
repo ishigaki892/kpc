@@ -172,7 +172,13 @@ impl Builder<'_> {
     }
 
     /// 末尾の式を `return` にする。
-    fn tail_return(&mut self, cx: &mut FnCx, t: &HirExpr, ret_ty: &Ty, body: &mut Vec<CStmt>) {
+    pub(crate) fn tail_return(
+        &mut self,
+        cx: &mut FnCx,
+        t: &HirExpr,
+        ret_ty: &Ty,
+        body: &mut Vec<CStmt>,
+    ) {
         let l = self.expr(cx, t);
         body.extend(l.pre);
         match l.val {

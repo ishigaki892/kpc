@@ -79,7 +79,7 @@ fn ty_ok(t: &Ty) -> bool {
         Ty::Tuple(ts) => ts.iter().all(ty_ok),
         Ty::Vec(e) => ty_ok(e),
         Ty::Coll(_, ts) => ts.iter().all(ty_ok),
-        Ty::Struct(_) | Ty::Enum(_) | Ty::Closure(_) => true,
+        Ty::Struct(_) | Ty::Enum(_) | Ty::Closure(_) | Ty::Acl(_) | Ty::Opaque(_) => true,
         _ => false,
     }
 }
@@ -190,26 +190,7 @@ impl Walker<'_> {
                         self.expr(x);
                         true
                     }
-                    Callee::Builtin(b) => !matches!(
-                        b,
-                        Builtin::Dbg
-                            | Builtin::Segtree
-                            | Builtin::LazySegtree
-                            | Builtin::Dsu
-                            | Builtin::Fenwick
-                            | Builtin::SccGraph
-                            | Builtin::MaxFlow
-                            | Builtin::McfGraph
-                            | Builtin::TwoSat
-                            | Builtin::Convolution
-                            | Builtin::SuffixArray
-                            | Builtin::LcpArray
-                            | Builtin::ZAlgorithm
-                            | Builtin::PowMod
-                            | Builtin::InvMod
-                            | Builtin::FloorSum
-                            | Builtin::Crt
-                    ),
+                    Callee::Builtin(b) => !matches!(b, Builtin::Dbg),
                 };
                 if !ok {
                     self.no(e, "この呼び出し");

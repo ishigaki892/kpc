@@ -62,6 +62,8 @@ impl Builder<'_> {
             Ty::Struct(sid) => CType::Named(self.plan.struct_names[sid.index()].clone()),
             Ty::Enum(eid) => CType::Named(self.plan.enum_names[eid.index()].clone()),
             Ty::Closure(c) => CType::Named(self.plan.closure_names[*c as usize].clone()),
+            Ty::Acl(i) => self.acl_alias(*i),
+            Ty::Opaque(o) => self.opaque_ty(*o),
             Ty::Mint(_) | Ty::Dmint(_) => {
                 self.use_rt(RuntimeId::Modint);
                 ctype_basic(t)

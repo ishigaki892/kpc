@@ -368,10 +368,11 @@ pub enum RuntimeId {
     In,
     Out,
     Modint,
+    Acl,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 20] = [
+    pub const ALL: [RuntimeId; 21] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -392,6 +393,7 @@ impl RuntimeId {
         RuntimeId::In,
         RuntimeId::Out,
         RuntimeId::Modint,
+        RuntimeId::Acl,
     ];
 
     /// 依存（両方の本体の依存、デバッグ用の本体だけの依存）。8.1 の表。
@@ -418,6 +420,7 @@ impl RuntimeId {
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
             Modint => (&[Out, In], &[Fail]),
+            Acl => (&[Core], &[Fail]),
         }
     }
 
@@ -472,6 +475,8 @@ pub struct CppProgram {
     pub funcs: Vec<CFunc>,
     /// クロージャの構造体（型付きのクロージャの表の順）。
     pub closures: Vec<CClosure>,
+    /// セグ木の切り出した関数と別名（場所の順）。
+    pub acls: Vec<crate::acl::CAcl>,
     /// `main()` の最上位の文（前置きは文字列化が足す）。
     pub main: Vec<CStmt>,
 }

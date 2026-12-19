@@ -13,6 +13,11 @@ pub fn validate(p: &CppProgram) {
     for f in &p.funcs {
         globals.insert(f.name.clone());
     }
+    for a in &p.acls {
+        for f in &a.funcs {
+            globals.insert(f.name.clone());
+        }
+    }
     let members: Vec<BTreeSet<String>> = p
         .closures
         .iter()
@@ -20,6 +25,7 @@ pub fn validate(p: &CppProgram) {
         .collect();
     let mut all: Vec<(&CFunc, Option<&BTreeSet<String>>)> =
         p.funcs.iter().map(|f| (f, None)).collect();
+    all.extend(p.acls.iter().flat_map(|a| &a.funcs).map(|f| (f, None)));
     all.extend(
         p.closures
             .iter()

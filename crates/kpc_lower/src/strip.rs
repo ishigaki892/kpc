@@ -7,6 +7,14 @@ pub fn strip(p: &mut CppProgram) {
     for f in &mut p.funcs {
         stmts(&mut f.body);
     }
+    for c in &mut p.closures {
+        stmts(&mut c.op.body);
+    }
+    for a in &mut p.acls {
+        for f in &mut a.funcs {
+            stmts(&mut f.body);
+        }
+    }
     stmts(&mut p.main);
 }
 

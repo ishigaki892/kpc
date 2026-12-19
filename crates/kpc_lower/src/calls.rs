@@ -371,6 +371,23 @@ impl Builder<'_> {
                 let p = self.pos(self.span(e.id));
                 self.int_checked(r, &atys[0], p)
             }
+            Builtin::Dsu
+            | Builtin::Fenwick
+            | Builtin::SccGraph
+            | Builtin::MaxFlow
+            | Builtin::McfGraph
+            | Builtin::TwoSat
+            | Builtin::Convolution
+            | Builtin::SuffixArray
+            | Builtin::LcpArray
+            | Builtin::ZAlgorithm
+            | Builtin::PowMod
+            | Builtin::InvMod
+            | Builtin::FloorSum
+            | Builtin::Crt => {
+                let p = self.pos(self.span(e.id));
+                self.acl_builtin(cx, b, &atys, vs, &mut pre, p)
+            }
             other => panic!("変換器のバグ（未実装）: 組み込み関数 {other:?}"),
         };
         value(pre, v)
@@ -550,6 +567,9 @@ impl Builder<'_> {
             return never(pre);
         };
         let r = vs.remove(0);
+        if matches!(rt, Ty::Acl(_) | Ty::Opaque(_)) {
+            return self.acl_method(cx, e, &rt, name, r, vs, args, pre);
+        }
         let mcall = |r: CExpr, n: &str, args: Vec<CExpr>| CExpr::MethodCall {
             recv: Box::new(r),
             name: n.into(),

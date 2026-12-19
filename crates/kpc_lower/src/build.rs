@@ -78,6 +78,9 @@ pub struct Plan {
     pub captured: HashSet<SymbolId>,
     /// 型付きのクロージャの表の番号 → 構造体の名前（`kp_clos_<n>`）。
     pub closure_names: Vec<String>,
+    /// セグ木の名前付き引数 `e`・`id` の識別子（ソースに無ければ None）。
+    pub sym_e: Option<kpc_base::Sym>,
+    pub sym_id: Option<kpc_base::Sym>,
     /// memo fn のインスタンス → 入れ物の名前（`kp_memo_<インスタンスの名前>`）。
     pub memo_names: HashMap<InstanceId, String>,
     /// 定数のシンボル → C++ の名前（7.5）。
@@ -196,6 +199,8 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
         lift,
         captured,
         closure_names,
+        sym_e: interner.get("e"),
+        sym_id: interner.get("id"),
         memo_names,
         const_names,
     }
@@ -209,6 +214,8 @@ pub struct Builder<'a> {
     pub src: &'a SourceFile,
     pub plan: &'a Plan,
     pub runtime: std::cell::RefCell<BTreeSet<RuntimeId>>,
+    /// セグ木の生成の実引数（場所の番号ごと。下げた後で `op` などを関数に切り出す）。
+    pub acl_args: HashMap<u32, Vec<HirArg>>,
     pub mode: Mode,
     /// 型ごとに生成した補助関数（C++出力 8.2）と、その名前。
     pub helpers: Vec<GenHelper>,
@@ -368,7 +375,7 @@ impl<'a> Builder<'a> {
     /// 変数を参照する式（クロージャの中のキャプチャは `(*u_k)`）。
     pub(crate) fn var_expr(&self, cx: &FnCx, s: SymbolId) -> CExpr {
         let v = CExpr::Var(self.var_name(cx, s));
-        if cx.derefs.contains(&s) {
+        if cx.derefs.contains(&s) || self.is_opt(s) {
             CExpr::Unary("*", Box::new(v))
         } else {
             v
@@ -649,11 +656,13 @@ impl<'a> Builder<'a> {
                         konst: false,
                     });
                 } else {
-                    out.push(CStmt::Expr(CExpr::Binary(
-                        "=",
-                        Box::new(self.var_expr(cx, *sym)),
-                        Box::new(v),
-                    )));
+                    // グローバルの ACL の変数は optional へ代入して構築する（8.4）。
+                    let lv = if self.is_opt(*sym) {
+                        CExpr::Var(name)
+                    } else {
+                        self.var_expr(cx, *sym)
+                    };
+                    out.push(CStmt::Expr(CExpr::Binary("=", Box::new(lv), Box::new(v))));
                 }
             }
             HirPlaceKind::Wild => self.discard(v, out),
@@ -1190,6 +1199,7 @@ impl<'a> Builder<'a> {
             }
             HirExprKind::Bool(b) => Self::val(CExpr::Lit(CLit::Bool(*b))),
             HirExprKind::Str(s) => Self::val(CExpr::Lit(CLit::Str(self.strs.get(*s).to_vec()))),
+            HirExprKind::Var(s) if self.is_opt(*s) => Self::val(self.opt_read(cx, *s, e.id)),
             HirExprKind::Var(s) => {
                 let v = self.var_expr(cx, *s);
                 Self::val(if cx.bool_refs.contains(s) {
@@ -1934,6 +1944,7 @@ impl<'a> Builder<'a> {
     ) -> Lowered {
         match callee {
             Callee::Builtin(Builtin::Print) => self.print(cx, args),
+            Callee::Builtin(Builtin::Segtree | Builtin::LazySegtree) => self.acl_new(cx, e, args),
             Callee::Builtin(b) => {
                 let vals: Vec<&HirExpr> = args.iter().map(|a| &a.value).collect();
                 self.builtin_call(cx, e, *b, &vals)

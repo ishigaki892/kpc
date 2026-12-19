@@ -1,0 +1,4 @@
+fn top() { gs.prod(0, 1) }
+print(0)
+print(top())
+gs = segtree([1, 2], op = |a, b| a + b, e = 0)
