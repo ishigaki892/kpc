@@ -1,0 +1,168 @@
+{
+  "name": "kpc",
+  "displayName": "kpc（競プロ専用言語）",
+  "description": "競プロ専用言語（.kp）の言語サポート。kpc lsp を起動して使う",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kp",
+        "aliases": [
+          "kp",
+          "競プロ専用言語"
+        ],
+        "extensions": [
+          ".kp"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "kp",
+        "scopeName": "source.kp",
+        "path": "./syntaxes/kp.tmLanguage.json"
+      }
+    ],
+    "semanticTokenModifiers": [
+      {
+        "id": "mutable",
+        "description": "書き換えられる変数・mut の仮引数"
+      },
+      {
+        "id": "global",
+        "description": "グローバル変数"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "kp",
+        "scopes": {
+          "variable.mutable": [
+            "variable.other.readwrite.kp"
+          ],
+          "variable.global": [
+            "variable.other.global.kp"
+          ],
+          "label": [
+            "entity.name.label.kp"
+          ]
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "kpc.showCpp",
+        "title": "C++ を表示（debug）",
+        "category": "kpc"
+      },
+      {
+        "command": "kpc.showCppSubmit",
+        "title": "C++ を表示（submit）",
+        "category": "kpc"
+      },
+      {
+        "command": "kpc.copySubmit",
+        "title": "提出用の C++ をコピー",
+        "category": "kpc"
+      },
+      {
+        "command": "kpc.runSamples",
+        "title": "すべての sample を実行",
+        "category": "kpc"
+      },
+      {
+        "command": "kpc.restartServer",
+        "title": "言語サーバーを再起動",
+        "category": "kpc"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "kpc.showCpp",
+          "when": "editorLangId == kp"
+        },
+        {
+          "command": "kpc.showCppSubmit",
+          "when": "editorLangId == kp"
+        },
+        {
+          "command": "kpc.copySubmit",
+          "when": "editorLangId == kp"
+        },
+        {
+          "command": "kpc.runSamples",
+          "when": "editorLangId == kp"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "kpc",
+      "properties": {
+        "kpc.serverPath": {
+          "type": "string",
+          "default": "kpc",
+          "description": "kpc の実行ファイル（`kpc lsp` で言語サーバーとして起動する）。変えたらサーバーを再起動する"
+        },
+        "kpc.gxx": {
+          "type": "string",
+          "default": "",
+          "description": "g++ のコマンド名。空なら環境変数 KPC_GXX、それも無ければ g++-15 などを探す"
+        },
+        "kpc.aclDir": {
+          "type": "string",
+          "default": "",
+          "description": "AtCoder Library のインクルードパス。空なら環境変数 KPC_ACL_DIR"
+        },
+        "kpc.sanitize": {
+          "type": "boolean",
+          "default": true,
+          "description": "sample の実行でサニタイザ（-fsanitize=address,undefined）を付ける"
+        },
+        "kpc.inlayHints.types": {
+          "type": "boolean",
+          "default": true,
+          "description": "型注釈の無い宣言の横に推論した型を出す"
+        },
+        "kpc.inlayHints.coercions": {
+          "type": "boolean",
+          "default": false,
+          "description": "暗黙の型変換（int -> float など）を出す"
+        },
+        "kpc.analysisDelayMs": {
+          "type": "number",
+          "default": 150,
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "編集してから解析を始めるまでの待ち時間（ミリ秒）"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "node ./out/test/grammar.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^5.4.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.0.0"
+  }
+}

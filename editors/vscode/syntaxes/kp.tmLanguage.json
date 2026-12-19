@@ -1,0 +1,224 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "kp",
+  "scopeName": "source.kp",
+  "comment": "サーバーが起きる前の色と、コメントの色を受け持つ（LSP 7.14）。キーワード・文字列・コメント・数・ラベル・設定だけ",
+  "patterns": [
+    {
+      "include": "#expr"
+    }
+  ],
+  "repository": {
+    "expr": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#chars"
+        },
+        {
+          "include": "#labels"
+        },
+        {
+          "include": "#settings"
+        },
+        {
+          "include": "#context-keywords"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#keywords"
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.kp",
+          "match": "//.*$"
+        },
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.kp",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.kp",
+          "begin": "\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "string.quoted.double.format.kp",
+          "begin": "\\bf\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.kp",
+              "match": "\\\\[ntr\\\\\\\"'0]"
+            },
+            {
+              "name": "constant.character.escape.brace.kp",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "name": "meta.embedded.expression.kp",
+              "begin": "\\{",
+              "end": "\\}|(?=$)",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.begin.kp"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.end.kp"
+                }
+              },
+              "contentName": "source.kp",
+              "patterns": [
+                {
+                  "include": "#braces"
+                },
+                {
+                  "include": "#expr"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.kp",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.kp",
+              "match": "\\\\[ntr\\\\\\\"'0]"
+            },
+            {
+              "name": "invalid.illegal.escape.kp",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "#expr"
+        }
+      ]
+    },
+    "chars": {
+      "patterns": [
+        {
+          "name": "string.quoted.single.kp",
+          "match": "'(?:\\\\[ntr\\\\\\\"'0]|[^\\\\'])'"
+        }
+      ]
+    },
+    "labels": {
+      "name": "entity.name.label.kp",
+      "match": "'[A-Za-z_][A-Za-z0-9_]*\\b(?!')"
+    },
+    "settings": {
+      "match": "^\\s*(@[A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.directive.kp"
+        }
+      }
+    },
+    "context-keywords": {
+      "comment": "文脈キーワード：行頭の mod・sample・gen・brute（識別子としても使えるので、続く形で見分ける）",
+      "match": "^\\s*(?:(mod)\\b(?=[ \\t]+\\w)|(sample)\\b(?=\\s*\\\"|\\s*$)|(gen|brute)\\b(?=\\s*\\{))",
+      "captures": {
+        "1": {
+          "name": "keyword.other.kp"
+        },
+        "2": {
+          "name": "keyword.other.kp"
+        },
+        "3": {
+          "name": "keyword.other.kp"
+        }
+      }
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.kp",
+          "match": "\\b0[xX][0-9A-Fa-f_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.kp",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.kp",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.kp",
+          "match": "\\b[0-9][0-9_]*[eE]-[0-9][0-9_]*\\b"
+        },
+        {
+          "name": "constant.numeric.integer.kp",
+          "match": "\\b[0-9][0-9_]*(?:[eE]\\+?[0-9][0-9_]*)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.kp",
+          "match": "\\b(?:if|else|match|for|in|while|loop|break|continue|return)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.kp",
+          "match": "\\bnot\\b"
+        },
+        {
+          "name": "storage.type.kp",
+          "match": "\\b(?:fn|let|const|mut|ref|struct|impl|enum|nonlocal|global|memo|testcases|read)\\b"
+        },
+        {
+          "name": "constant.language.boolean.kp",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "variable.language.self.kp",
+          "match": "\\bself\\b"
+        },
+        {
+          "name": "support.type.primitive.kp",
+          "match": "\\b(?:int|i128|float|f80|bool|char|str|mint|dmint|range|deque|set|multiset|ordset|map|hashmap|hashset|minheap|maxheap)\\b"
+        }
+      ]
+    }
+  }
+}

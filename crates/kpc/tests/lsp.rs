@@ -188,3 +188,40 @@ fn protocol_over_stdio() {
     let st = p.child.wait().unwrap();
     assert!(st.success(), "{st}");
 }
+
+/// `kpc lsp` が変換の関数を渡している（LSP 7.12）：`kpc.showCpp` と `kpc.copySubmit`。
+#[test]
+fn commands_over_stdio() {
+    let mut p = Proc::start();
+    p.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}),
+    );
+    p.wait(|v| v["id"] == 1);
+    p.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+    let text = "read n: int\nprint(n * 2)\nsample \"3\\n\" -> \"6\\n\"\n";
+    p.send(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": URI, "languageId": "kp", "version": 1, "text": text}}}));
+    p.send(
+        json!({"jsonrpc": "2.0", "id": 2, "method": "workspace/executeCommand",
+        "params": {"command": "kpc.showCpp", "arguments": [URI, "debug"]}}),
+    );
+    let r = p.wait(|v| v["id"] == 2);
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    assert!(
+        r["result"]["cpp"]
+            .as_str()
+            .unwrap()
+            .contains("#line 1 \"main.kp\"")
+    );
+    p.send(
+        json!({"jsonrpc": "2.0", "id": 3, "method": "workspace/executeCommand",
+        "params": {"command": "kpc.copySubmit", "arguments": [URI]}}),
+    );
+    let r = p.wait(|v| v["id"] == 3);
+    let cpp = r["result"]["cpp"].as_str().unwrap();
+    assert!(cpp.contains("int main()") && !cpp.contains("#line"));
+    p.send(json!({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": null}));
+    p.wait(|v| v["id"] == 4);
+    p.send(json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
+    assert!(p.child.wait().unwrap().success());
+}
