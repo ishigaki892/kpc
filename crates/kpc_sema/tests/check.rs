@@ -1,0 +1,223 @@
+//! 意味検査のテスト（全体 6.3、型推論 8.4、docs/errors.md の S の表）。
+//! 診断は「コード@行:列」の一覧で比べる。1 つの誤りから 1 つだけ出ることも確かめる。
+
+use kpc_base::{DiagnosticSink, SourceFile, StrTable};
+use kpc_syntax::{new_interner, parse_source};
+
+fn run(src: &str) -> (Vec<String>, String) {
+    let mut interner = new_interner();
+    let mut strs = StrTable::new();
+    let mut sink = DiagnosticSink::new();
+    let r = parse_source(src.as_bytes(), &mut interner, &mut strs, &mut sink);
+    let file = SourceFile::new("main.kp", src.as_bytes().to_vec());
+    assert!(
+        !sink.has_errors(),
+        "構文エラー:\n{}",
+        sink.render_all(&file)
+    );
+    kpc_sema::analyze(&r.ast, &interner, &strs, &mut sink);
+    let diags = sink
+        .sorted()
+        .iter()
+        .map(|d| {
+            let lc = file.line_col(d.span.lo);
+            format!("{}@{}:{}", d.code, lc.line, lc.col)
+        })
+        .collect();
+    (diags, sink.render_all(&file))
+}
+
+#[track_caller]
+fn err(src: &str, expected: &[&str]) {
+    let (d, r) = run(src);
+    assert_eq!(d, expected, "入力: {src:?}\n{r}");
+}
+
+#[track_caller]
+fn ok(src: &str) {
+    err(src, &[]);
+}
+
+#[test]
+fn s0002_read_only() {
+    // 要素・フィールドを通した書き換え、書き換えるメソッド、ref への受け渡し
+    err("fn f(a: [int]) { a[0] = 1 }", &["S0002@1:18"]);
+    err("fn f(a) { a.push(1) }\nb = [0]\nf(b)", &["S0002@1:11"]);
+    err("const N = 5\nN += 1", &["S0002@2:1"]);
+    err(
+        "struct P { x: int }\nimpl P { fn f(self) { self.x = 1 } }\np = P(1)\np.f()",
+        &["S0002@2:23"],
+    );
+    err(
+        "fn g(ref a) { a += 1 }\nfn f(a: int) { g(a) }",
+        &["S0002@2:18"],
+    );
+    err("for x in [[1]] { x.push(2) }", &["S0002@1:18"]);
+    err(
+        "fn f(a: [int]) { for mut x in a { x += 1 } }",
+        &["S0002@1:31"],
+    );
+    err("fn f(a: int) { chmin(a, 0) }", &["S0002@1:22"]);
+    // ネストした関数・クロージャの中からの書き換え
+    err(
+        "fn f(a: [int]) {\n    fn g() { a.push(1) }\n    g()\n}",
+        &["S0002@2:14"],
+    );
+    err(
+        "fn f(a: [int]) {\n    h = || a.push(1)\n    h()\n}",
+        &["S0002@2:12"],
+    );
+    ok("fn f(ref a) { a.push(1) }\nb = [0]\nf(b)");
+    ok("fn f(mut a) { a.push(1) }\nf([0])");
+    ok("struct P { x: int }\nimpl P { fn f(ref self) { self.x = 1 } }\np = P(1)\np.f()");
+    // 別のインスタンスでも同じ誤りは 1 つ
+    err("fn f(a) { a.push(1) }\nf([0])\nf([0.5])", &["S0002@1:11"]);
+}
+
+#[test]
+fn s0005_s0006_match() {
+    err(
+        "enum D { U, L }\nd = D::U\nmatch d { D::U => print(1) }",
+        &["S0005@3:1"],
+    );
+    // ガード付きの分岐は数えない
+    err(
+        "enum D { U, L }\nd = D::U\nmatch d { D::U => print(1), D::L if true => print(2) }",
+        &["S0005@3:1"],
+    );
+    ok("enum D { U, L }\nd = D::U\nmatch d { D::U => print(1), _ => print(2) }");
+    ok("enum D { U, L }\nd = D::U\nmatch d { D::U | D::L => print(1) }");
+    err(
+        "x = 3\ny = match x { 0 => 1, 1 => 2 }\nprint(y)",
+        &["S0006@2:5"],
+    );
+    ok("x = 3\ny = match x { 0 => 1, n => n }\nprint(y)");
+    ok("x = 3\nmatch x { 0 => print(0) }");
+    ok("b = true\ny = match b { true => 1, false => 0 }\nprint(y)");
+}
+
+#[test]
+fn s0007_s0008_comparison_and_hash() {
+    let eq_only = "struct P { x: int }\nimpl P { fn ==(self, o: P) { self.x == o.x } }\n";
+    err(
+        &format!("{eq_only}p = P(1)\nq = P(2)\nprint(p < q)"),
+        &["S0007@5:7"],
+    );
+    ok(&format!(
+        "{eq_only}p = P(1)\nq = P(2)\nprint(p == q, p != q)"
+    ));
+    err(&format!("{eq_only}s = set[P(1)]"), &["S0007@3:1"]);
+    // フィールドの型も見る
+    err(
+        &format!("{eq_only}struct Q {{ s: set<P> }}"),
+        &["S0007@3:12"],
+    );
+    err(
+        &format!("{eq_only}a = [P(1)]\nb = sorted(a)"),
+        &["S0007@4:5"],
+    );
+    err(
+        "mod 998244353\na: mint = 1\nb: mint = 2\nprint(a < b)",
+        &["S0007@4:7"],
+    );
+    ok("struct P { x: int }\np = P(1)\nq = P(2)\nprint(p < q)");
+    let lt_only = "struct P { x: int }\nimpl P { fn <(self, o: P) { self.x < o.x } }\n";
+    err(
+        &format!("{lt_only}s: hashset<P> = hashset[]\ns.insert(P(1))"),
+        &["S0008@3:1"],
+    );
+    ok(
+        "struct P { x: int }\nimpl P {\n    fn <(self, o: P) { self.x < o.x }\n    fn hash(self) -> int { self.x }\n}\ns: hashset<P> = hashset[]\ns.insert(P(1))",
+    );
+    ok("struct P { x: int }\ns: hashset<P> = hashset[]\ns.insert(P(1))");
+}
+
+#[test]
+fn s0009_ref_args() {
+    err("fn f(ref x) { x += 1 }\nf(1)", &["S0009@2:3"]);
+    err(
+        "fn f(ref x) { x = true }\na = [false]\nf(a[0])",
+        &["S0009@3:3"],
+    );
+    err(
+        "fn f(ref x) { x = true }\na = [false]\nfor mut b in a { f(b) }",
+        &["S0009@3:20"],
+    );
+    err("x = 1\nchmin(x + 0, 3)", &["S0009@2:7"]);
+    ok("fn f(ref x) { x += 1 }\na = [1]\nf(a[0])");
+}
+
+#[test]
+fn s0010_s0011_closures_in_acl_and_globals() {
+    err(
+        "y = 5\na = [1, 2]\ns = segtree(a, op=|p, q| p + q + y, e=0)",
+        &["S0010@3:19"],
+    );
+    err(
+        "y = 0\na = [1]\ns = segtree(a, op=|p, q| p + q, e=y)",
+        &["S0010@3:35"],
+    );
+    ok("a = [1, 2]\ns = segtree(a, op=|p, q| p + q, e=0)");
+    err("y = 1\nf = |x| x + y\nfn g() { f(1) }\ng()", &["S0011@2:1"]);
+}
+
+#[test]
+fn s0012_memo_shape() {
+    err(
+        "memo fn f(ref x) { x }\na = 1\nprint(f(a))",
+        &["S0012@1:11"],
+    );
+    err("memo fn f(x) { print(x) }\nf(1)", &["S0012@1:9"]);
+    err(
+        "memo[2, 2, 2, 2] fn f(a, b, c, d) { 0 }\nprint(f(0, 0, 0, 0))",
+        &["S0012@1:21"],
+    );
+}
+
+#[test]
+fn s0013_s0014_closure_escape() {
+    err(
+        "fn mk(y) { |x| x + y }\nf = mk(1)\nprint(f(2))",
+        &["S0013@1:12"],
+    );
+    ok("fn mk() { |x| x + 1 }\nf = mk()\nprint(f(2))");
+    err(
+        "fs = []\nfor i in 0..3 {\n    fs.push(|x| x + i)\n}\nprint(fs[0](1))",
+        &["S0014@3:13"],
+    );
+    err(
+        "p = []\nfor i in 0..3 {\n    f = |x: int| x + i\n    p.push((f, 1))\n}\nprint(p[0].1)",
+        &["S0014@4:12"],
+    );
+    ok("for i in 0..3 {\n    f = |x| x + i\n    print(f(1))\n}");
+    ok("y = 1\nfs = []\nfs.push(|x| x + y)\nprint(fs[0](1))");
+}
+
+#[test]
+fn s0015_struct_cycle() {
+    err("struct A { b: B }\nstruct B { a: A }", &["S0015@1:8"]);
+    err("struct A { s: set<A> }", &["S0015@1:8"]);
+    ok("struct A { c: [A] }");
+}
+
+#[test]
+fn s0016_memo_key() {
+    err("memo fn f(x) { 0 }\nprint(f(1.5))", &["S0016@1:9"]);
+    ok("memo fn f(x, s) { 0 }\nprint(f((1, 'a'), \"s\"))");
+}
+
+#[test]
+fn s0017_gen_touches_top() {
+    err(
+        "x = 1\nfn f() { x }\nprint(f())\ngen {\n    print(f())\n}",
+        &["S0017@5:11"],
+    );
+    ok("fn f() { 1 }\nprint(f())\ngen {\n    print(f())\n}");
+}
+
+#[test]
+fn s0018_float_range() {
+    err("x = 1.0e400", &["S0018@1:5"]);
+    ok("x: f80 = 1.0e400");
+    ok("x = 1.7e308");
+}
