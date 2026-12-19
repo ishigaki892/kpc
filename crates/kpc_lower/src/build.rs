@@ -370,6 +370,7 @@ impl<'a> Builder<'a> {
                         HirReadTypeKind::Str => ("kp_read_str", Ty::Str),
                         HirReadTypeKind::Char => ("kp_read_char", Ty::Char),
                         HirReadTypeKind::Line => ("kp_read_line", Ty::Str),
+                        _ => unreachable!("型推論が未実装として止める"),
                     };
                     self.use_rt(RuntimeId::In);
                     let call = CExpr::Call {
@@ -382,6 +383,7 @@ impl<'a> Builder<'a> {
                     self.assign(cx, &it.place, v, out);
                 }
             }
+            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
 
@@ -408,6 +410,7 @@ impl<'a> Builder<'a> {
                 }
             }
             HirPlaceKind::Wild => self.discard(v, out),
+            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
 
@@ -497,6 +500,7 @@ impl<'a> Builder<'a> {
             match p.kind {
                 HirPlaceKind::Name { sym, .. } => Some(ctype(&b.sym_ty(cx, sym))),
                 HirPlaceKind::Wild => None,
+                _ => unreachable!("型推論が未実装として止める"),
             }
         }
     }
@@ -873,17 +877,20 @@ impl<'a> Builder<'a> {
                     val: Val::Unit,
                 }
             }
-            HirExprKind::For {
-                var, iter, body, ..
-            } => {
+            HirExprKind::For { pat, iter, body } => {
+                let var = match &pat.kind {
+                    HirForPatKind::Bind(s) => Some(*s),
+                    HirForPatKind::Wild => None,
+                    HirForPatKind::Tuple(_) => unreachable!("型推論が未実装として止める"),
+                };
                 let mut out = Vec::new();
-                self.for_loop(cx, e.id, *var, iter, body, &mut out);
+                self.for_loop(cx, e.id, var, iter, body, &mut out);
                 Lowered {
                     pre: out,
                     val: Val::Unit,
                 }
             }
-            HirExprKind::Break { target } => {
+            HirExprKind::Break { target, .. } => {
                 let s = self.jump(cx, *target, true);
                 Lowered {
                     pre: vec![s],
@@ -916,6 +923,7 @@ impl<'a> Builder<'a> {
                     val: Val::Never,
                 }
             }
+            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
 
@@ -1286,6 +1294,7 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
 

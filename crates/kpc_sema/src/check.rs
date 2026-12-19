@@ -103,6 +103,8 @@ impl Checker<'_> {
                 }
             }
             HirStmtKind::Expr(e) => self.expr(e),
+            // まだ型推論が扱えない（未実装の診断が出ている）。
+            HirStmtKind::Testcases(_) | HirStmtKind::Const(_) | HirStmtKind::Fn(_) => {}
         }
     }
 
@@ -230,11 +232,10 @@ impl Checker<'_> {
                 self.expr(iter);
                 self.block(body);
             }
-            HirExprKind::Return(v) => {
-                if let Some(x) = v {
-                    self.expr(x);
-                }
-            }
+            HirExprKind::Return(Some(x)) => self.expr(x),
+            HirExprKind::Return(None) => {}
+            // まだ型推論が扱えない（未実装の診断が出ている）。
+            _ => {}
         }
     }
 }

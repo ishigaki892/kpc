@@ -346,6 +346,17 @@ impl<'a> Infer<'a> {
         }
     }
 
+    /// まだ扱えない構文。「未実装」を 1 回出して誤り型にする。
+    fn todo(&mut self, span: Span, what: &str) -> TyVar {
+        let d = self.report(
+            kpc_base::Code::TODO,
+            span,
+            format!("{what}はまだ変換器が扱えない（開発中）"),
+        );
+        self.emit(d);
+        self.new_var(State::Error, false)
+    }
+
     fn emit(&mut self, d: Option<Diagnostic>) {
         if let Some(d) = d {
             self.sink.push(d);
@@ -868,6 +879,7 @@ impl<'a> Infer<'a> {
             HirTypeKind::Range => Shape::Range,
             HirTypeKind::Vec(e) => Shape::Vec(self.ty_var(e)),
             HirTypeKind::Tuple(ts) => Shape::Tuple(ts.iter().map(|t| self.ty_var(t)).collect()),
+            _ => return self.todo(self.hir.span(t.id), "この型注釈"),
         };
         self.known(s)
     }
@@ -1063,6 +1075,10 @@ impl<'a> Infer<'a> {
                         HirReadTypeKind::F80 => Shape::Num(NumTy::F80),
                         HirReadTypeKind::Str | HirReadTypeKind::Line => Shape::Str,
                         HirReadTypeKind::Char => Shape::Char,
+                        _ => {
+                            self.todo(self.hir.span(it.ty.id), "この read の型");
+                            continue;
+                        }
                     };
                     let tv = self.known(t);
                     self.record(it.ty.id, tv);
@@ -1076,6 +1092,18 @@ impl<'a> Infer<'a> {
                 let v = self.expr(e);
                 matches!(self.state(v), State::Known(Shape::Never))
             }
+            HirStmtKind::Testcases(_) => {
+                self.todo(self.hir.span(s.id), "testcases");
+                false
+            }
+            HirStmtKind::Const(_) => {
+                self.todo(self.hir.span(s.id), "const");
+                false
+            }
+            HirStmtKind::Fn(_) => {
+                self.todo(self.hir.span(s.id), "ネストした関数");
+                false
+            }
         }
     }
 
@@ -1083,6 +1111,7 @@ impl<'a> Infer<'a> {
         let v = match &p.kind {
             HirPlaceKind::Name { sym, .. } => self.sym_var(*sym),
             HirPlaceKind::Wild => self.open(),
+            _ => self.todo(self.hir.span(p.id), "この左辺"),
         };
         self.record(p.id, v);
         v
@@ -1126,6 +1155,9 @@ impl<'a> Infer<'a> {
             HirExprKind::Const { which, .. } => match which {
                 BuiltinConst::Inf => self.new_var(State::Open(Lower::IntLit), true),
                 BuiltinConst::IntMin | BuiltinConst::IntMax => self.known(Shape::Num(NumTy::Int)),
+                BuiltinConst::I128Min | BuiltinConst::I128Max => {
+                    self.known(Shape::Num(NumTy::I128))
+                }
             },
             HirExprKind::Unary { op, expr } => {
                 let ev = self.expr(expr);
@@ -1258,18 +1290,16 @@ impl<'a> Infer<'a> {
                 self.block(body, false);
                 self.known(Shape::Unit)
             }
-            HirExprKind::For {
-                var,
-                pat_id,
-                iter,
-                body,
-            } => {
+            HirExprKind::For { pat, iter, body } => {
                 let iv = self.expr(iter);
-                let elem = match var {
-                    Some(s) => self.sym_var(*s),
-                    None => self.open(),
+                let elem = match &pat.kind {
+                    HirForPatKind::Bind(s) => self.sym_var(*s),
+                    HirForPatKind::Wild => self.open(),
+                    HirForPatKind::Tuple(_) => {
+                        self.todo(self.hir.span(pat.id), "タプルの for の束縛")
+                    }
                 };
-                self.record(*pat_id, elem);
+                self.record(pat.id, elem);
                 let sp = self.hir.span(iter.id);
                 self.watch(
                     Deferred::Iter {
@@ -1282,6 +1312,7 @@ impl<'a> Infer<'a> {
                 self.block(body, false);
                 self.known(Shape::Unit)
             }
+            HirExprKind::Break { value: Some(_), .. } => self.todo(span, "`break 値`"),
             HirExprKind::Break { .. } | HirExprKind::Continue { .. } => self.known(Shape::Never),
             HirExprKind::Return(v) => {
                 let ret = self.inst_ret[self.cur.index()].expect("関数の中の return");
@@ -1298,6 +1329,8 @@ impl<'a> Infer<'a> {
                 }
                 self.known(Shape::Never)
             }
+            HirExprKind::Char(_) => self.todo(span, "文字リテラル"),
+            _ => self.todo(span, "この式"),
         };
         if !matches!(e.kind, HirExprKind::Var(_)) {
             self.set_site(v, span, false);
@@ -1374,6 +1407,12 @@ impl<'a> Infer<'a> {
                 self.data(r).unit_ok = true;
                 self.flow(ret, r, None, span);
                 r
+            }
+            _ => {
+                for a in args {
+                    self.expr(&a.value);
+                }
+                self.todo(span, "この呼び出し")
             }
         }
     }
