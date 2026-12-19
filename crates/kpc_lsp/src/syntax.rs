@@ -72,7 +72,9 @@ impl Defs<'_> {
         }
         DefNode {
             name,
-            kind: if method {
+            kind: if matches!(f.name, FnName::Op(_)) {
+                lt::SymbolKind::OPERATOR
+            } else if method {
                 lt::SymbolKind::METHOD
             } else {
                 lt::SymbolKind::FUNCTION
@@ -153,7 +155,7 @@ impl Defs<'_> {
             ),
             ItemKind::Impl { target, methods } => node(
                 format!("impl {}", self.name(target)),
-                lt::SymbolKind::CLASS,
+                lt::SymbolKind::NAMESPACE,
                 None,
                 self.span(target.id),
                 methods.iter().map(|m| self.func(m, true)).collect(),
@@ -167,7 +169,7 @@ impl Defs<'_> {
             ),
             ItemKind::Testcases { body, .. } => node(
                 "testcases".into(),
-                lt::SymbolKind::NAMESPACE,
+                lt::SymbolKind::MODULE,
                 None,
                 head,
                 self.nested_fns(body),
@@ -190,7 +192,7 @@ impl Defs<'_> {
                 *samples += 1;
                 node(
                     format!("sample {samples}"),
-                    lt::SymbolKind::EVENT,
+                    lt::SymbolKind::OBJECT,
                     None,
                     head,
                     Vec::new(),
@@ -217,7 +219,7 @@ fn clamp(n: &mut DefNode, outer: Span) {
     }
 }
 
-/// AST から定義の木を作る（最上位の変数は含めない）。
+/// 定義の木（6.4）。AST から作り、HIR があれば最上位の変数を足す。
 pub fn def_tree(snap: &Snapshot) -> Vec<DefNode> {
     let d = Defs {
         ast: &snap.front.ast,
@@ -233,8 +235,45 @@ pub fn def_tree(snap: &Snapshot) -> Vec<DefNode> {
         .iter()
         .filter_map(|it| d.item(it, &mut samples))
         .collect();
+    out.extend(top_vars(snap));
+    out.sort_by_key(|n| n.span.lo);
     for n in &mut out {
         clamp(n, all);
+    }
+    out
+}
+
+/// 最上位の変数（代入が宣言かどうかは名前解決で決まるので、HIR があるときだけ。6.4）。
+/// 範囲は宣言した文、`detail` は型（型推論まで届いた版だけ）。
+fn top_vars(snap: &Snapshot) -> Vec<DefNode> {
+    use kpc_sema::hir::{HirStmtKind, SymbolKind};
+    let Some(hir) = snap.front.hir.as_ref() else {
+        return Vec::new();
+    };
+    let typed = snap.front.typed.as_ref();
+    let mut out = Vec::new();
+    for (i, sym) in hir.symbols.iter().enumerate() {
+        if !matches!(sym.kind, SymbolKind::TopVar { .. }) {
+            continue;
+        }
+        let stmt = hir
+            .top
+            .iter()
+            .filter(|s| matches!(s.kind, HirStmtKind::Assign { .. } | HirStmtKind::Read(_)))
+            .map(|s| hir.span(s.id))
+            .find(|sp| sp.lo <= sym.decl.lo && sym.decl.hi <= sp.hi)
+            .unwrap_or(sym.decl);
+        let detail = typed
+            .and_then(|t| t.global_types.get(&kpc_sema::hir::SymbolId(i as u32)))
+            .map(|t| t.show(hir, &snap.interner).to_string());
+        out.push(DefNode {
+            name: snap.interner.resolve(sym.name).to_string(),
+            kind: lt::SymbolKind::VARIABLE,
+            detail,
+            span: stmt,
+            name_span: sym.decl,
+            children: Vec::new(),
+        });
     }
     out
 }
@@ -492,7 +531,17 @@ pub fn legend() -> lt::SemanticTokensLegend {
 }
 
 fn ty(name: &str) -> u32 {
+    token_type(name)
+}
+
+/// 種類の番号（凡例の並び）。
+pub fn token_type(name: &str) -> u32 {
     TOKEN_TYPES.iter().position(|t| *t == name).unwrap() as u32
+}
+
+/// 修飾のビット。
+pub fn modifier(name: &str) -> u32 {
+    1 << TOKEN_MODIFIERS.iter().position(|t| *t == name).unwrap()
 }
 
 /// 色を付けるトークン 1 つ（範囲・種類・修飾のビット）。

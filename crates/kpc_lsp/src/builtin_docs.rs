@@ -1,0 +1,542 @@
+//! 組み込みの関数・メソッド・定数の説明文の表（LSP 11 章の 3）。
+//!
+//! 型の書き方は型推論 9 章の規則を人が読める形に書き下したもの、説明は仕様書の該当する節から
+//! 1 行ずつ抜いたもの。`builtin` は `Builtin` の全種類を `_` なしの `match` で引くので、
+//! 種類が増えたらここがコンパイルエラーになる。
+
+use kpc_sema::Ty;
+use kpc_sema::hir::{Builtin, BuiltinConst};
+use kpc_sema::ty::{CollTy, OpaqueTy};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Doc {
+    /// 型の書き方（````kp` で囲んで出す）。
+    pub sig: &'static str,
+    /// 1 行の説明。
+    pub desc: &'static str,
+}
+
+const fn d(sig: &'static str, desc: &'static str) -> Doc {
+    Doc { sig, desc }
+}
+
+/// 組み込み関数。
+pub fn builtin(b: Builtin) -> Doc {
+    use Builtin as B;
+    match b {
+        B::Len => d(
+            "len(a: コレクション | str | range) -> int",
+            "要素の数。`int` を返す（符号なしにならない）",
+        ),
+        B::Max => d(
+            "max(a: [T] | deque<T> | set<T> | multiset<T> | ordset<T>) -> T\nmax(a: J, b: J, ...) -> J",
+            "引数が 1 つならコレクションの最大（空ならエラー）、2 つ以上ならその中の最大。型が違えば暗黙の型変換でそろえる",
+        ),
+        B::Min => d(
+            "min(a: [T] | deque<T> | set<T> | multiset<T> | ordset<T>) -> T\nmin(a: J, b: J, ...) -> J",
+            "引数が 1 つならコレクションの最小（空ならエラー）、2 つ以上ならその中の最小。型が違えば暗黙の型変換でそろえる",
+        ),
+        B::Sum => d(
+            "sum(a: [N] | deque<N> | set<N> | multiset<N> | ordset<N> | hashset<N> | range) -> N",
+            "総和。空なら 0",
+        ),
+        B::Sorted => d(
+            "sorted(a: [T] | str) -> 同じ型",
+            "ソートした写しを返す（Python と同じ意味）",
+        ),
+        B::All => d("all(a: [bool]) -> bool", "すべて真か（Python と同じ意味）"),
+        B::Any => d(
+            "any(a: [bool]) -> bool",
+            "どれかが真か（Python と同じ意味）",
+        ),
+        B::Prefix => d(
+            "prefix(a: [N]) -> [N]",
+            "累積和。長さ `len(a) + 1` で先頭が 0",
+        ),
+        B::Compress => d(
+            "compress(a: [T]) -> ([int], [T])",
+            "座標圧縮。`(圧縮後の配列, 元の値のソート済み配列)` を返す",
+        ),
+        B::Rle => d(
+            "rle(a: [T]) -> [(T, int)]\nrle(s: str) -> [(char, int)]",
+            "ランレングス圧縮。`[(値, 個数)]` を返す",
+        ),
+        B::Popcount => d("popcount(x: int | i128) -> int", "立っているビットの数"),
+        B::Isqrt => d(
+            "isqrt(x: int | i128) -> 同じ型",
+            "⌊√x⌋ を誤差なく返す。負ならエラー",
+        ),
+        B::Gcd => d("gcd(a: Z, b: Z) -> Z", "最大公約数"),
+        B::Lcm => d("lcm(a: Z, b: Z) -> Z", "最小公倍数"),
+        B::FloorDiv => d(
+            "floor_div(a: Z, b: Z) -> Z",
+            "負の無限大の方向に丸めた割り算（`/` と同じ）",
+        ),
+        B::CeilDiv => d(
+            "ceil_div(a: Z, b: Z) -> Z",
+            "正の無限大の方向に丸めた割り算",
+        ),
+        B::Rand => d(
+            "rand(lo: int, hi: int) -> int",
+            "`lo` 以上 `hi` 以下の乱数。シードは実行時刻から作り、`@seed 42` で固定できる",
+        ),
+        B::Shuffle => d("shuffle(ref a: [T])", "配列をその場で並べ替える（乱数）"),
+        B::RandChoice => d("rand_choice(a: [T]) -> T", "配列から 1 つを乱数で選ぶ"),
+        B::LowerBound => d(
+            "lower_bound(a: [T], x: T) -> int",
+            "ソート済みの配列で `x` 以上の最初の添字（0 以上 `len(a)` 以下）",
+        ),
+        B::UpperBound => d(
+            "upper_bound(a: [T], x: T) -> int",
+            "ソート済みの配列で `x` より大きい最初の添字（0 以上 `len(a)` 以下）",
+        ),
+        B::Chmin => d(
+            "chmin(ref a: T, b: T) -> bool",
+            "`b` の方が小さければ `a` を `b` にして `true` を返す",
+        ),
+        B::Chmax => d(
+            "chmax(ref a: T, b: T) -> bool",
+            "`b` の方が大きければ `a` を `b` にして `true` を返す",
+        ),
+        B::IsInf => d(
+            "is_inf(x: N) -> bool",
+            "`INF` か（modint は除く。INF の扱いの節）",
+        ),
+        B::Yesno => d(
+            "yesno(c: bool) -> str",
+            "真なら `Yes`、偽なら `No`（`@yes` / `@no` で変えられる）",
+        ),
+        B::Print => d(
+            "print(...: any, sep: str = \" \", end: str = \"\\n\")",
+            "値を空白区切りで出力する",
+        ),
+        B::Dbg => d(
+            "dbg(x: any)",
+            "デバッグ用に式と値を標準エラー出力に書く（提出用の出力では消える）",
+        ),
+        B::Utf8Chars => d(
+            "utf8_chars(s: str) -> [str]",
+            "UTF-8 の文字ごとに分けた文字列の配列",
+        ),
+        B::Floor => d(
+            "floor(x: float | f80 | Z) -> int",
+            "負の無限大の方向に丸める",
+        ),
+        B::Ceil => d(
+            "ceil(x: float | f80 | Z) -> int",
+            "正の無限大の方向に丸める",
+        ),
+        B::Round => d("round(x: float | f80 | Z) -> int", "四捨五入する"),
+        B::Adj => d(
+            "adj(n: int, edges: [(int, int)], undirected | directed) -> [[int]]\nadj(n: int, edges: [(int, int, int)], undirected | directed) -> [[(int, int)]]",
+            "辺の列から隣接リストを作る。重み付きなら `(行き先, 重み)` の列",
+        ),
+        B::Bfs => d(
+            "bfs(g: [[int]], s: int) -> [int]",
+            "重みなしグラフの始点からの距離。到達不能は -1",
+        ),
+        B::Toposort => d(
+            "toposort(g: [[int]]) -> [int]",
+            "有向グラフの頂点の順序。閉路があれば空配列",
+        ),
+        B::Dijkstra => d(
+            "dijkstra(g: [[(int, int)]], s: int) -> [int]",
+            "重み付きグラフの始点からの距離。到達不能は `INF`。負の重みはエラー",
+        ),
+        B::Enumerate => d(
+            "enumerate(a) -> (int, T) の列",
+            "添字と要素の組（`for` と内包表記の中だけで使える）",
+        ),
+        B::Zip => d(
+            "zip(a, b, ...) -> (T, U, ...) の列",
+            "要素を組にする（`for` と内包表記の中だけで使える）",
+        ),
+        B::Segtree => d(
+            "segtree(a: [S], op = |x: S, y: S| -> S, e = S) -> segtree",
+            "セグ木。要素の型は初期配列から決まる。`op`・`e` のクロージャは外側の変数を参照できない",
+        ),
+        B::LazySegtree => d(
+            "lazy_segtree(a: [S], op, e, mapping = |f: F, x: S| -> S, composition = |f: F, g: F| -> F, id = F) -> lazy_segtree",
+            "遅延セグ木。作用素の型は `id` から決まる。`composition(f, g)` は先に g、後で f を適用した作用素",
+        ),
+        B::Dsu => d("dsu(n: int) -> dsu", "Union-Find（ACL の `dsu`）"),
+        B::Fenwick => d(
+            "fenwick(n: int) -> fenwick",
+            "フェニック木（ACL の `fenwick_tree<i64>`）",
+        ),
+        B::SccGraph => d(
+            "scc_graph(n: int) -> scc_graph",
+            "強連結成分分解（ACL の `scc_graph`）",
+        ),
+        B::MaxFlow => d(
+            "max_flow(n: int) -> max_flow",
+            "最大流（ACL の `mf_graph<i64>`）",
+        ),
+        B::McfGraph => d(
+            "mcf_graph(n: int) -> mcf_graph",
+            "最小費用流（ACL の `mcf_graph<i64, i64>`）",
+        ),
+        B::TwoSat => d("two_sat(n: int) -> two_sat", "2-SAT（ACL の `two_sat`）"),
+        B::Convolution => d(
+            "convolution(a: [mint<P>], b: [mint<P>]) -> [mint<P>]\nconvolution(a: [int], b: [int]) -> [int]",
+            "畳み込み（`mint` の配列なら mod が自動で一致する）",
+        ),
+        B::SuffixArray => d("suffix_array(s: str | [int]) -> [int]", "接尾辞配列（ACL）"),
+        B::LcpArray => d(
+            "lcp_array(s: str | [int], sa: [int]) -> [int]",
+            "LCP 配列（ACL）",
+        ),
+        B::ZAlgorithm => d("z_algorithm(s: str | [int]) -> [int]", "Z 配列（ACL）"),
+        B::PowMod => d("pow_mod(x: int, n: int, m: int) -> int", "x^n mod m（ACL）"),
+        B::InvMod => d(
+            "inv_mod(x: int, m: int) -> int",
+            "x の mod m での逆元（ACL）",
+        ),
+        B::FloorSum => d(
+            "floor_sum(n: int, m: int, a: int, b: int) -> int",
+            "Σ_{i<n} ⌊(a·i + b) / m⌋（ACL）",
+        ),
+        B::Crt => d(
+            "crt(r: [int], m: [int]) -> (int, int)",
+            "中国剰余定理。`(値, 法)` を返す（ACL）",
+        ),
+    }
+}
+
+/// 組み込みの定数。
+pub fn constant(c: BuiltinConst) -> Doc {
+    match c {
+        BuiltinConst::Inf => d(
+            "INF: int | float",
+            "行き先の型で値が変わる。`int` なら 2×10^18、`float` なら無限大",
+        ),
+        BuiltinConst::IntMin => d("INT_MIN: int", "`int`（64bit）の最小値"),
+        BuiltinConst::IntMax => d("INT_MAX: int", "`int`（64bit）の最大値"),
+        BuiltinConst::I128Min => d("I128_MIN: i128", "`i128` の最小値"),
+        BuiltinConst::I128Max => d("I128_MAX: i128", "`i128` の最大値"),
+    }
+}
+
+/// `adj` の第 3 引数の印。
+pub fn adj_mode(directed: bool) -> Doc {
+    if directed {
+        d("directed", "`adj` の第 3 引数：有向グラフにする")
+    } else {
+        d(
+            "undirected",
+            "`adj` の第 3 引数：無向グラフにする（辺を両向きに足す）",
+        )
+    }
+}
+
+/// 組み込みの名前付き引数。
+pub fn named_arg(b: Builtin, name: &str) -> Option<Doc> {
+    Some(match (b, name) {
+        (Builtin::Print, "sep") => d("sep: str = \" \"", "値と値の間に出す文字列"),
+        (Builtin::Print, "end") => d("end: str = \"\\n\"", "最後に出す文字列"),
+        (Builtin::Segtree | Builtin::LazySegtree, "op") => {
+            d("op = |x: S, y: S| -> S", "モノイドの演算")
+        }
+        (Builtin::Segtree | Builtin::LazySegtree, "e") => d("e = S", "モノイドの単位元"),
+        (Builtin::LazySegtree, "mapping") => d(
+            "mapping = |f: F, x: S| -> S",
+            "作用素 f を要素 x に作用させる",
+        ),
+        (Builtin::LazySegtree, "composition") => d(
+            "composition = |f: F, g: F| -> F",
+            "先に g、後で f を適用した作用素",
+        ),
+        (Builtin::LazySegtree, "id") => d("id = F", "恒等の作用素。作用素の型はここから決まる"),
+        _ => return None,
+    })
+}
+
+/// 受け手の型の種類（メソッドの表を引くため）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Recv {
+    Vec,
+    Deque,
+    /// `set`・`ordset`・`hashset`
+    Set(CollTy),
+    MultiSet,
+    Map(CollTy),
+    Heap,
+    Range,
+    Mint,
+    Seg,
+    Opaque(OpaqueTy),
+    Other,
+}
+
+fn recv_of(t: &Ty) -> Recv {
+    match t {
+        Ty::Vec(_) => Recv::Vec,
+        Ty::Coll(c, _) => match c {
+            CollTy::Vec => Recv::Vec,
+            CollTy::Deque => Recv::Deque,
+            CollTy::Set | CollTy::OrdSet | CollTy::HashSet => Recv::Set(*c),
+            CollTy::MultiSet => Recv::MultiSet,
+            CollTy::Map | CollTy::HashMap => Recv::Map(*c),
+            CollTy::MinHeap | CollTy::MaxHeap => Recv::Heap,
+        },
+        Ty::Range => Recv::Range,
+        Ty::Mint(_) | Ty::Dmint(_) => Recv::Mint,
+        Ty::Acl(_) => Recv::Seg,
+        Ty::Opaque(o) => Recv::Opaque(*o),
+        _ => Recv::Other,
+    }
+}
+
+/// 組み込みのメソッド。受け手の型ごとに書き方を変える。受け手が分からなければ名前だけで引く。
+pub fn method(recv: Option<&Ty>, name: &str) -> Option<Doc> {
+    use Recv as R;
+    let r = recv.map(recv_of).unwrap_or(R::Other);
+    let ordered = matches!(r, R::Set(CollTy::Set | CollTy::OrdSet) | R::MultiSet);
+    Some(match (r, name) {
+        (R::Vec | R::Other, "push") => d("a.push(x: T)", "末尾に足す"),
+        (R::Vec | R::Other, "pop") => d("a.pop() -> T", "末尾を取り出す。空ならエラー"),
+        (R::Vec | R::Other, "sort") => d("a.sort()", "その場で昇順に並べる"),
+        (R::Vec | R::Other, "rev") => d("a.rev()", "配列をその場で逆順にする（値を返さない）"),
+        (R::Vec | R::Other, "dedup") => d("a.dedup()", "隣り合う同じ要素を 1 つにする"),
+        (R::Vec | R::Other, "sort_by_key") => d(
+            "a.sort_by_key(f: |x: T| -> K)",
+            "キー `f(x)` の昇順にその場で並べる",
+        ),
+        (R::Vec | R::Other, "map") => {
+            d("a.map(f: |x: T| -> U) -> [U]", "各要素に `f` を当てた配列")
+        }
+        (R::Deque | R::Other, "push_front") => d("q.push_front(x: T)", "先頭に足す"),
+        (R::Deque | R::Other, "push_back") => d("q.push_back(x: T)", "末尾に足す"),
+        (R::Deque | R::Other, "pop_front") => {
+            d("q.pop_front() -> T", "先頭を取り出す。空ならエラー")
+        }
+        (R::Deque | R::Other, "pop_back") => d("q.pop_back() -> T", "末尾を取り出す。空ならエラー"),
+        (R::Set(_) | R::MultiSet | R::Other, "insert") => d("s.insert(x: T)", "要素を足す"),
+        (R::Set(_), "remove") => d("s.remove(x: T)", "要素を消す（無くてもよい）"),
+        (R::Map(_), "remove") => d("m.remove(k: K)", "キーを消す（無くてもよい）"),
+        (R::Other, "remove") => d("s.remove(x)", "要素（map ならキー）を消す"),
+        (R::MultiSet | R::Other, "remove_one") => d("s.remove_one(x: T)", "同じ値を 1 つだけ消す"),
+        (R::MultiSet | R::Other, "remove_all") => d("s.remove_all(x: T)", "同じ値をすべて消す"),
+        (R::MultiSet | R::Other, "count") => d("s.count(x: T) -> int", "同じ値の個数"),
+        (_, "ge") if ordered => d(
+            "s.ge(x: T[, d: T]) -> T",
+            "x 以上の最小の要素。無ければ `d`、`d` も無ければエラー",
+        ),
+        (_, "gt") if ordered => d(
+            "s.gt(x: T[, d: T]) -> T",
+            "x より大きい最小の要素。無ければ `d`、`d` も無ければエラー",
+        ),
+        (_, "le") if ordered => d(
+            "s.le(x: T[, d: T]) -> T",
+            "x 以下の最大の要素。無ければ `d`、`d` も無ければエラー",
+        ),
+        (_, "lt") if ordered => d(
+            "s.lt(x: T[, d: T]) -> T",
+            "x 未満の最大の要素。無ければ `d`、`d` も無ければエラー",
+        ),
+        (R::Map(CollTy::Map), "ge" | "gt" | "le" | "lt") => d(
+            "m.ge(k: K[, d: (K, V)]) -> (K, V)",
+            "キーで探し、`(キー, 値)` を返す（ge・gt・le・lt）",
+        ),
+        (R::Other, "ge" | "gt" | "le" | "lt") => d(
+            "s.ge(x[, d])",
+            "順序付きコレクションの探索（ge：以上、gt：より大きい、le：以下、lt：未満）",
+        ),
+        (_, "min") if ordered || r == R::Other => d("s.min() -> T", "最小の要素。空ならエラー"),
+        (_, "max") if ordered || r == R::Other => d("s.max() -> T", "最大の要素。空ならエラー"),
+        (R::Set(CollTy::OrdSet) | R::Other, "kth") => d(
+            "s.kth(i: int) -> T",
+            "小さい方から i 番目（0 始まり）の要素。範囲外ならエラー",
+        ),
+        (R::Set(CollTy::OrdSet) | R::Other, "rank") => d(
+            "s.rank(x: T) -> int",
+            "x 未満の要素の数（x が無くてもよい）",
+        ),
+        (R::Map(_) | R::Other, "get") => d(
+            "m.get(k: K, d: V) -> V",
+            "キーがあればその値、無ければ `d`（要素を足さない）",
+        ),
+        (R::Heap, "push") => d("h.push(x: T)", "要素を足す"),
+        (R::Heap, "pop") => d(
+            "h.pop() -> T",
+            "先頭（minheap なら最小、maxheap なら最大）を取り出す。空ならエラー",
+        ),
+        (R::Heap | R::Other, "top") => d("h.top() -> T", "先頭の要素。空ならエラー"),
+        (R::Range, "rev") => d("r.rev() -> range", "逆向きの新しい範囲"),
+        (R::Range | R::Other, "step") => d("r.step(k: int) -> range", "k 個おきの新しい範囲"),
+        (R::Mint | R::Other, "val") => d("x.val() -> int", "modint の値（0 以上 mod 未満）"),
+        (R::Mint | R::Other, "inv") => d("x.inv() -> 同じ型", "逆元"),
+        (R::Seg | R::Other, "set") => d("seg.set(p: int, x: S)", "p 番目を x にする"),
+        (R::Seg, "get") => d("seg.get(p: int) -> S", "p 番目の要素"),
+        (R::Seg | R::Other, "prod") => d("seg.prod(l: int, r: int) -> S", "[l, r) の積"),
+        (R::Seg | R::Other, "all_prod") => d("seg.all_prod() -> S", "全体の積"),
+        (R::Seg | R::Other, "apply") => d(
+            "seg.apply(p: int, f: F)\nseg.apply(l: int, r: int, f: F)",
+            "作用素 f を作用させる（遅延セグ木）",
+        ),
+        (R::Seg | R::Other, "max_right") => d(
+            "seg.max_right(l: int, g: |x: S| -> bool) -> int",
+            "g が真であり続ける最大の r",
+        ),
+        (R::Seg | R::Other, "min_left") => d(
+            "seg.min_left(r: int, g: |x: S| -> bool) -> int",
+            "g が真であり続ける最小の l",
+        ),
+        (R::Opaque(OpaqueTy::Dsu) | R::Other, "merge") => d(
+            "uf.merge(a: int, b: int) -> int",
+            "a と b を同じ組にし、代表を返す",
+        ),
+        (R::Opaque(OpaqueTy::Dsu) | R::Other, "same") => {
+            d("uf.same(a: int, b: int) -> bool", "a と b が同じ組か")
+        }
+        (R::Opaque(OpaqueTy::Dsu) | R::Other, "leader") => {
+            d("uf.leader(a: int) -> int", "a の組の代表")
+        }
+        (R::Opaque(OpaqueTy::Dsu) | R::Other, "size") => {
+            d("uf.size(a: int) -> int", "a の組の大きさ")
+        }
+        (R::Opaque(OpaqueTy::Dsu) | R::Other, "groups") => {
+            d("uf.groups() -> [[int]]", "組ごとの頂点の列")
+        }
+        (R::Opaque(OpaqueTy::Fenwick) | R::Other, "add") => {
+            d("fw.add(p: int, x: int)", "p 番目に x を足す")
+        }
+        (R::Opaque(OpaqueTy::Fenwick) | R::Other, "sum") => {
+            d("fw.sum(l: int, r: int) -> int", "[l, r) の和")
+        }
+        (R::Opaque(OpaqueTy::SccGraph), "add_edge") => {
+            d("g.add_edge(a: int, b: int)", "辺 a → b を足す")
+        }
+        (R::Opaque(OpaqueTy::MfGraph), "add_edge") => d(
+            "g.add_edge(a: int, b: int, cap: int) -> int",
+            "容量 cap の辺を足し、辺の番号を返す",
+        ),
+        (R::Opaque(OpaqueTy::McfGraph), "add_edge") => d(
+            "g.add_edge(a: int, b: int, cap: int, cost: int) -> int",
+            "容量 cap・費用 cost の辺を足し、辺の番号を返す",
+        ),
+        (R::Other, "add_edge") => d("g.add_edge(a, b, ...)", "辺を足す"),
+        (R::Opaque(OpaqueTy::SccGraph) | R::Other, "scc") => d(
+            "g.scc() -> [[int]]",
+            "強連結成分をトポロジカル順に並べたもの",
+        ),
+        (R::Opaque(OpaqueTy::MfGraph), "flow") => {
+            d("g.flow(s: int, t: int) -> int", "s から t への最大流")
+        }
+        (R::Opaque(OpaqueTy::McfGraph), "flow") => d(
+            "g.flow(s: int, t: int) -> (int, int)",
+            "s から t への最小費用流。`(流量, 費用)`",
+        ),
+        (R::Other, "flow") => d("g.flow(s, t)", "s から t へ流す"),
+        (R::Opaque(OpaqueTy::TwoSat) | R::Other, "add_clause") => d(
+            "ts.add_clause(i: int, f: bool, j: int, g: bool)",
+            "節 (x_i = f) ∨ (x_j = g) を足す",
+        ),
+        (R::Opaque(OpaqueTy::TwoSat) | R::Other, "satisfiable") => {
+            d("ts.satisfiable() -> bool", "充足可能か")
+        }
+        (R::Opaque(OpaqueTy::TwoSat) | R::Other, "answer") => {
+            d("ts.answer() -> [bool]", "充足する割り当て")
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_has_doc() {
+        // `Builtin::ALL` は名前と種類の表。`builtin` は `_` なしの match なので、ここで全種類を通す。
+        for (name, b) in Builtin::ALL {
+            let doc = builtin(*b);
+            assert!(
+                doc.sig.starts_with(name),
+                "{name} の型の書き方が名前で始まらない: {}",
+                doc.sig
+            );
+            assert!(!doc.desc.is_empty(), "{name} の説明が空");
+        }
+        let mut names: Vec<&str> = Builtin::ALL.iter().map(|(n, _)| *n).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), Builtin::ALL.len(), "Builtin::ALL に重複がある");
+    }
+
+    #[test]
+    fn every_builtin_method_has_doc() {
+        // 型推論の呼び出し先の表に入るメソッドの名前（infer/builtins.rs の intern_method と同じ並び）。
+        const NAMES: &[&str] = &[
+            "push",
+            "pop",
+            "top",
+            "sort",
+            "rev",
+            "dedup",
+            "sort_by_key",
+            "map",
+            "push_front",
+            "push_back",
+            "pop_front",
+            "pop_back",
+            "insert",
+            "remove",
+            "remove_one",
+            "remove_all",
+            "ge",
+            "gt",
+            "le",
+            "lt",
+            "min",
+            "max",
+            "count",
+            "rank",
+            "kth",
+            "get",
+            "step",
+            "val",
+            "inv",
+            "set",
+            "prod",
+            "all_prod",
+            "apply",
+            "max_right",
+            "min_left",
+            "merge",
+            "same",
+            "leader",
+            "size",
+            "groups",
+            "add",
+            "sum",
+            "add_edge",
+            "scc",
+            "flow",
+            "add_clause",
+            "satisfiable",
+            "answer",
+        ];
+        for n in NAMES {
+            assert!(method(None, n).is_some(), "{n} の説明が無い");
+        }
+        let fw = Ty::Opaque(OpaqueTy::Fenwick);
+        assert_eq!(
+            method(Some(&fw), "sum").unwrap().sig,
+            "fw.sum(l: int, r: int) -> int"
+        );
+        let mcf = Ty::Opaque(OpaqueTy::McfGraph);
+        assert!(
+            method(Some(&mcf), "flow")
+                .unwrap()
+                .sig
+                .ends_with("(int, int)")
+        );
+        assert!(
+            method(Some(&Ty::Range), "rev")
+                .unwrap()
+                .sig
+                .contains("range")
+        );
+    }
+}

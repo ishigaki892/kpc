@@ -6,8 +6,8 @@ Constant N [int] 3:0-3:17 sel 3:6-3:7
 Struct P 4:0-7:1 sel 4:7-4:8
   Field x [int] 5:4-5:10 sel 5:4-5:5
   Field y [[int]] 6:4-6:12 sel 6:4-6:5
-Class impl P 8:0-11:1 sel 8:5-8:6
-  Method + [(self, o)] 9:4-9:45 sel 9:4-9:4
+Namespace impl P 8:0-11:1 sel 8:5-8:6
+  Operator + [(self, o)] 9:4-9:45 sel 9:4-9:4
   Method norm [(self) -> int] 10:4-10:44 sel 10:7-10:11
 Enum D 12:0-12:15 sel 12:5-12:6
   EnumMember U 12:9-12:10 sel 12:9-12:10
@@ -15,8 +15,12 @@ Enum D 12:0-12:15 sel 12:5-12:6
 Function f [memo (n, ref a: [int]) -> int] 13:0-19:1 sel 13:8-13:9
   Function g [(k)] 14:4-17:5 sel 14:7-14:8
     Function h [()] 15:8-15:20 sel 15:11-15:12
-Namespace testcases 21:0-24:1 sel 21:0-21:0
+Variable T [int] 20:0-20:35 sel 20:5-20:6
+Variable s [str] 20:0-20:35 sel 20:13-20:14
+Variable ps [[int]] 20:0-20:35 sel 20:22-20:24
+Module testcases 21:0-24:1 sel 21:0-21:0
   Function inner [()] 22:4-22:18 sel 22:7-22:12
-Event sample 1 31:0-35:3 sel 31:0-31:0
+Variable x [int] 27:0-30:1 sel 27:0-27:1
+Object sample 1 31:0-35:3 sel 31:0-31:0
 Module gen 36:0-38:1 sel 36:0-36:0
 Module brute 39:0-41:1 sel 39:0-39:0

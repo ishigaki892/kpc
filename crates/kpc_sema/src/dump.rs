@@ -6,44 +6,67 @@ use crate::typed::{InstanceId, InstanceKind, RootKind, TypedHir};
 use kpc_base::{Interner, SourceFile};
 use std::collections::BTreeSet;
 
+/// インスタンスの表示名（`outer::inner<key>#serial`、本体・gen・brute・testcases）。
+/// 型のダンプの見出しと言語サーバーのホバーが共有する（LSP 6.3）。
+pub fn instance_name(hir: &Hir, typed: &TypedHir, interner: &Interner, id: InstanceId) -> String {
+    let inst = typed.instance(id);
+    match inst.kind {
+        InstanceKind::Root(RootKind::Top) => "本体".to_string(),
+        InstanceKind::Root(RootKind::Gen) => "gen".to_string(),
+        InstanceKind::Root(RootKind::Brute) => "brute".to_string(),
+        InstanceKind::Testcases(_) => "testcases".to_string(),
+        InstanceKind::Fn(f) => {
+            let func = hir.func(f);
+            let mut s = String::new();
+            if let Some(p) = inst.parent
+                && let InstanceKind::Fn(pf) = typed.instance(p).kind
+            {
+                s.push_str(interner.resolve(hir.func(pf).name));
+                s.push_str("::");
+            }
+            s.push_str(interner.resolve(func.name));
+            if !inst.key.is_empty() {
+                let k: Vec<String> = inst
+                    .key
+                    .iter()
+                    .map(|t| t.show(hir, interner).to_string())
+                    .collect();
+                s.push_str(&format!("<{}>", k.join(", ")));
+            }
+            if inst.serial > 0 {
+                s.push_str(&format!("#{}", inst.serial + 1));
+            }
+            s
+        }
+    }
+}
+
+/// 型のダンプの見出し（関数なら表示名に仮引数と戻り値の型を足す）。
+pub fn instance_title(hir: &Hir, typed: &TypedHir, interner: &Interner, id: InstanceId) -> String {
+    let name = instance_name(hir, typed, interner, id);
+    let inst = typed.instance(id);
+    match inst.kind {
+        InstanceKind::Fn(_) => {
+            let ps: Vec<String> = inst
+                .params
+                .iter()
+                .map(|t| t.show(hir, interner).to_string())
+                .collect();
+            format!(
+                "{name}({}) -> {}",
+                ps.join(", "),
+                inst.ret.show(hir, interner)
+            )
+        }
+        _ => name,
+    }
+}
+
 pub fn dump_types(hir: &Hir, typed: &TypedHir, interner: &Interner, src: &SourceFile) -> String {
     let mut out = String::new();
     for (i, inst) in typed.instances.iter().enumerate() {
         let id = InstanceId(i as u32);
-        let title = match inst.kind {
-            InstanceKind::Root(RootKind::Top) => "本体".to_string(),
-            InstanceKind::Root(RootKind::Gen) => "gen".to_string(),
-            InstanceKind::Root(RootKind::Brute) => "brute".to_string(),
-            InstanceKind::Testcases(_) => "testcases".to_string(),
-            InstanceKind::Fn(f) => {
-                let func = hir.func(f);
-                let mut s = String::new();
-                if let Some(p) = inst.parent
-                    && let InstanceKind::Fn(pf) = typed.instance(p).kind
-                {
-                    s.push_str(interner.resolve(hir.func(pf).name));
-                    s.push_str("::");
-                }
-                s.push_str(interner.resolve(func.name));
-                if !inst.key.is_empty() {
-                    let k: Vec<String> = inst
-                        .key
-                        .iter()
-                        .map(|t| t.show(hir, interner).to_string())
-                        .collect();
-                    s.push_str(&format!("<{}>", k.join(", ")));
-                }
-                if inst.serial > 0 {
-                    s.push_str(&format!("#{}", inst.serial + 1));
-                }
-                let ps: Vec<String> = inst
-                    .params
-                    .iter()
-                    .map(|t| t.show(hir, interner).to_string())
-                    .collect();
-                format!("{s}({}) -> {}", ps.join(", "), inst.ret.show(hir, interner))
-            }
-        };
+        let title = instance_title(hir, typed, interner, id);
         out.push_str(&format!("== {title}\n"));
         // (lo, 長い方が先, 行の文字列) で並べる。
         let mut lines: BTreeSet<(u32, std::cmp::Reverse<u32>, String)> = BTreeSet::new();

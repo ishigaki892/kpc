@@ -14,6 +14,8 @@ pub struct Snapshot {
     pub front: Front,
     /// `kpc build` と同じ順番（位置の順）の診断。
     pub diags: Vec<Diagnostic>,
+    /// 索引（6.1〜6.3）。HIR の無い版では None。
+    pub names: Option<crate::index::Index>,
 }
 
 impl Snapshot {
@@ -28,14 +30,17 @@ pub fn analyze(text: &[u8], version: i32, enc: Encoding) -> Snapshot {
     let mut strs = StrTable::new();
     let mut sink = DiagnosticSink::new();
     let front = kpc_sema::front(text, &mut interner, &mut strs, &mut sink);
-    Snapshot {
+    let mut snap = Snapshot {
         version,
         index: LineIndex::new(text, enc),
         interner,
         strs,
         front,
         diags: sink.into_sorted(),
-    }
+        names: None,
+    };
+    snap.names = crate::index::build(&snap);
+    snap
 }
 
 /// 呼ばれない関数の警告（エディタで薄く見せる）。

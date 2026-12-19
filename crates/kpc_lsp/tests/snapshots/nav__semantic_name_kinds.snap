@@ -1,0 +1,21 @@
+---
+source: crates/kpc_lsp/tests/nav.rs
+expression: out
+---
+1:7 N variable declaration,readonly,global
+2:8 P struct declaration
+2:12 x property declaration
+3:4 f function declaration
+3:10 a parameter declaration,mutable
+3:13 b parameter declaration,readonly
+3:18 a parameter mutable
+3:23 b parameter readonly
+4:9 i variable declaration,mutable
+4:15 N variable readonly,global
+4:20 f function 
+4:22 i variable mutable
+5:1 p variable declaration,global
+5:5 P struct 
+6:1 print function defaultLibrary
+6:7 p variable global
+6:9 x property

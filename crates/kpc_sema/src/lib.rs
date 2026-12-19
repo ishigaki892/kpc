@@ -12,7 +12,7 @@ pub mod ty;
 pub mod typed;
 pub mod visit;
 
-pub use dump::dump_types;
+pub use dump::{dump_types, instance_name, instance_title};
 pub use hir::Hir;
 pub use ty::Ty;
 pub use typed::TypedHir;

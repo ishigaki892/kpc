@@ -428,3 +428,34 @@ fn syntax_requests_and_capabilities() {
     assert_eq!(c.wait_response(id).error.unwrap().code, -32602);
     c.finish().unwrap();
 }
+
+#[test]
+fn reading_requests() {
+    let (mut c, r) = Client::start(fast(), json!({"capabilities": {}}));
+    let caps = &r["capabilities"];
+    for k in [
+        "hoverProvider",
+        "definitionProvider",
+        "typeDefinitionProvider",
+        "referencesProvider",
+        "documentHighlightProvider",
+    ] {
+        assert_eq!(caps[k], true, "{k}");
+    }
+    c.open("x = 1\nprint(x + 1)\n");
+    c.diags();
+    let pos = json!({"textDocument": {"uri": URI}, "position": {"line": 1, "character": 6}});
+    let h = c.request("textDocument/hover", pos.clone());
+    assert_eq!(h["contents"]["kind"], "markdown");
+    assert!(h["contents"]["value"].as_str().unwrap().contains("x: int"));
+    let d = c.request("textDocument/definition", pos.clone());
+    assert_eq!(d[0]["range"]["start"], json!({"line": 0, "character": 0}));
+    let mut p = pos.clone();
+    p["context"] = json!({"includeDeclaration": true});
+    let r = c.request("textDocument/references", p);
+    assert_eq!(r.as_array().unwrap().len(), 2);
+    let hl = c.request("textDocument/documentHighlight", pos);
+    assert_eq!(hl[0]["kind"], 3);
+    assert_eq!(hl[1]["kind"], 2);
+    c.finish().unwrap();
+}

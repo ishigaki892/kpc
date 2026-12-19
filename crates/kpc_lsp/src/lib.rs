@@ -4,7 +4,10 @@
 //! [`kpc_sema::front`] で段階を通し、結果を読むだけにする（LSP 1 章）。
 
 pub mod analysis;
+pub mod builtin_docs;
+pub mod index;
 pub mod line_index;
+pub mod nav;
 pub mod requests;
 pub mod server;
 

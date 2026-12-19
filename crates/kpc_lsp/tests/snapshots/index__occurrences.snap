@@ -1,0 +1,89 @@
+---
+source: crates/kpc_lsp/tests/index.rs
+expression: table(text)
+---
+1:7 Def N -> N@1:7
+2:8 Def P -> P@2:8
+3:5 Def x -> P.x
+4:5 Def y -> P.y
+6:6 Read P -> P@2:8
+7:8 Def + -> P@7:5
+7:10 Def self -> self@7:10
+7:16 Def o -> o@7:16
+7:19 Read P -> P@2:8
+7:25 Read P -> P@2:8
+7:29 Read P -> P@2:8
+7:31 Read self -> self@7:10
+7:36 Read x -> P.x
+7:40 Read o -> o@7:16
+7:42 Read x -> P.x
+7:45 Read self -> self@7:10
+7:50 Read y -> P.y
+7:54 Read o -> o@7:16
+7:56 Read y -> P.y
+8:8 Def bump -> bump@8:8
+8:17 Def self -> self@8:13
+8:23 Def d -> d@8:23
+8:28 Write self -> self@8:13
+8:33 Write x -> P.x
+8:38 Read d -> d@8:23
+10:6 Def D -> D@10:6
+10:10 Def U -> D::U
+10:13 Def L -> D::L
+11:4 Def f -> f@11:4
+11:6 Def a -> a@11:6
+11:13 Def b -> b@11:13
+11:23 Def k -> k@11:23
+12:5 Write b -> b@11:13
+12:7 Read push -> method push
+12:12 Read a -> a@11:6
+13:5 Read a -> a@11:6
+13:9 Read k -> k@11:23
+15:4 Def g -> g@15:4
+15:6 Def p -> p@15:6
+15:11 Read p -> p@15:6
+15:13 Read x -> P.x
+16:6 Def n -> n@16:6
+17:1 Def v -> v@17:1
+18:1 Def x -> x@18:1
+18:5 Read f -> f@11:4
+18:7 Read n -> n@16:6
+18:10 Write v -> v@17:1
+18:13 Read k -> k@11:23
+19:1 Write x -> x@18:1
+19:6 Read N -> N@1:7
+20:1 Def q -> q@20:1
+20:5 Read P -> P@2:8
+20:13 Read + -> P@7:5
+20:15 Read P -> P@2:8
+20:19 Read x -> P.x
+20:25 Read y -> P.y
+21:1 Write q -> q@20:1
+21:3 Read bump -> bump@8:8
+22:1 Write q -> q@20:1
+22:3 Write x -> P.x
+22:7 Read g -> g@15:4
+22:9 Read q -> q@20:1
+22:14 Read g -> g@15:4
+22:16 Read P -> P@2:8
+23:1 Def d -> d@23:1
+23:5 Read D -> D@10:6
+23:8 Read U -> D::U
+24:7 Read d -> d@23:1
+25:5 Read D -> D@10:6
+25:8 Read U -> D::U
+25:13 Read print -> builtin print
+25:22 Read sep -> arg print(sep)
+26:10 Read print -> builtin print
+26:17 Read INF -> const Inf
+28:2 Def outer -> label@28:1
+28:13 Def i -> i@28:13
+28:21 Read n -> n@16:6
+29:8 Read i -> i@28:13
+29:23 Read outer -> label@28:1
+31:1 Read chmin -> builtin chmin
+31:7 Write x -> x@18:1
+32:4 Def h -> h@32:4
+33:12 Scope x -> x@18:1
+34:5 Write x -> x@18:1
+36:1 Read h -> h@32:4

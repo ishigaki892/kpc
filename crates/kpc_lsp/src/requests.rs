@@ -1,7 +1,7 @@
 //! リクエストの振り分け。どのリクエストもスナップショット 1 つから答える（LSP 7 章）。
 
 use crate::analysis::Snapshot;
-use crate::syntax;
+use crate::{nav, syntax};
 use lsp_types as lt;
 use serde_json::Value;
 
@@ -30,6 +30,11 @@ pub fn capabilities(caps: &mut lt::ServerCapabilities) {
     caps.document_symbol_provider = Some(lt::OneOf::Left(true));
     caps.folding_range_provider = Some(lt::FoldingRangeProviderCapability::Simple(true));
     caps.selection_range_provider = Some(lt::SelectionRangeProviderCapability::Simple(true));
+    caps.hover_provider = Some(lt::HoverProviderCapability::Simple(true));
+    caps.definition_provider = Some(lt::OneOf::Left(true));
+    caps.type_definition_provider = Some(lt::TypeDefinitionProviderCapability::Simple(true));
+    caps.references_provider = Some(lt::OneOf::Left(true));
+    caps.document_highlight_provider = Some(lt::OneOf::Left(true));
     caps.semantic_tokens_provider = Some(
         lt::SemanticTokensServerCapabilities::SemanticTokensOptions(lt::SemanticTokensOptions {
             work_done_progress_options: Default::default(),
@@ -48,6 +53,11 @@ pub fn known(method: &str) -> bool {
             | "textDocument/foldingRange"
             | "textDocument/selectionRange"
             | "textDocument/semanticTokens/full"
+            | "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/typeDefinition"
+            | "textDocument/references"
+            | "textDocument/documentHighlight"
     )
 }
 
@@ -86,11 +96,46 @@ pub fn answer(
             let p: lt::SelectionRangeParams = parse(params)?;
             json(syntax::selection_ranges(snap, &p.positions))
         }
-        "textDocument/semanticTokens/full" => json(syntax::semantic_tokens(
-            snap,
-            caps.multiline_tokens,
-            &|_| None,
-        )),
+        "textDocument/semanticTokens/full" => {
+            json(syntax::semantic_tokens(snap, caps.multiline_tokens, &|s| {
+                nav::name_kind(snap, s)
+            }))
+        }
+        "textDocument/hover" => {
+            let p: lt::HoverParams = parse(params)?;
+            json(nav::hover(snap, p.text_document_position_params.position))
+        }
+        "textDocument/definition" => {
+            let p: lt::GotoDefinitionParams = parse(params)?;
+            let tp = p.text_document_position_params;
+            json(nav::definition(snap, &tp.text_document.uri, tp.position))
+        }
+        "textDocument/typeDefinition" => {
+            let p: lt::request::GotoTypeDefinitionParams = parse(params)?;
+            let tp = p.text_document_position_params;
+            json(nav::type_definition(
+                snap,
+                &tp.text_document.uri,
+                tp.position,
+            ))
+        }
+        "textDocument/references" => {
+            let p: lt::ReferenceParams = parse(params)?;
+            let tp = p.text_document_position;
+            json(nav::references(
+                snap,
+                &tp.text_document.uri,
+                tp.position,
+                p.context.include_declaration,
+            ))
+        }
+        "textDocument/documentHighlight" => {
+            let p: lt::DocumentHighlightParams = parse(params)?;
+            json(nav::highlight(
+                snap,
+                p.text_document_position_params.position,
+            ))
+        }
         _ => Err((
             lsp_server::ErrorCode::MethodNotFound as i32,
             format!("知らないリクエスト: {method}"),
