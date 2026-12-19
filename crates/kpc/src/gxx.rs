@@ -6,9 +6,13 @@
 //!   使えるかを一度だけ試し、使えない環境（ライブラリが無い g++ など）と `KPC_SANITIZE=0` では外す
 
 use crate::Mode;
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 /// 探す g++ の名前の順（`KPC_GXX` が無いとき）。
 const CANDIDATES: &[&str] = &["g++-15", "g++-16", "g++-14", "g++"];
@@ -43,6 +47,56 @@ fn detect() -> Option<Gxx> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
     let sanitize = std::env::var("KPC_SANITIZE").map_or(true, |v| v != "0") && probe_sanitize(&cmd);
+    Some(Gxx {
+        cmd,
+        acl_dir,
+        sanitize,
+    })
+}
+
+/// 設定（LSP 7.13 の `kpc.gxx`・`kpc.aclDir`・`kpc.sanitize`）から g++ を決める。設定が空なら
+/// 環境変数 `KPC_GXX`・`KPC_ACL_DIR`、それも無ければ [`find`] と同じ探し方。サニタイザは
+/// `sanitize` が真で、その g++ で使えるときだけ付ける。g++ ごとの確かめの結果は覚えておく。
+pub fn resolve(cmd: Option<&str>, acl_dir: Option<&str>, sanitize: bool) -> Option<Gxx> {
+    /// g++ ごとの（GCC か, サニタイザが使えるか（まだ試していなければ None））。
+    type Probed = Mutex<HashMap<String, (bool, Option<bool>)>>;
+    static PROBED: OnceLock<Probed> = OnceLock::new();
+    let probed = PROBED.get_or_init(|| Mutex::new(HashMap::new()));
+    let gnu = |c: &str| {
+        let mut m = probed.lock().unwrap();
+        m.entry(c.to_string())
+            .or_insert_with(|| (is_gnu(c), None))
+            .0
+    };
+    let cmd = match cmd.filter(|c| !c.is_empty()) {
+        Some(c) => c.to_string(),
+        None => match std::env::var("KPC_GXX") {
+            Ok(c) if !c.is_empty() => c,
+            _ => CANDIDATES.iter().find(|c| gnu(c)).map(|c| c.to_string())?,
+        },
+    };
+    if !gnu(&cmd) {
+        return None;
+    }
+    let acl_dir = match acl_dir.filter(|d| !d.is_empty()) {
+        Some(d) => Some(PathBuf::from(d)),
+        None => std::env::var_os("KPC_ACL_DIR")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+    };
+    let sanitize = sanitize && {
+        let cached = probed.lock().unwrap().get(&cmd).and_then(|e| e.1);
+        cached.unwrap_or_else(|| {
+            let ok = probe_sanitize(&cmd);
+            probed
+                .lock()
+                .unwrap()
+                .entry(cmd.clone())
+                .or_insert((true, None))
+                .1 = Some(ok);
+            ok
+        })
+    };
     Some(Gxx {
         cmd,
         acl_dir,
@@ -102,17 +156,69 @@ impl Gxx {
 
     /// `cpp` をコンパイルして `exe` を作る。失敗したら g++ のメッセージ全文を返す。
     pub fn compile(&self, cpp: &Path, exe: &Path, mode: Mode) -> Result<(), String> {
-        let out = Command::new(&self.cmd)
+        self.compile_cancellable(cpp, exe, mode, &AtomicBool::new(false))
+            .map_err(|e| match e {
+                CompileError::Failed(m) => m,
+                CompileError::Cancelled => unreachable!(),
+            })
+    }
+
+    /// [`Gxx::compile`] と同じ。`cancel` が立ったら g++ を止めて `Cancelled` を返す。
+    pub fn compile_cancellable(
+        &self,
+        cpp: &Path,
+        exe: &Path,
+        mode: Mode,
+        cancel: &AtomicBool,
+    ) -> Result<(), CompileError> {
+        let mut child = Command::new(&self.cmd)
             .args(self.flags(mode))
             .arg(cpp)
             .arg("-o")
             .arg(exe)
-            .output()
-            .map_err(|e| format!("{} を起動できない: {e}", self.cmd))?;
-        if out.status.success() {
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| CompileError::Failed(format!("{} を起動できない: {e}", self.cmd)))?;
+        let mut err = child.stderr.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = err.read_to_end(&mut b);
+            b
+        });
+        let status = loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(CompileError::Cancelled);
+            }
+            match child.try_wait() {
+                Ok(Some(s)) => break s,
+                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => {
+                    return Err(CompileError::Failed(format!(
+                        "{} を待てない: {e}",
+                        self.cmd
+                    )));
+                }
+            }
+        };
+        let stderr = reader.join().unwrap_or_default();
+        if status.success() {
             Ok(())
         } else {
-            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+            Err(CompileError::Failed(
+                String::from_utf8_lossy(&stderr).into_owned(),
+            ))
         }
     }
+}
+
+/// コンパイルの失敗。
+#[derive(Debug)]
+pub enum CompileError {
+    /// g++ のメッセージ全文。
+    Failed(String),
+    Cancelled,
 }

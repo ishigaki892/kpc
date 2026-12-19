@@ -57,6 +57,19 @@ impl Client {
         id
     }
 
+    /// リクエストを送り、返事が来るまでに届いた通知も返す。
+    fn request_collect(&mut self, method: &str, params: Value) -> (Response, Vec<Notification>) {
+        let id = self.send_request(method, params);
+        let mut ns = Vec::new();
+        loop {
+            match self.recv() {
+                Message::Response(r) if r.id == id => return (r, ns),
+                Message::Notification(n) => ns.push(n),
+                _ => {}
+            }
+        }
+    }
+
     fn wait_response(&mut self, id: RequestId) -> Response {
         loop {
             match self.recv() {
@@ -635,5 +648,304 @@ fn inlay_hints_skip_edited_lines_in_old_version() {
         })
         .collect();
     assert_eq!(got, [(0, ": int".to_string())]);
+    c.finish().unwrap();
+}
+
+// ---- 競プロ用のコマンド（7.12） ----
+
+use kpc_lsp::Driver;
+use kpc_lsp::driver::{Converted, Progress, RunFailure, SampleOutcome, Tools, Verdict};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// 偽のドライバ：本文に `ERR` があれば変換に失敗し、sample 1 だけを動かす依頼は止められるまで待つ。
+#[derive(Default)]
+struct Fake {
+    tools: Mutex<Vec<Tools>>,
+}
+
+impl Driver for Fake {
+    fn convert(&self, text: &[u8], submit: bool) -> Converted {
+        if String::from_utf8_lossy(text).contains("ERR") {
+            return Converted::Failed {
+                diagnostics: "main.kp:1:1: エラー[R0001]: ...\n".into(),
+            };
+        }
+        let mode = if submit { "submit" } else { "debug" };
+        Converted::Ok {
+            cpp: format!("// {mode} {}\n", text.len()),
+            warnings: String::new(),
+        }
+    }
+
+    fn run_samples(
+        &self,
+        _text: &[u8],
+        number: Option<usize>,
+        tools: &Tools,
+        _dir: &std::path::Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Vec<SampleOutcome>, RunFailure> {
+        self.tools.lock().unwrap().push(tools.clone());
+        progress(Progress::Compiling);
+        if number == Some(1) {
+            while !cancel.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            return Err(RunFailure::Cancelled);
+        }
+        if number == Some(9) {
+            return Err(RunFailure::NoSuchSample(9));
+        }
+        let s = |n: usize, verdict: Verdict, stderr: &str| SampleOutcome {
+            number: n,
+            verdict,
+            input: format!("{n}\n"),
+            expected: format!("{n}\n"),
+            actual: format!("{n}\n"),
+            stderr: stderr.into(),
+        };
+        progress(Progress::Ran { done: 1, total: 2 });
+        progress(Progress::Ran { done: 2, total: 2 });
+        Ok(vec![
+            s(1, Verdict::Ok, ""),
+            s(
+                2,
+                Verdict::RuntimeError,
+                "main.kp:2:7: 実行時エラー: 添字 5 が範囲外です (len = 3)\n",
+            ),
+        ])
+    }
+}
+
+const PROGRAM: &str =
+    "read n: int\nprint(n)\nsample \"1\\n\" -> \"1\\n\"\nsample \"2\\n\" -> \"2\\n\"\n";
+
+fn with_fake(init: Value) -> (Client, Value, Arc<Fake>) {
+    let fake = Arc::new(Fake::default());
+    let cfg = Config {
+        driver: Some(fake.clone()),
+        ..fast()
+    };
+    let (c, r) = Client::start(cfg, init);
+    (c, r, fake)
+}
+
+fn command(cmd: &str, args: Value) -> Value {
+    json!({"command": cmd, "arguments": args})
+}
+
+#[test]
+fn commands_convert_run_and_lenses() {
+    let init = json!({"capabilities": {}, "initializationOptions": {"kpc": {"gxx": "g++-x", "sanitize": false}}});
+    let (mut c, r, fake) = with_fake(init);
+    assert_eq!(
+        r["capabilities"]["executeCommandProvider"]["commands"],
+        json!(["kpc.showCpp", "kpc.copySubmit", "kpc.runSamples"])
+    );
+    c.open(PROGRAM);
+    c.diags();
+    // codeLens
+    let lenses = c.request(
+        "textDocument/codeLens",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    let got: Vec<(String, u64, Value)> = lenses
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["command"]["title"].as_str().unwrap().to_string(),
+                l["range"]["start"]["line"].as_u64().unwrap(),
+                l["command"]["arguments"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("▶ すべての sample".to_string(), 0, json!([URI])),
+            ("C++ を表示".to_string(), 0, json!([URI, "debug"])),
+            ("▶ 実行".to_string(), 2, json!([URI, 1])),
+            ("▶ 実行".to_string(), 3, json!([URI, 2])),
+        ]
+    );
+    // 変換
+    let n = PROGRAM.len();
+    let v = c.request(
+        "workspace/executeCommand",
+        command("kpc.showCpp", json!([URI, "debug"])),
+    );
+    assert_eq!(
+        v,
+        json!({"ok": true, "cpp": format!("// debug {n}\n"), "warnings": ""})
+    );
+    let v = c.request(
+        "workspace/executeCommand",
+        command("kpc.showCpp", json!([URI, "submit"])),
+    );
+    assert_eq!(v["cpp"], format!("// submit {n}\n"));
+    let v = c.request(
+        "workspace/executeCommand",
+        command("kpc.copySubmit", json!([URI])),
+    );
+    assert_eq!(v["cpp"], format!("// submit {n}\n"));
+    // sample の実行：進み具合・まとめ・実行時エラーの診断
+    let mut p = command("kpc.runSamples", json!([URI]));
+    p["workDoneToken"] = json!("t1");
+    let (resp, ns) = c.request_collect("workspace/executeCommand", p);
+    let v = resp.result.unwrap();
+    assert_eq!(
+        (v["ok"].clone(), v["passed"].clone(), v["total"].clone()),
+        (json!(false), json!(1), json!(2))
+    );
+    assert_eq!(v["samples"][1]["verdict"], "runtimeError");
+    assert_eq!(
+        v["samples"][1]["runtimeError"],
+        json!({"line": 2, "column": 7, "message": "添字 5 が範囲外です (len = 3)"})
+    );
+    let kinds: Vec<String> = ns
+        .iter()
+        .filter(|n| n.method == "$/progress")
+        .map(|n| n.params["value"]["kind"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(kinds, ["begin", "report", "report", "report", "end"]);
+    let shown: Vec<&Notification> = ns
+        .iter()
+        .filter(|n| n.method == "window/showMessage")
+        .collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[0].params["message"],
+        "sample 1 / 2 通過（sample 2: 実行時エラー）"
+    );
+    let pd = ns
+        .iter()
+        .find(|n| n.method == "textDocument/publishDiagnostics")
+        .expect("実行時エラーの診断");
+    let d = &pd.params["diagnostics"][0];
+    assert_eq!(d["source"], "kpc test");
+    assert_eq!(
+        d["message"],
+        "sample 2: 実行時エラー: 添字 5 が範囲外です (len = 3)"
+    );
+    assert_eq!(
+        d["range"],
+        json!({"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 7}})
+    );
+    assert_eq!(pd.params["version"], 1);
+    assert_eq!(
+        fake.tools.lock().unwrap()[0],
+        Tools {
+            gxx: Some("g++-x".into()),
+            acl_dir: None,
+            sanitize: false
+        }
+    );
+    // 設定の変更は次の実行から
+    c.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings": {"kpc": {"sanitize": true, "aclDir": "/acl"}}}),
+    );
+    c.request(
+        "workspace/executeCommand",
+        command("kpc.runSamples", json!([URI, 2])),
+    );
+    let t = fake.tools.lock().unwrap()[1].clone();
+    assert!(t.sanitize && t.acl_dir.as_deref() == Some("/acl"));
+    // 編集すると実行時エラーの診断は次の解析の結果と一緒に消える
+    c.change(2, edit(1, 0, 1, 0, " "));
+    let d = c.diags();
+    assert_eq!(d["diagnostics"], json!([]));
+    assert_eq!(d["version"], 2);
+    c.finish().unwrap();
+}
+
+#[test]
+fn commands_cancel_and_refuse() {
+    let (mut c, _, _) = with_fake(json!({"capabilities": {}}));
+    c.open(PROGRAM);
+    c.diags();
+    // 新しい実行が来たら前の実行は RequestCancelled
+    let a = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.runSamples", json!([URI, 1])),
+    );
+    let b = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.runSamples", json!([URI, 2])),
+    );
+    let ra = c.wait_response(a);
+    assert_eq!(ra.error.unwrap().code, -32800);
+    let rb = c.wait_response(b);
+    assert_eq!(rb.result.unwrap()["total"], 2);
+    // $/cancelRequest
+    let a = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.runSamples", json!([URI, 1])),
+    );
+    c.notify(
+        "$/cancelRequest",
+        json!({"id": a.to_string().trim_matches('"').parse::<i32>().unwrap()}),
+    );
+    assert_eq!(c.wait_response(a).error.unwrap().code, -32800);
+    // 無い sample の番号・知らないコマンド・開いていない文書
+    let x = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.runSamples", json!([URI, 9])),
+    );
+    let e = c.wait_response(x).error.unwrap();
+    assert_eq!((e.code, e.message.as_str()), (-32803, "sample 9 が無い"));
+    let x = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.nope", json!([URI])),
+    );
+    assert_eq!(c.wait_response(x).error.unwrap().code, -32602);
+    let x = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.showCpp", json!(["file:///other.kp"])),
+    );
+    assert_eq!(c.wait_response(x).error.unwrap().code, -32602);
+    // 変換のエラー
+    c.change(2, edit(0, 0, 0, 0, "ERR\n"));
+    c.diags();
+    let v = c.request(
+        "workspace/executeCommand",
+        command("kpc.showCpp", json!([URI])),
+    );
+    assert_eq!(v["ok"], false);
+    // エラーがあると codeLens は出ない
+    let lenses = c.request(
+        "textDocument/codeLens",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(lenses, json!([]));
+    // 実行中に閉じると止める
+    c.change(3, edit(0, 0, 1, 0, ""));
+    c.diags();
+    let a = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.runSamples", json!([URI, 1])),
+    );
+    c.notify(
+        "textDocument/didClose",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(c.wait_response(a).error.unwrap().code, -32800);
+    c.finish().unwrap();
+}
+
+#[test]
+fn commands_without_driver_are_refused() {
+    let mut c = Client::default();
+    c.open(PROGRAM);
+    c.diags();
+    let x = c.send_request(
+        "workspace/executeCommand",
+        command("kpc.showCpp", json!([URI])),
+    );
+    assert_eq!(c.wait_response(x).error.unwrap().code, -32803);
     c.finish().unwrap();
 }

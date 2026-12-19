@@ -6,6 +6,7 @@ use kpc_syntax::{new_interner, parse_source};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// ソースに書いた `sample` と `@eps`。
@@ -92,10 +93,23 @@ pub struct Run {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub timed_out: bool,
+    /// 止められた（[`run_cancellable`] の `cancel`）。
+    pub cancelled: bool,
 }
 
 /// 実行ファイルに入力を与えて動かす。`limit` を過ぎたら止める。
 pub fn run(exe: &Path, args: &[String], input: &[u8], limit: Duration) -> std::io::Result<Run> {
+    run_cancellable(exe, args, input, limit, &AtomicBool::new(false))
+}
+
+/// [`run`] と同じ。`cancel` が立ったら止めて `cancelled` を立てる。
+pub fn run_cancellable(
+    exe: &Path,
+    args: &[String],
+    input: &[u8],
+    limit: Duration,
+    cancel: &AtomicBool,
+) -> std::io::Result<Run> {
     let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::piped())
@@ -121,9 +135,16 @@ pub fn run(exe: &Path, args: &[String], input: &[u8], limit: Duration) -> std::i
     });
     let start = Instant::now();
     let mut timed_out = false;
+    let mut cancelled = false;
     let status = loop {
         if let Some(s) = child.try_wait()? {
             break Some(s);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            cancelled = true;
+            break None;
         }
         if start.elapsed() > limit {
             let _ = child.kill();
@@ -139,6 +160,7 @@ pub fn run(exe: &Path, args: &[String], input: &[u8], limit: Duration) -> std::i
         stdout: ro.join().unwrap_or_default(),
         stderr: re.join().unwrap_or_default(),
         timed_out,
+        cancelled,
     })
 }
 

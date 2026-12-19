@@ -20,11 +20,8 @@ use std::process::ExitCode;
 /// 長い演算子の連鎖（深い AST）でもあふれないよう大きく取る。
 const STACK_SIZE: usize = 256 << 20;
 
-/// AtCoder の提出の長さの上限（512 KiB）。
-const SUBMIT_LIMIT: usize = 512 * 1024;
-
 /// サンプル・ストレステストの 1 回の実行の時間の上限。
-const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+const RUN_LIMIT: std::time::Duration = kpc::samples::RUN_LIMIT;
 
 const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>";
 
@@ -164,11 +161,10 @@ fn build(args: &[String]) -> ExitCode {
     let Some(emitted) = outcome.emitted else {
         return ExitCode::from(1);
     };
-    if mode == Mode::Submit && emitted.cpp.len() > SUBMIT_LIMIT {
-        eprintln!(
-            "警告: 提出用の C++ が {} KiB あり、AtCoder の提出の上限 512 KiB を超えている",
-            emitted.cpp.len().div_ceil(1024)
-        );
+    if mode == Mode::Submit
+        && let Some(w) = kpc::samples::size_warning(&emitted.cpp)
+    {
+        eprintln!("{w}");
     }
     if out == "-" {
         print!("{}", emitted.cpp);
@@ -204,45 +200,37 @@ fn work_dir() -> std::path::PathBuf {
 
 /// デバッグ用に変換してコンパイルする。失敗したら表示して None。
 fn build_debug(text: &[u8], src_name: &str, root: kpc::RootKind, tag: &str) -> Option<Built> {
-    let opts = kpc::Options {
-        mode: Mode::Debug,
-        root,
-        line_directives: true,
-        src_name: src_name.to_string(),
-        out_name: format!("{tag}.cpp"),
-    };
-    let outcome = kpc::convert(text, &opts);
-    eprint!("{}", outcome.diagnostics);
-    let emitted = outcome.emitted?;
     let Some(g) = kpc::gxx::find() else {
+        // 変換のエラーは g++ が無くても見せる
+        let opts = kpc::Options {
+            mode: Mode::Debug,
+            root,
+            line_directives: true,
+            src_name: src_name.to_string(),
+            out_name: format!("{tag}.cpp"),
+        };
+        let outcome = kpc::convert(text, &opts);
+        eprint!("{}", outcome.diagnostics);
+        outcome.emitted?;
         eprintln!("g++ が見つからない（KPC_GXX で指定できる）");
         return None;
     };
-    let dir = work_dir();
-    let cpp = dir.join(format!("{tag}.cpp"));
-    let exe = dir.join(tag);
-    if std::fs::write(&cpp, &emitted.cpp).is_err() {
-        eprintln!("{}: 書けない", cpp.display());
-        return None;
+    let never = std::sync::atomic::AtomicBool::new(false);
+    match kpc::samples::build_debug(text, src_name, root, tag, &work_dir(), g, &never) {
+        Ok(b) => {
+            eprint!("{}", b.warnings);
+            Some(Built { exe: b.exe })
+        }
+        Err(kpc::samples::BuildError::Diagnostics(d)) => {
+            eprint!("{d}");
+            None
+        }
+        Err(kpc::samples::BuildError::Io(m) | kpc::samples::BuildError::Internal(m)) => {
+            eprintln!("{m}");
+            None
+        }
+        Err(kpc::samples::BuildError::Cancelled) => None,
     }
-    if let Err(msg) = g.compile(&cpp, &exe, Mode::Debug) {
-        // 内部エラー：#line を外した C++ も残す（全体 8 章）。
-        let plain = dir.join(format!("{tag}.noline.cpp"));
-        let stripped: String = emitted
-            .cpp
-            .lines()
-            .filter(|l| !l.starts_with("#line "))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        let _ = std::fs::write(&plain, stripped);
-        eprintln!(
-            "内部エラー（変換器のバグ）: 出力した C++ を g++ がコンパイルできない\nC++: {}\n#line を外した C++: {}\n{msg}",
-            cpp.display(),
-            plain.display()
-        );
-        return None;
-    }
-    Some(Built { exe })
 }
 
 fn read_input(args: &[String]) -> Result<(String, Vec<u8>), ExitCode> {
@@ -462,7 +450,7 @@ fn lsp(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     }
-    match kpc_lsp::run_stdio() {
+    match kpc_lsp::run_stdio(std::sync::Arc::new(kpc::samples::LspDriver)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("kpc lsp: {e}");

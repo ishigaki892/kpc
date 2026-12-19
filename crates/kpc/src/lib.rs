@@ -5,6 +5,7 @@
 
 pub mod gxx;
 pub mod judge;
+pub mod samples;
 
 use kpc_base::{DiagnosticSink, SourceFile, StrTable};
 use kpc_emit::{EmitOptions, Emitted};

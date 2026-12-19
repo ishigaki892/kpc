@@ -99,8 +99,14 @@ fn same<'a>(mut tys: impl Iterator<Item = &'a Ty>) -> Option<&'a Ty> {
     (tys.all(|t| t == first) && !matches!(first, Ty::Error | Ty::Never)).then_some(first)
 }
 
-/// `textDocument/inlayHint`。`coercions` は暗黙の型変換も出すか（設定。既定は出さない）。
-pub fn inlay_hints(views: &Views, range: lt::Range, coercions: bool) -> Vec<lt::InlayHint> {
+/// `textDocument/inlayHint`。`types` は型のヒント、`coercions` は暗黙の型変換のヒントを出すか
+/// （設定 7.13）。
+pub fn inlay_hints(
+    views: &Views,
+    range: lt::Range,
+    types: bool,
+    coercions: bool,
+) -> Vec<lt::InlayHint> {
     let Some(v) = views.typed.as_ref() else {
         return Vec::new();
     };
@@ -120,6 +126,9 @@ pub fn inlay_hints(views: &Views, range: lt::Range, coercions: bool) -> Vec<lt::
     let show = |t: &Ty| t.show(hir, &snap.interner).to_string();
     // (古い版の位置, ラベル, 種類)
     let mut raw: Vec<(u32, String, Span)> = Vec::new();
+    if !types {
+        c.out = Spots::default();
+    }
     for s in c.out.names {
         let Some(o) = ix.occs.iter().find(|o| o.span == s) else {
             continue;

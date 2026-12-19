@@ -2,7 +2,7 @@
 
 use crate::analysis::Snapshot;
 use crate::shift::View;
-use crate::{complete, hints, nav, rename, sighelp, syntax};
+use crate::{commands, complete, hints, nav, rename, sighelp, syntax};
 use lsp_types as lt;
 use serde_json::Value;
 
@@ -11,7 +11,9 @@ use serde_json::Value;
 pub struct ClientCaps {
     /// セマンティックトークンの `multilineTokenSupport`。
     pub multiline_tokens: bool,
-    /// 暗黙の型変換のインレイヒントを出すか（設定。既定は出さない。7.11）。
+    /// 型のインレイヒントを出すか（設定 `kpc.inlayHints.types`。既定は出す。7.11）。
+    pub type_hints: bool,
+    /// 暗黙の型変換のインレイヒントを出すか（設定 `kpc.inlayHints.coercions`。既定は出さない）。
     pub coercion_hints: bool,
 }
 
@@ -26,6 +28,7 @@ impl ClientCaps {
             .unwrap_or(false);
         ClientCaps {
             multiline_tokens,
+            type_hints: true,
             coercion_hints: false,
         }
     }
@@ -43,6 +46,15 @@ pub fn capabilities(caps: &mut lt::ServerCapabilities) {
         work_done_progress_options: Default::default(),
     });
     caps.inlay_hint_provider = Some(lt::OneOf::Left(true));
+    caps.code_lens_provider = Some(lt::CodeLensOptions {
+        resolve_provider: Some(false),
+    });
+    caps.execute_command_provider = Some(lt::ExecuteCommandOptions {
+        commands: commands::COMMANDS.iter().map(|c| c.to_string()).collect(),
+        work_done_progress_options: lt::WorkDoneProgressOptions {
+            work_done_progress: Some(true),
+        },
+    });
     caps.rename_provider = Some(lt::OneOf::Right(lt::RenameOptions {
         prepare_provider: Some(true),
         work_done_progress_options: Default::default(),
@@ -77,6 +89,7 @@ pub fn known(method: &str) -> bool {
             | "textDocument/completion"
             | "textDocument/signatureHelp"
             | "textDocument/inlayHint"
+            | "textDocument/codeLens"
             | "textDocument/prepareRename"
             | "textDocument/rename"
             | "textDocument/definition"
@@ -177,7 +190,16 @@ pub fn answer(
         }
         "textDocument/inlayHint" => {
             let p: lt::InlayHintParams = parse(params)?;
-            json(hints::inlay_hints(views, p.range, caps.coercion_hints))
+            json(hints::inlay_hints(
+                views,
+                p.range,
+                caps.type_hints,
+                caps.coercion_hints,
+            ))
+        }
+        "textDocument/codeLens" => {
+            let p: lt::CodeLensParams = parse(params)?;
+            json(commands::code_lenses(snap, &p.text_document.uri))
         }
         "textDocument/signatureHelp" => {
             let p: lt::SignatureHelpParams = parse(params)?;

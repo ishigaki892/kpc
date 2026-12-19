@@ -5,16 +5,22 @@
 //! 版がもう古ければ飛ばす。
 
 use crate::analysis::{self, Snapshot};
+use crate::commands;
+use crate::driver::{Converted, Driver, Progress, RunFailure, SampleOutcome, Tools};
 use crate::line_index::{Encoding, LineIndex};
 use crate::requests::{self, ClientCaps, Views};
+use crate::settings::Settings;
 use crate::shift::{Edit, EditLog, MAX_EDITS, View};
 use crossbeam_channel::{Receiver, Sender, never, select};
 use kpc_base::Span;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types as lt;
 use lsp_types::notification::Notification as _;
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,6 +37,8 @@ pub struct Config {
     pub timeout: Duration,
     /// 解析スレッドのスタックの大きさ（`kpc build` と同じく深い木に備える）。
     pub stack_size: usize,
+    /// C++ への変換と sample の実行（7.12）。無ければそのコマンドを断る。
+    pub driver: Option<Arc<dyn Driver>>,
 }
 
 impl Default for Config {
@@ -40,16 +48,23 @@ impl Default for Config {
             debounce: Duration::from_millis(150),
             timeout: Duration::from_secs(10),
             stack_size: 256 << 20,
+            driver: None,
         }
     }
 }
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// 標準入出力で動かす（`kpc lsp`）。
-pub fn run_stdio() -> Result<(), Error> {
+/// 標準入出力で動かす（`kpc lsp`）。`driver` は `kpc` の変換と sample の実行。
+pub fn run_stdio(driver: Arc<dyn Driver>) -> Result<(), Error> {
     let (conn, io) = Connection::stdio();
-    serve(conn, Config::default())?;
+    serve(
+        conn,
+        Config {
+            driver: Some(driver),
+            ..Config::default()
+        },
+    )?;
     io.join()?;
     Ok(())
 }
@@ -69,7 +84,13 @@ pub fn serve(conn: Connection, cfg: Config) -> Result<(), Error> {
     } else {
         Encoding::Utf16
     };
-    let client = ClientCaps::from_init(&init);
+    let mut client = ClientCaps::from_init(&init);
+    let mut settings = Settings::new(cfg.debounce);
+    if let Some(o) = &init.initialization_options {
+        settings.apply(o);
+    }
+    client.type_hints = settings.type_hints;
+    client.coercion_hints = settings.coercion_hints;
     let mut caps = lt::ServerCapabilities {
         position_encoding: Some(if utf8 {
             lt::PositionEncodingKind::UTF8
@@ -94,7 +115,7 @@ pub fn serve(conn: Connection, cfg: Config) -> Result<(), Error> {
         }),
     };
     conn.initialize_finish(id, serde_json::to_value(result)?)?;
-    Server::new(conn, cfg, enc, client).main_loop()
+    Server::new(conn, cfg, enc, client, settings).main_loop()
 }
 
 /// 開いている文書（LSP 4.1）。
@@ -115,6 +136,10 @@ struct Doc {
     due: Option<Instant>,
     /// 時間切れになった版。次に編集されるまで解析しない。
     stuck: Option<i32>,
+    /// sample の実行時エラーの診断と、実行した版（7.12）。編集で捨てる。
+    test_diags: Option<(i32, Vec<lt::Diagnostic>)>,
+    /// sample を動かすときに `main.kp`・`main.cpp` を書くディレクトリ。
+    run_dir: PathBuf,
 }
 
 impl Doc {
@@ -178,17 +203,30 @@ enum Job {
         version: i32,
         text: Vec<u8>,
     },
+    /// `kpc.showCpp`・`kpc.copySubmit`（4.4：飛ばさずに必ず答える）。
+    Convert {
+        id: lsp_server::RequestId,
+        key: String,
+        version: i32,
+        text: Vec<u8>,
+        submit: bool,
+    },
 }
 
 enum Out {
     Started {
         key: String,
         version: i32,
+        convert: bool,
     },
     Done {
         key: String,
         version: i32,
         result: Result<Box<Snapshot>, String>,
+    },
+    Converted {
+        id: lsp_server::RequestId,
+        result: Result<Converted, String>,
     },
 }
 
@@ -196,20 +234,48 @@ enum Out {
 struct Worker {
     tx: Sender<Job>,
     rx: Receiver<Out>,
-    /// 解析中の（文書, 版, 始めた時刻）。
-    busy: Option<(String, i32, Instant)>,
+    /// 解析中の（文書, 版, 始めた時刻, 変換か）。
+    busy: Option<(String, i32, Instant, bool)>,
 }
 
 fn spawn_worker(cfg: &Config, enc: Encoding, latest: Arc<Mutex<HashMap<String, i32>>>) -> Worker {
     let (tx, job_rx) = crossbeam_channel::unbounded::<Job>();
     let (out_tx, rx) = crossbeam_channel::unbounded::<Out>();
     let analyze = cfg.analyze;
+    let driver = cfg.driver.clone();
     std::thread::Builder::new()
         .name("kpc-lsp-analysis".into())
         .stack_size(cfg.stack_size)
         .spawn(move || {
             for job in job_rx {
-                let Job::Analyze { key, version, text } = job;
+                let (key, version, text) = match job {
+                    Job::Analyze { key, version, text } => (key, version, text),
+                    Job::Convert {
+                        id,
+                        key,
+                        version,
+                        text,
+                        submit,
+                    } => {
+                        let started = Out::Started {
+                            key,
+                            version,
+                            convert: true,
+                        };
+                        if out_tx.send(started).is_err() {
+                            return;
+                        }
+                        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                            let d = driver.as_ref().expect("変換の関数が無い");
+                            d.convert(&text, submit)
+                        }))
+                        .map_err(panic_message);
+                        if out_tx.send(Out::Converted { id, result }).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                };
                 // 取り出したときに版がもう古ければ飛ばす（4.4）。
                 if latest.lock().unwrap().get(&key) != Some(&version) {
                     continue;
@@ -218,6 +284,7 @@ fn spawn_worker(cfg: &Config, enc: Encoding, latest: Arc<Mutex<HashMap<String, i
                     .send(Out::Started {
                         key: key.clone(),
                         version,
+                        convert: false,
                     })
                     .is_err()
                 {
@@ -241,6 +308,64 @@ fn spawn_worker(cfg: &Config, enc: Encoding, latest: Arc<Mutex<HashMap<String, i
         })
         .expect("解析スレッドを作れない");
     Worker { tx, rx, busy: None }
+}
+
+/// 実行スレッドへの依頼（`kpc.runSamples`）。
+struct RunJob {
+    id: lsp_server::RequestId,
+    text: Vec<u8>,
+    number: Option<usize>,
+    tools: Tools,
+    dir: PathBuf,
+    cancel: Arc<AtomicBool>,
+}
+
+enum RunOut {
+    Progress {
+        id: lsp_server::RequestId,
+        progress: Progress,
+    },
+    Done {
+        id: lsp_server::RequestId,
+        result: Result<Result<Vec<SampleOutcome>, RunFailure>, String>,
+    },
+}
+
+/// 実行スレッド（4.4）。g++ と sample の子プロセスを動かす。
+fn spawn_runner(driver: Option<Arc<dyn Driver>>) -> (Sender<RunJob>, Receiver<RunOut>) {
+    let (tx, job_rx) = crossbeam_channel::unbounded::<RunJob>();
+    let (out_tx, rx) = crossbeam_channel::unbounded::<RunOut>();
+    std::thread::Builder::new()
+        .name("kpc-lsp-run".into())
+        .spawn(move || {
+            for job in job_rx {
+                let id = job.id.clone();
+                let tx = out_tx.clone();
+                let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    let d = driver.as_ref().expect("sample を動かす関数が無い");
+                    let mut report = |progress: Progress| {
+                        let _ = tx.send(RunOut::Progress {
+                            id: job.id.clone(),
+                            progress,
+                        });
+                    };
+                    d.run_samples(
+                        &job.text,
+                        job.number,
+                        &job.tools,
+                        &job.dir,
+                        &job.cancel,
+                        &mut report,
+                    )
+                }))
+                .map_err(panic_message);
+                if out_tx.send(RunOut::Done { id, result }).is_err() {
+                    return;
+                }
+            }
+        })
+        .expect("実行スレッドを作れない");
+    (tx, rx)
 }
 
 fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
@@ -268,12 +393,35 @@ const CONTENT_MODIFIED: i32 = -32801;
 const REQUEST_CANCELLED: i32 = -32800;
 const REQUEST_FAILED: i32 = -32803;
 
+/// 解析スレッドで変換中の `kpc.showCpp`・`kpc.copySubmit`。
+struct Converting {
+    id: lsp_server::RequestId,
+    key: String,
+}
+
+/// 実行中の `kpc.runSamples`。
+struct Running {
+    id: lsp_server::RequestId,
+    key: String,
+    version: i32,
+    text: Vec<u8>,
+    cancel: Arc<AtomicBool>,
+    token: Option<lt::ProgressToken>,
+}
+
 struct Server {
     conn: Connection,
     cfg: Config,
     enc: Encoding,
     client: ClientCaps,
+    settings: Settings,
     pending: Vec<Pending>,
+    converting: Vec<Converting>,
+    running: Option<Running>,
+    runner: (Sender<RunJob>, Receiver<RunOut>),
+    /// sample を動かすときの作業ディレクトリの親（プロセスごと）。
+    base_dir: PathBuf,
+    opened: u32,
     docs: BTreeMap<String, Doc>,
     /// 文書ごとの最新の版（解析スレッドが古い依頼を飛ばすのに使う）。
     latest: Arc<Mutex<HashMap<String, i32>>>,
@@ -283,15 +431,28 @@ struct Server {
 }
 
 impl Server {
-    fn new(conn: Connection, cfg: Config, enc: Encoding, client: ClientCaps) -> Server {
+    fn new(
+        conn: Connection,
+        cfg: Config,
+        enc: Encoding,
+        client: ClientCaps,
+        settings: Settings,
+    ) -> Server {
         let latest = Arc::new(Mutex::new(HashMap::new()));
         let worker = spawn_worker(&cfg, enc, latest.clone());
+        let runner = spawn_runner(cfg.driver.clone());
         Server {
             conn,
             cfg,
             enc,
             client,
+            settings,
             pending: Vec::new(),
+            converting: Vec::new(),
+            running: None,
+            runner,
+            base_dir: std::env::temp_dir().join(format!("kpc-lsp-{}", std::process::id())),
+            opened: 0,
             docs: BTreeMap::new(),
             latest,
             worker,
@@ -301,6 +462,15 @@ impl Server {
     }
 
     fn main_loop(mut self) -> Result<(), Error> {
+        let r = self.main_loop_inner();
+        if let Some(run) = &self.running {
+            run.cancel.store(true, Ordering::Relaxed);
+        }
+        let _ = std::fs::remove_dir_all(&self.base_dir);
+        r
+    }
+
+    fn main_loop_inner(&mut self) -> Result<(), Error> {
         loop {
             let deadline = self.next_deadline();
             let timer = match deadline {
@@ -309,6 +479,7 @@ impl Server {
             };
             let client = self.conn.receiver.clone();
             let results = self.worker.rx.clone();
+            let runs = self.runner.1.clone();
             select! {
                 recv(client) -> msg => {
                     let Ok(msg) = msg else {
@@ -332,6 +503,11 @@ impl Server {
                 recv(results) -> out => {
                     if let Ok(out) = out {
                         self.on_result(out);
+                    }
+                }
+                recv(runs) -> out => {
+                    if let Ok(out) = out {
+                        self.on_run(out);
                     }
                 }
                 recv(timer) -> _ => {}
@@ -381,7 +557,19 @@ impl Server {
         }
         if req.method == "shutdown" {
             self.shutdown = true;
+            // 保留をすべて片付けてから答える（4.4）
+            for p in self.take_pending(|_| true) {
+                self.fail(p.id, REQUEST_CANCELLED, "shutdown");
+            }
+            for c in std::mem::take(&mut self.converting) {
+                self.fail(c.id, REQUEST_CANCELLED, "shutdown");
+            }
+            self.stop_run(|_| true, "shutdown");
             self.send(Message::Response(Response::new_ok(req.id, ())));
+            return;
+        }
+        if req.method == "workspace/executeCommand" {
+            self.on_command(req);
             return;
         }
         if !requests::known(&req.method) {
@@ -418,6 +606,255 @@ impl Server {
             }
             _ => self.pending.push(p),
         }
+    }
+
+    /// `workspace/executeCommand`（7.12）。引数の先頭は文書の URI。
+    fn on_command(&mut self, req: Request) {
+        let Ok(p) = serde_json::from_value::<lt::ExecuteCommandParams>(req.params) else {
+            self.fail(req.id, ErrorCode::InvalidParams as i32, "引数が読めない");
+            return;
+        };
+        if !commands::COMMANDS.contains(&p.command.as_str()) {
+            let msg = format!("知らないコマンド: {}", p.command);
+            self.fail(req.id, ErrorCode::InvalidParams as i32, &msg);
+            return;
+        }
+        let key = p
+            .arguments
+            .first()
+            .and_then(|v| v.as_str().or_else(|| v["uri"].as_str()).map(str::to_string));
+        let Some(doc) = key.as_ref().and_then(|k| self.docs.get(k)) else {
+            self.fail(req.id, ErrorCode::InvalidParams as i32, "開いていない文書");
+            return;
+        };
+        let key = key.unwrap();
+        if self.cfg.driver.is_none() {
+            self.fail(
+                req.id,
+                REQUEST_FAILED,
+                "このサーバーには C++ への変換が無い",
+            );
+            return;
+        }
+        let version = doc.version;
+        let text = doc.text.clone();
+        let dir = doc.run_dir.clone();
+        match p.command.as_str() {
+            commands::RUN_SAMPLES => {
+                let number = match p.arguments.get(1) {
+                    None | Some(Value::Null) => None,
+                    Some(v) => match v.as_u64() {
+                        Some(n) if n >= 1 => Some(n as usize),
+                        _ => {
+                            self.fail(
+                                req.id,
+                                ErrorCode::InvalidParams as i32,
+                                "sample の番号が読めない",
+                            );
+                            return;
+                        }
+                    },
+                };
+                // 新しい実行が来たら前の子プロセスを止める（7.12）
+                self.stop_run(|_| true, "新しい実行が始まった");
+                let cancel = Arc::new(AtomicBool::new(false));
+                let token = p.work_done_progress_params.work_done_token;
+                if let Some(t) = &token {
+                    self.progress(
+                        t,
+                        lt::WorkDoneProgress::Begin(lt::WorkDoneProgressBegin {
+                            title: "sample を実行".into(),
+                            cancellable: Some(false),
+                            message: Some("コンパイル中".into()),
+                            percentage: None,
+                        }),
+                    );
+                }
+                let _ = self.runner.0.send(RunJob {
+                    id: req.id.clone(),
+                    text: text.clone(),
+                    number,
+                    tools: self.settings.tools.clone(),
+                    dir,
+                    cancel: cancel.clone(),
+                });
+                self.running = Some(Running {
+                    id: req.id,
+                    key,
+                    version,
+                    text,
+                    cancel,
+                    token,
+                });
+            }
+            cmd => {
+                let submit = cmd == commands::COPY_SUBMIT
+                    || p.arguments.get(1).and_then(Value::as_str) == Some("submit");
+                self.converting.push(Converting {
+                    id: req.id.clone(),
+                    key: key.clone(),
+                });
+                let _ = self.worker.tx.send(Job::Convert {
+                    id: req.id,
+                    key,
+                    version,
+                    text,
+                    submit,
+                });
+            }
+        }
+    }
+
+    fn progress(&self, token: &lt::ProgressToken, value: lt::WorkDoneProgress) {
+        self.notify::<lt::notification::Progress>(lt::ProgressParams {
+            token: token.clone(),
+            value: lt::ProgressParamsValue::WorkDone(value),
+        });
+    }
+
+    /// 実行中の `kpc.runSamples` が `pred` に当たれば止め、`RequestCancelled` で答える。
+    fn stop_run(&mut self, pred: impl Fn(&Running) -> bool, why: &str) {
+        if !self.running.as_ref().is_some_and(&pred) {
+            return;
+        }
+        let run = self.running.take().unwrap();
+        run.cancel.store(true, Ordering::Relaxed);
+        if let Some(t) = &run.token {
+            self.progress(
+                t,
+                lt::WorkDoneProgress::End(lt::WorkDoneProgressEnd {
+                    message: Some("止めた".into()),
+                }),
+            );
+        }
+        self.fail(run.id, REQUEST_CANCELLED, why);
+    }
+
+    /// 実行スレッドの結果。
+    fn on_run(&mut self, out: RunOut) {
+        match out {
+            RunOut::Progress { id, progress } => {
+                let Some(run) = self.running.as_ref().filter(|r| r.id == id) else {
+                    return;
+                };
+                let Some(t) = run.token.clone() else {
+                    return;
+                };
+                let (message, percentage) = match progress {
+                    Progress::Compiling => ("コンパイル中".to_string(), None),
+                    Progress::Ran { done, total } => (
+                        format!("{done} / {total}"),
+                        Some((done * 100 / total.max(1)) as u32),
+                    ),
+                };
+                self.progress(
+                    &t,
+                    lt::WorkDoneProgress::Report(lt::WorkDoneProgressReport {
+                        cancellable: Some(false),
+                        message: Some(message),
+                        percentage,
+                    }),
+                );
+            }
+            RunOut::Done { id, result } => {
+                // 止めた実行の結果は捨てる（もう RequestCancelled で答えてある）
+                if self.running.as_ref().is_none_or(|r| r.id != id) {
+                    return;
+                }
+                let run = self.running.take().unwrap();
+                if let Some(t) = &run.token {
+                    self.progress(
+                        t,
+                        lt::WorkDoneProgress::End(lt::WorkDoneProgressEnd { message: None }),
+                    );
+                }
+                match result {
+                    Ok(Ok(rs)) => self.on_samples(run, rs),
+                    Ok(Err(RunFailure::Cancelled)) => {
+                        self.fail(run.id, REQUEST_CANCELLED, "止められた");
+                    }
+                    Ok(Err(f)) => {
+                        let msg = commands::failure_text(&f);
+                        match &f {
+                            RunFailure::Internal(detail) => {
+                                self.report_bug(
+                                    &run.key,
+                                    run.version,
+                                    "出力した C++ を g++ がコンパイルできない",
+                                    detail,
+                                    Some(run.text.clone()),
+                                );
+                            }
+                            RunFailure::Convert(d) if !d.is_empty() => {
+                                self.log(lt::MessageType::ERROR, d.clone());
+                                self.show(lt::MessageType::ERROR, msg.clone());
+                            }
+                            _ => self.show(lt::MessageType::ERROR, msg.clone()),
+                        }
+                        self.fail(run.id, REQUEST_FAILED, &msg);
+                    }
+                    Err(panic) => {
+                        self.report_bug(
+                            &run.key,
+                            run.version,
+                            "sample の実行中に止まった",
+                            &panic,
+                            Some(run.text.clone()),
+                        );
+                        self.fail(run.id, REQUEST_FAILED, &format!("変換器のバグ: {panic}"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// sample の結果：まとめを見せ、食い違いをログに書き、実行時エラーを診断にする（7.12）。
+    fn on_samples(&mut self, run: Running, rs: Vec<SampleOutcome>) {
+        let (typ, summary) = commands::summary(&rs);
+        if let Some(d) = commands::details(&rs) {
+            self.log(lt::MessageType::INFO, d);
+        }
+        // 実行中に版が進んでいれば、位置は出さずにまとめだけを見せる
+        let current = self
+            .docs
+            .get(&run.key)
+            .is_some_and(|d| d.version == run.version);
+        if current {
+            let doc = self.docs.get_mut(&run.key).unwrap();
+            let diags = commands::runtime_diagnostics(&rs, &run.text, &doc.index);
+            doc.test_diags = Some((run.version, diags));
+            self.publish(&run.key);
+        }
+        self.show(typ, summary);
+        self.send(Message::Response(Response::new_ok(
+            run.id,
+            commands::samples_json(&rs),
+        )));
+    }
+
+    /// 文書の診断を送る。今の版のコンパイルの診断と `test_diags` を合わせて 1 回で送る（7.12）。
+    fn publish(&self, key: &str) {
+        let Some(doc) = self.docs.get(key) else {
+            return;
+        };
+        let mut diagnostics: Vec<lt::Diagnostic> = match &doc.snapshot {
+            Some(snap) if snap.version == doc.version => snap
+                .diags
+                .iter()
+                .map(|d| analysis::to_lsp(d, &snap.index, &doc.uri))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let Some((v, t)) = &doc.test_diags
+            && *v == doc.version
+        {
+            diagnostics.extend(t.iter().cloned());
+        }
+        self.notify::<lt::notification::PublishDiagnostics>(lt::PublishDiagnosticsParams {
+            uri: doc.uri.clone(),
+            diagnostics,
+            version: Some(doc.version),
+        });
     }
 
     fn fail(&self, id: lsp_server::RequestId, code: i32, msg: &str) {
@@ -483,6 +920,24 @@ impl Server {
                 for p in self.take_pending(|q| q.id == id) {
                     self.fail(p.id, REQUEST_CANCELLED, "取り消された");
                 }
+                let (hit, rest): (Vec<Converting>, Vec<Converting>) =
+                    std::mem::take(&mut self.converting)
+                        .into_iter()
+                        .partition(|c| c.id == id);
+                self.converting = rest;
+                for c in hit {
+                    self.fail(c.id, REQUEST_CANCELLED, "取り消された");
+                }
+                self.stop_run(|r| r.id == id, "取り消された");
+            }
+            "workspace/didChangeConfiguration" => {
+                let Ok(p) = serde_json::from_value::<lt::DidChangeConfigurationParams>(n.params)
+                else {
+                    return;
+                };
+                self.settings.apply(&p.settings);
+                self.client.type_hints = self.settings.type_hints;
+                self.client.coercion_hints = self.settings.coercion_hints;
             }
             DidOpenTextDocument::METHOD => {
                 let Ok(p) = serde_json::from_value::<lt::DidOpenTextDocumentParams>(n.params)
@@ -492,6 +947,8 @@ impl Server {
                 let key = p.text_document.uri.as_str().to_string();
                 let text = p.text_document.text.into_bytes();
                 let version = p.text_document.version;
+                self.opened += 1;
+                let run_dir = self.base_dir.join(self.opened.to_string());
                 self.docs.insert(
                     key.clone(),
                     Doc {
@@ -505,6 +962,8 @@ impl Server {
                         edits: EditLog::default(),
                         due: Some(Instant::now()),
                         stuck: None,
+                        test_diags: None,
+                        run_dir,
                     },
                 );
                 self.latest.lock().unwrap().insert(key, version);
@@ -536,7 +995,9 @@ impl Server {
                 }
                 doc.version = version;
                 doc.trim_edits();
-                doc.due = Some(Instant::now() + self.cfg.debounce);
+                // 実行時エラーの診断は捨てる（次の版の解析の結果を送るときに一緒に消える）
+                doc.test_diags = None;
+                doc.due = Some(Instant::now() + self.settings.delay);
                 doc.stuck = None;
                 let v = doc.version;
                 self.latest.lock().unwrap().insert(key.clone(), v);
@@ -551,10 +1012,21 @@ impl Server {
                     return;
                 };
                 let key = p.text_document.uri.as_str().to_string();
-                self.docs.remove(&key);
+                if let Some(d) = self.docs.remove(&key) {
+                    self.stop_run(|r| r.key == key, "文書が閉じられた");
+                    let _ = std::fs::remove_dir_all(&d.run_dir);
+                }
                 self.latest.lock().unwrap().remove(&key);
                 for p in self.take_pending(|q| q.key == key) {
-                    self.fail(p.id, CONTENT_MODIFIED, "文書が閉じられた");
+                    self.fail(p.id, REQUEST_CANCELLED, "文書が閉じられた");
+                }
+                let (hit, rest): (Vec<Converting>, Vec<Converting>) =
+                    std::mem::take(&mut self.converting)
+                        .into_iter()
+                        .partition(|c| c.key == key);
+                self.converting = rest;
+                for c in hit {
+                    self.fail(c.id, REQUEST_CANCELLED, "文書が閉じられた");
                 }
                 self.notify::<lt::notification::PublishDiagnostics>(lt::PublishDiagnosticsParams {
                     uri: p.text_document.uri,
@@ -589,8 +1061,34 @@ impl Server {
 
     fn on_result(&mut self, out: Out) {
         match out {
-            Out::Started { key, version } => {
-                self.worker.busy = Some((key, version, Instant::now()));
+            Out::Started {
+                key,
+                version,
+                convert,
+            } => {
+                self.worker.busy = Some((key, version, Instant::now(), convert));
+            }
+            Out::Converted { id, result } => {
+                self.worker.busy = None;
+                // 取り消した依頼の結果は捨てる
+                let Some(i) = self.converting.iter().position(|c| c.id == id) else {
+                    return;
+                };
+                let c = self.converting.remove(i);
+                match result {
+                    Ok(conv) => {
+                        self.send(Message::Response(Response::new_ok(
+                            c.id,
+                            commands::converted_json(&conv),
+                        )));
+                    }
+                    Err(msg) => {
+                        let text = self.docs.get(&c.key).map(|d| d.text.clone());
+                        let v = self.docs.get(&c.key).map_or(0, |d| d.version);
+                        self.report_bug(&c.key, v, "C++ への変換中に止まった", &msg, text);
+                        self.fail(c.id, REQUEST_FAILED, &format!("変換器のバグ: {msg}"));
+                    }
+                }
             }
             Out::Done {
                 key,
@@ -643,17 +1141,7 @@ impl Server {
         if snap.version != doc.version {
             return;
         }
-        let uri = doc.uri.clone();
-        let diagnostics = snap
-            .diags
-            .iter()
-            .map(|d| analysis::to_lsp(d, &snap.index, &uri))
-            .collect();
-        self.notify::<lt::notification::PublishDiagnostics>(lt::PublishDiagnosticsParams {
-            uri,
-            diagnostics,
-            version: Some(snap.version),
-        });
+        self.publish(key);
     }
 
     /// 変換器のバグを知らせる（4.5。全体 8 章の内部エラーと同じ扱い）。
@@ -694,7 +1182,7 @@ impl Server {
 
     /// 解析が時間切れなら知らせ、解析スレッドを作り直す（4.5）。
     fn check_timeout(&mut self) {
-        let Some((key, version, start)) = self.worker.busy.clone() else {
+        let Some((key, version, start, convert)) = self.worker.busy.clone() else {
             return;
         };
         if start.elapsed() < self.cfg.timeout {
@@ -702,20 +1190,38 @@ impl Server {
         }
         let text = self.docs.get(&key).map(|d| d.text.clone());
         let secs = self.cfg.timeout.as_secs_f64();
-        self.report_bug(
-            &key,
-            version,
-            &format!("解析が {secs} 秒で終わらない"),
-            "解析スレッドを作り直した。この本文は次に編集されるまで解析しない",
-            text,
-        );
-        if let Some(d) = self.docs.get_mut(&key)
-            && d.version == version
-        {
-            d.stuck = Some(version);
+        if convert {
+            self.report_bug(
+                &key,
+                version,
+                &format!("C++ への変換が {secs} 秒で終わらない"),
+                "解析スレッドを作り直した",
+                text,
+            );
+        } else {
+            self.report_bug(
+                &key,
+                version,
+                &format!("解析が {secs} 秒で終わらない"),
+                "解析スレッドを作り直した。この本文は次に編集されるまで解析しない",
+                text,
+            );
+            if let Some(d) = self.docs.get_mut(&key)
+                && d.version == version
+            {
+                d.stuck = Some(version);
+            }
+            for p in self.take_pending(|q| q.key == key && q.version == version) {
+                self.fail(p.id, REQUEST_FAILED, "変換器のバグで解析が終わらなかった");
+            }
         }
-        for p in self.take_pending(|q| q.key == key && q.version == version) {
-            self.fail(p.id, REQUEST_FAILED, "変換器のバグで解析が終わらなかった");
+        // 捨てたスレッドの列に積んであった変換は答えられないので断る（4.4）
+        for c in std::mem::take(&mut self.converting) {
+            self.fail(
+                c.id,
+                REQUEST_FAILED,
+                "変換器のバグで C++ への変換が終わらなかった",
+            );
         }
         self.worker = spawn_worker(&self.cfg, self.enc, self.latest.clone());
         // 捨てたスレッドの列に積んであった依頼を積み直す。

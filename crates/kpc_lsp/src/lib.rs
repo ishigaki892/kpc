@@ -5,7 +5,9 @@
 
 pub mod analysis;
 pub mod builtin_docs;
+pub mod commands;
 pub mod complete;
+pub mod driver;
 pub mod hints;
 pub mod index;
 pub mod line_index;
@@ -13,8 +15,10 @@ pub mod nav;
 pub mod rename;
 pub mod requests;
 pub mod server;
+pub mod settings;
 pub mod shift;
 pub mod sighelp;
 
+pub use driver::Driver;
 pub use server::{Config, run_stdio, serve};
 pub mod syntax;

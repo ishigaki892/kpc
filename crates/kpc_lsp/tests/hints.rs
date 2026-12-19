@@ -9,7 +9,7 @@ use lsp_types as lt;
 fn render(text: &str, coercions: bool) -> String {
     let snap = analyze(text.as_bytes(), 1, Encoding::Utf16);
     let all = lt::Range::new(lt::Position::new(0, 0), lt::Position::new(10_000, 0));
-    let hs = hints::inlay_hints(&Views::current(&snap), all, coercions);
+    let hs = hints::inlay_hints(&Views::current(&snap), all, true, coercions);
     let mut out = text.to_string();
     // 後ろから差し込む
     let mut ins: Vec<(usize, String)> = hs
