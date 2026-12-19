@@ -43,6 +43,8 @@ pub fn ctype_basic(t: &Ty) -> CType {
         Ty::Char => CType::Char,
         Ty::Str => CType::Str,
         Ty::Range => CType::Range,
+        Ty::Mint(p) => CType::Mint(*p),
+        Ty::Dmint(k) => CType::Dmint(*k),
         Ty::Unit => CType::Void,
         Ty::Tuple(ts) if ts.len() == 2 => {
             CType::Pair(Box::new(ctype_basic(&ts[0])), Box::new(ctype_basic(&ts[1])))
@@ -206,7 +208,7 @@ pub struct Builder<'a> {
     pub strs: &'a StrTable,
     pub src: &'a SourceFile,
     pub plan: &'a Plan,
-    pub runtime: BTreeSet<RuntimeId>,
+    pub runtime: std::cell::RefCell<BTreeSet<RuntimeId>>,
     pub mode: Mode,
     /// 型ごとに生成した補助関数（C++出力 8.2）と、その名前。
     pub helpers: Vec<GenHelper>,
@@ -293,8 +295,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    pub(crate) fn use_rt(&mut self, id: RuntimeId) {
-        self.runtime.insert(id);
+    pub(crate) fn use_rt(&self, id: RuntimeId) {
+        self.runtime.borrow_mut().insert(id);
     }
 
     /// C++ の関数の中のローカルの名前を付ける（5.2）。
@@ -595,13 +597,15 @@ impl<'a> Builder<'a> {
                         HirReadTypeKind::Str => Some("kp_read_str"),
                         HirReadTypeKind::Char => Some("kp_read_char"),
                         HirReadTypeKind::Line => Some("kp_read_line"),
+                        HirReadTypeKind::Mint(_) => Some("kp_read_mint"),
+                        HirReadTypeKind::Dmint(_) => Some("kp_read_dmint"),
                         _ => None,
                     };
-                    let rt = Self::read_ty(&it.ty);
+                    let rt = self.read_ty(&it.ty);
                     let call = match scalar {
                         Some(f) => CExpr::Call {
                             f: f.into(),
-                            targs: vec![],
+                            targs: self.read_targs(&rt),
                             args: vec![],
                             pos,
                         },
@@ -943,6 +947,17 @@ impl<'a> Builder<'a> {
                 self.cty(to),
                 Box::new(CExpr::Cast(CType::UChar, Box::new(e))),
             ),
+            Some((_, Ty::Dmint(k))) => {
+                // 型変換はデバッグ用で値によらず法の設定を確かめる（6.3）。
+                let pos = self.pos(self.span(id));
+                self.use_rt(RuntimeId::Modint);
+                CExpr::Call {
+                    f: "kp_dmint".into(),
+                    targs: vec![CType::Named(k.to_string())],
+                    args: vec![e],
+                    pos: Some(pos),
+                }
+            }
             Some((_, to)) => CExpr::Cast(self.cty(to), Box::new(e)),
             None => e,
         }
@@ -1131,7 +1146,31 @@ impl<'a> Builder<'a> {
                     CExpr::Lit(CLit::F80(s))
                 }
             }
+            Ty::Mint(p) => {
+                self.use_rt(RuntimeId::Modint);
+                let v = self.int_lit(mag, neg, &Ty::Int);
+                CExpr::Cast(CType::Mint(*p), Box::new(v))
+            }
+            Ty::Dmint(k) => {
+                // 値 0 は法の設定の前でも作れる（仕様書「最上位の文と変数の変換」）。
+                let v = self.int_lit(mag, neg, &Ty::Int);
+                self.dmint_of(*k, v, None)
+            }
             _ => panic!("変換器のバグ: 整数リテラルの型 {ty}"),
+        }
+    }
+
+    /// `int` の値から `dmint<K>` を作る。`pos` があればデバッグ用は法の設定を確かめる（3.4）。
+    pub(crate) fn dmint_of(&self, k: i32, v: CExpr, pos: Option<Pos>) -> CExpr {
+        self.use_rt(RuntimeId::Modint);
+        if matches!(v, CExpr::Lit(CLit::Int(0))) || pos.is_none() {
+            return CExpr::Cast(CType::Dmint(k), Box::new(v));
+        }
+        CExpr::Call {
+            f: "kp_dmint".into(),
+            targs: vec![CType::Named(k.to_string())],
+            args: vec![v],
+            pos,
         }
     }
 
@@ -1478,6 +1517,18 @@ impl<'a> Builder<'a> {
                             pos: Some(pos),
                         }
                     }
+                    _ if matches!(ty, Ty::Mint(_) | Ty::Dmint(_)) => {
+                        // 割る数に逆元の検査を通す（3.4）。`b` は純粋。
+                        self.use_rt(RuntimeId::Modint);
+                        let m = self.cty(ty);
+                        let chk = CExpr::Check {
+                            f: format!("kp_minv_check<{}>", m.cpp()),
+                            inner: Box::new(b.clone()),
+                            args: vec![b],
+                            pos,
+                        };
+                        bin("/", a, chk)
+                    }
                     _ => bin("/", a, b),
                 }
             }
@@ -1552,11 +1603,12 @@ impl<'a> Builder<'a> {
                 self.compare(op_cmp(op), &lt, a, b)
             }
             _ => {
-                let checked = matches!(ty, Ty::Int | Ty::I128)
+                let checked = (matches!(ty, Ty::Int | Ty::I128)
                     && matches!(
                         op,
                         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Shl | BinOp::Shr
-                    );
+                    ))
+                    || (matches!(ty, Ty::Mint(_) | Ty::Dmint(_)) && op == BinOp::Div);
                 let (a, b) = if checked {
                     let a = self.pure_or_temp(cx, a, ty, &mut pre);
                     let b = self.pure_or_temp(cx, b, &self.ty(cx, rhs.id), &mut pre);
@@ -1586,6 +1638,15 @@ impl<'a> Builder<'a> {
                 }
             }
             Ty::Float | Ty::F80 => CExpr::call("std::pow", vec![a, b]),
+            Ty::Mint(_) | Ty::Dmint(_) => {
+                self.use_rt(RuntimeId::Modint);
+                CExpr::Call {
+                    f: "kp_mpow".into(),
+                    targs: vec![self.cty(ty)],
+                    args: vec![a, b],
+                    pos: Some(self.pos(span)),
+                }
+            }
             _ => panic!("変換器のバグ（未実装）: {ty} の **"),
         }
     }
@@ -1886,6 +1947,28 @@ impl<'a> Builder<'a> {
                 self.user_call(cx, e, target, None, args)
             }
             Callee::Struct(sid) => self.struct_new(cx, *sid, args),
+            Callee::SetMod(_) => {
+                let k = match self.typed.callees.get(&(cx.inst, e.id)) {
+                    Some(CallTarget::SetMod(k)) => *k,
+                    _ => panic!("変換器のバグ: set_mod の呼び出し先が無い"),
+                };
+                let l = self.expr(cx, &args[0].value);
+                let mut pre = l.pre;
+                let Val::Expr(m) = l.val else {
+                    return never(pre);
+                };
+                self.use_rt(RuntimeId::Modint);
+                pre.push(CStmt::Expr(CExpr::Call {
+                    f: "kp_dmint_set_mod".into(),
+                    targs: vec![CType::Named(k.to_string())],
+                    args: vec![m],
+                    pos: Some(self.pos(self.span(e.id))),
+                }));
+                Lowered {
+                    pre,
+                    val: Val::Unit,
+                }
+            }
             Callee::Var(s) => {
                 let f = Self::val(self.var_expr(cx, *s));
                 self.closure_call(cx, e, f, args)
@@ -1894,7 +1977,6 @@ impl<'a> Builder<'a> {
                 let f = self.expr(cx, x);
                 self.closure_call(cx, e, f, args)
             }
-            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
 

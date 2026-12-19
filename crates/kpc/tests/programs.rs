@@ -157,11 +157,22 @@ fn gxx_or_skip() -> Option<&'static gxx::Gxx> {
     g
 }
 
+/// ACL を使うテスト（`tests/programs/acl/…`）は `KPC_ACL_DIR` が無ければ飛ばす。
+fn acl_files(sub: &str, g: &gxx::Gxx) -> Vec<PathBuf> {
+    let files = kp_files(&format!("acl/{sub}"));
+    if g.acl_dir.is_none() && !files.is_empty() {
+        eprintln!("KPC_ACL_DIR が無いので ACL を使うテストを飛ばす");
+        return Vec::new();
+    }
+    files
+}
+
 #[test]
 fn run_programs() {
     let Some(g) = gxx_or_skip() else { return };
     let mut files = kp_files("run");
     files.extend(kp_files("header"));
+    files.extend(acl_files("run", g));
     run_all(files, |kp| {
         let input = read_or_empty(&kp.with_extension("in"));
         let expected = read_or_empty(&kp.with_extension("out"));
@@ -185,7 +196,9 @@ fn run_programs() {
 #[test]
 fn runtime_errors() {
     let Some(g) = gxx_or_skip() else { return };
-    run_all(kp_files("rterr"), |kp| {
+    let mut files = kp_files("rterr");
+    files.extend(acl_files("rterr", g));
+    run_all(files, |kp| {
         let input = read_or_empty(&kp.with_extension("in"));
         let out = read_or_empty(&kp.with_extension("out"));
         let err = read_or_empty(&kp.with_extension("err"));
@@ -209,6 +222,8 @@ fn all_programs() -> Vec<PathBuf> {
     let mut v = kp_files("run");
     v.extend(kp_files("rterr"));
     v.extend(kp_files("header"));
+    v.extend(kp_files("acl/run"));
+    v.extend(kp_files("acl/rterr"));
     v
 }
 

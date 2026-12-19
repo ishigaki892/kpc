@@ -453,6 +453,9 @@ impl Builder<'_> {
             (a, b) if a == b => x,
             (Ty::Int, Ty::Char) => CExpr::Cast(CType::I64, Box::new(uc(x))),
             (Ty::Int, Ty::Bool | Ty::Enum(_)) => CExpr::Cast(CType::I64, Box::new(x)),
+            (Ty::Int, Ty::Mint(_) | Ty::Dmint(_)) => {
+                CExpr::Cast(CType::I64, Box::new(mcall_val(x)))
+            }
             (Ty::Int, _) => {
                 let x = self.pure_or_temp(cx, x, &from, &mut pre);
                 self.int_checked(x, &from, pos)
@@ -484,6 +487,23 @@ impl Builder<'_> {
             (Ty::Str, _) => {
                 let f = self.tostr_fn(&from);
                 CExpr::call(f, vec![x])
+            }
+            (Ty::Mint(_), Ty::Int | Ty::Mint(_) | Ty::Dmint(_)) => {
+                let x = if matches!(from, Ty::Int) {
+                    x
+                } else {
+                    CExpr::Cast(CType::I64, Box::new(mcall_val(x)))
+                };
+                self.use_rt(RuntimeId::Modint);
+                CExpr::Cast(self.cty(&to), Box::new(x))
+            }
+            (Ty::Dmint(k), Ty::Int | Ty::Mint(_) | Ty::Dmint(_)) => {
+                let x = if matches!(from, Ty::Int) {
+                    x
+                } else {
+                    CExpr::Cast(CType::I64, Box::new(mcall_val(x)))
+                };
+                self.dmint_of(*k, x, Some(pos))
             }
             _ => panic!("変換器のバグ（未実装）: {from} から {to} への変換"),
         };
@@ -760,6 +780,25 @@ impl Builder<'_> {
                 });
                 value(pre, CExpr::Var(cname))
             }
+            (Ty::Mint(_) | Ty::Dmint(_), "val") => value(
+                pre,
+                CExpr::Cast(CType::I64, Box::new(mcall(r, "val", vec![]))),
+            ),
+            (Ty::Mint(_) | Ty::Dmint(_), "inv") => {
+                self.use_rt(RuntimeId::Modint);
+                let r = if r.is_pure() {
+                    r
+                } else {
+                    self.pure_or_temp_force(cx, r, &rt, &mut pre)
+                };
+                let chk = CExpr::Check {
+                    f: format!("kp_minv_check<{}>", c.cpp()),
+                    inner: Box::new(r.clone()),
+                    args: vec![r],
+                    pos: self.pos(self.span(e.id)),
+                };
+                value(pre, mcall(chk, "inv", vec![]))
+            }
             (Ty::Range, "rev") => {
                 self.use_rt(RuntimeId::Range);
                 value(pre, CExpr::call("kp_range_rev", vec![r]))
@@ -830,5 +869,14 @@ impl Builder<'_> {
             CmpOp::Ge => not(functor_call(&l, vec![a, b])),
             _ => unreachable!(),
         }
+    }
+}
+
+/// modint の `x.val()`。
+fn mcall_val(x: CExpr) -> CExpr {
+    CExpr::MethodCall {
+        recv: Box::new(x),
+        name: "val".into(),
+        args: vec![],
     }
 }

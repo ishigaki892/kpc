@@ -22,6 +22,10 @@ pub enum CType {
     UChar,
     Str,
     Range,
+    /// `atcoder::static_modint<P>`。
+    Mint(u32),
+    /// `atcoder::dynamic_modint<K>`。
+    Dmint(i32),
     Pair(Box<CType>, Box<CType>),
     Tuple(Vec<CType>),
     Vec(Box<CType>),
@@ -43,6 +47,8 @@ impl CType {
             CType::UChar => "unsigned char".into(),
             CType::Str => "std::string".into(),
             CType::Range => "kp_range".into(),
+            CType::Mint(p) => format!("atcoder::static_modint<{p}>"),
+            CType::Dmint(k) => format!("atcoder::dynamic_modint<{k}>"),
             CType::Pair(a, b) => format!("std::pair<{}, {}>", a.cpp(), b.cpp()),
             CType::Tuple(ts) => {
                 let v: Vec<String> = ts.iter().map(CType::cpp).collect();
@@ -63,6 +69,8 @@ impl CType {
             | CType::F80
             | CType::Bool
             | CType::Char
+            | CType::Mint(_)
+            | CType::Dmint(_)
             | CType::Range => true,
             CType::Pair(a, b) => a.is_small() && b.is_small(),
             CType::Tuple(ts) => ts.iter().all(CType::is_small),
@@ -359,10 +367,11 @@ pub enum RuntimeId {
     Graph,
     In,
     Out,
+    Modint,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 19] = [
+    pub const ALL: [RuntimeId; 20] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -382,6 +391,7 @@ impl RuntimeId {
         RuntimeId::Graph,
         RuntimeId::In,
         RuntimeId::Out,
+        RuntimeId::Modint,
     ];
 
     /// 依存（両方の本体の依存、デバッグ用の本体だけの依存）。8.1 の表。
@@ -407,6 +417,7 @@ impl RuntimeId {
             Graph => (&[Coll, Inf], &[Fail]),
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
+            Modint => (&[Out, In], &[Fail]),
         }
     }
 
@@ -456,6 +467,8 @@ pub struct CppProgram {
     pub helpers: Vec<GenHelper>,
     /// pb_ds（`ordset`）の include が要るか。
     pub pbds: bool,
+    /// `#include <atcoder/all>` を出すか（ACL の型か関数を使ったときだけ）。
+    pub acl: bool,
     pub funcs: Vec<CFunc>,
     /// クロージャの構造体（型付きのクロージャの表の順）。
     pub closures: Vec<CClosure>,

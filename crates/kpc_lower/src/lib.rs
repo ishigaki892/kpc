@@ -41,7 +41,7 @@ pub fn lower(
         strs,
         src,
         plan: &plan,
-        runtime: BTreeSet::new(),
+        runtime: Default::default(),
         mode,
         helpers: Vec::new(),
         helper_names: BTreeSet::new(),
@@ -115,7 +115,7 @@ pub fn lower(
     let mut consts = std::mem::take(&mut b.consts);
     consts.sort_by_key(|(sp, c)| (sp.lo, c.name.clone()));
     let consts: Vec<CConst> = consts.into_iter().map(|(_, c)| c).collect();
-    let used = std::mem::take(&mut b.runtime);
+    let used = b.runtime.take();
     let helpers = std::mem::take(&mut b.helpers);
     let settings = CSettings {
         precision: hir.settings.precision.unwrap_or(15),
@@ -134,6 +134,7 @@ pub fn lower(
         globals: globals_ordered,
         helpers,
         pbds: b.pbds,
+        acl: used.contains(&RuntimeId::Modint),
         funcs,
         closures,
         main,

@@ -72,6 +72,8 @@ fn ty_ok(t: &Ty) -> bool {
         | Ty::Char
         | Ty::Str
         | Ty::Range
+        | Ty::Mint(_)
+        | Ty::Dmint(_)
         | Ty::Unit
         | Ty::Never => true,
         Ty::Tuple(ts) => ts.iter().all(ty_ok),
@@ -179,9 +181,11 @@ impl Walker<'_> {
             }
             HirExprKind::Call { callee, args } => {
                 let ok = match callee {
-                    Callee::User(_) | Callee::TypeConv(_) | Callee::Struct(_) | Callee::Var(_) => {
-                        true
-                    }
+                    Callee::User(_)
+                    | Callee::TypeConv(_)
+                    | Callee::Struct(_)
+                    | Callee::Var(_)
+                    | Callee::SetMod(_) => true,
                     Callee::Expr(x) => {
                         self.expr(x);
                         true
@@ -206,7 +210,6 @@ impl Walker<'_> {
                             | Builtin::FloorSum
                             | Builtin::Crt
                     ),
-                    _ => false,
                 };
                 if !ok {
                     self.no(e, "この呼び出し");

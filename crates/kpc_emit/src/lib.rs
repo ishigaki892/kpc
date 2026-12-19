@@ -41,6 +41,9 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
     w.header();
     // 1 段目
     w.line("#include <bits/stdc++.h>".into());
+    if prog.acl {
+        w.line("#include <atcoder/all>".into());
+    }
     if prog.pbds {
         w.line("#include <ext/pb_ds/assoc_container.hpp>".into());
         w.line("#include <ext/pb_ds/tree_policy.hpp>".into());

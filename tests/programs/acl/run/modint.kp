@@ -1,0 +1,31 @@
+// modint（C++出力 6.3・6.4・8.3）
+mod 998244353
+x: mint = 3
+y = x ** 10 / 2
+print(y)
+print(x - 5, -x)
+print(x.inv() * 3)
+z = x ** -1
+print(z * x)
+a: [mint] = [1, 2, 3]
+s: mint = 0
+for v in a {
+    s += v * v
+}
+print(s, s.val() + 1)
+print(mint(10 ** 18))
+print(f"{x}!")
+read r: mint
+print(r)
+b: mint<1000000007> = 2
+print(b ** 30)
+dmint::set_mod(7)
+d: dmint = 10
+print(d, d * 3)
+dmint<1>::set_mod(11)
+e: dmint<1> = 20
+print(e)
+read q: dmint
+print(q)
+k = mint(5) / mint(2)
+print(k * 2 == mint(5))

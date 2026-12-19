@@ -1,0 +1,5 @@
+mod 998244353
+x: mint = 4
+print(x)
+y = x / (x - 4)
+print(y)

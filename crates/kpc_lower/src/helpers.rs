@@ -41,6 +41,9 @@ impl Builder<'_> {
         if let Some(s) = scalar {
             return (s.to_string(), false);
         }
+        if let Ty::Mint(_) | Ty::Dmint(_) = t {
+            return (format!("kp_print_mint<{}>", self.cty(t).cpp()), false);
+        }
         let name = format!("kp_print_{}", self.mangle(t));
         let is_vec = matches!(t, Ty::Vec(_));
         if self.helper_names.insert(name.clone()) {
@@ -125,6 +128,9 @@ impl Builder<'_> {
         if let Some(s) = scalar {
             return s.to_string();
         }
+        if let Ty::Mint(_) | Ty::Dmint(_) = t {
+            return format!("kp_tostr_mint<{}>", self.cty(t).cpp());
+        }
         let name = format!("kp_tostr_{}", self.mangle(t));
         if self.helper_names.insert(name.clone()) {
             let ct = self.cty(t).cpp();
@@ -183,7 +189,9 @@ impl Builder<'_> {
             HirReadTypeKind::Str => "str".into(),
             HirReadTypeKind::Char => "char".into(),
             HirReadTypeKind::Line => "line".into(),
-            HirReadTypeKind::Mint(p) => format!("mint{}", p.unwrap_or(0)),
+            HirReadTypeKind::Mint(p) => {
+                format!("mint{}", p.map_or("_mod".into(), |v| v.to_string()))
+            }
             HirReadTypeKind::Dmint(k) => format!("dmint{}", k.unwrap_or(0)),
             HirReadTypeKind::Tuple(ts) => {
                 let mut s = "tup".to_string();
@@ -205,7 +213,7 @@ impl Builder<'_> {
     }
 
     /// 読み込んだ値の型（`int1` は `int`、`line` は `str`）。
-    pub(crate) fn read_ty(rt: &HirReadType) -> Ty {
+    pub(crate) fn read_ty(&self, rt: &HirReadType) -> Ty {
         match &rt.kind {
             HirReadTypeKind::Int | HirReadTypeKind::Int1 => Ty::Int,
             HirReadTypeKind::I128 => Ty::I128,
@@ -213,11 +221,12 @@ impl Builder<'_> {
             HirReadTypeKind::F80 => Ty::F80,
             HirReadTypeKind::Str | HirReadTypeKind::Line => Ty::Str,
             HirReadTypeKind::Char => Ty::Char,
-            HirReadTypeKind::Mint(_) | HirReadTypeKind::Dmint(_) => {
-                panic!("変換器のバグ（未実装）: modint の read")
+            HirReadTypeKind::Mint(p) => {
+                Ty::Mint(p.or(self.hir.settings.modulus).unwrap_or(0) as u32)
             }
-            HirReadTypeKind::Tuple(ts) => Ty::Tuple(ts.iter().map(Self::read_ty).collect()),
-            HirReadTypeKind::Array { elem, .. } => Ty::Vec(Box::new(Self::read_ty(elem))),
+            HirReadTypeKind::Dmint(k) => Ty::Dmint(k.unwrap_or(0) as i32),
+            HirReadTypeKind::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.read_ty(t)).collect()),
+            HirReadTypeKind::Array { elem, .. } => Ty::Vec(Box::new(self.read_ty(elem))),
         }
     }
 
@@ -253,6 +262,20 @@ impl Builder<'_> {
                 format!("{f}()")
             };
         }
+        if let HirReadTypeKind::Mint(_) | HirReadTypeKind::Dmint(_) = rt.kind {
+            let t = self.read_ty(rt);
+            let ta = self.read_targs(&t)[0].cpp();
+            let f = if matches!(t, Ty::Mint(_)) {
+                "kp_read_mint"
+            } else {
+                "kp_read_dmint"
+            };
+            return if dbg {
+                format!("{f}_c<{ta}>(sp)")
+            } else {
+                format!("{f}<{ta}>()")
+            };
+        }
         let name = self.read_fn(rt);
         let n = Self::read_len_count(rt);
         let mut args: Vec<String> = lens.by_ref().take(n).cloned().collect();
@@ -261,6 +284,18 @@ impl Builder<'_> {
             format!("{name}_c({})", args.join(", "))
         } else {
             format!("{name}({})", args.join(", "))
+        }
+    }
+
+    /// modint を読む補助関数の型引数（`mint` は型、`dmint` は `K`）。
+    pub(crate) fn read_targs(&self, t: &Ty) -> Vec<CType> {
+        match t {
+            Ty::Mint(_) => vec![self.cty(t)],
+            Ty::Dmint(k) => {
+                self.use_rt(RuntimeId::Modint);
+                vec![CType::Named(k.to_string())]
+            }
+            _ => vec![],
         }
     }
 
@@ -275,7 +310,7 @@ impl Builder<'_> {
         if dbg {
             self.use_rt(RuntimeId::Conv);
         }
-        let t = Self::read_ty(rt);
+        let t = self.read_ty(rt);
         let ct = self.cty(&t).cpp();
         let n = Self::read_len_count(rt);
         let lens: Vec<String> = (0..n).map(|i| format!("n{i}")).collect();
