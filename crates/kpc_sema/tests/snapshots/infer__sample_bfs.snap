@@ -1,0 +1,137 @@
+---
+source: crates/kpc_sema/tests/infer.rs
+expression: d
+---
+== 本体
+1:6 H: int
+1:9 int: int
+1:14 W: int
+1:17 int: int
+1:22 grid: [str]
+1:28 [str; H]: [str]
+1:29 str: str
+1:34 H: int
+2:1 (si, sj): (int, int)
+2:2 si: int
+2:6 sj: int
+2:12 [(i, j) for i in 0..H for j in 0..W i...: (int, int)
+2:12 [(i, j) for i in 0..H for j in 0..W i...: [(int, int)]
+2:13 (i, j): (int, int)
+2:14 i: int
+2:17 j: int
+2:24 i: int
+2:29 0..H: range
+2:29 0: int
+2:32 H: int
+2:38 j: int
+2:43 0..W: range
+2:43 0: int
+2:46 W: int
+2:51 grid[i][j] == 'S': bool
+2:51 grid[i][j]: char
+2:51 grid[i]: str
+2:51 grid: [str]
+2:56 i: int
+2:59 j: int
+2:65 'S': char
+2:70 0: int
+4:1 dist: [[int]]
+4:8 [[-1; W]; H]: [[int]]
+4:9 [-1; W]: [int]
+4:10 -1: int
+4:14 W: int
+4:18 H: int
+5:1 dist[si][sj]: int
+5:1 dist[si]: [int]
+5:1 dist: [[int]]
+5:6 si: int
+5:10 sj: int
+5:16 0: int
+6:1 q: deque<(int, int)>
+6:5 deque[(si, sj)]: deque<(int, int)>
+6:11 (si, sj): (int, int)
+6:12 si: int
+6:16 sj: int
+7:1 while q {⏎    (i, j) = q.pop_front()⏎...: 値なし
+7:7 q: deque<(int, int)>
+7:9 {⏎    (i, j) = q.pop_front()⏎    for ...: 値なし
+8:5 (i, j): (int, int)
+8:6 i: int
+8:9 j: int
+8:14 q.pop_front(): (int, int)
+8:14 q: deque<(int, int)>
+9:5 for (di, dj) in [(0, 1), (1, 0), (0, ...: 値なし
+9:9 (di, dj): (int, int)
+9:10 di: int
+9:14 dj: int
+9:21 [(0, 1), (1, 0), (0, -1), (-1, 0)]: [(int, int)]
+9:22 (0, 1): (int, int)
+9:23 0: int
+9:26 1: int
+9:30 (1, 0): (int, int)
+9:31 1: int
+9:34 0: int
+9:38 (0, -1): (int, int)
+9:39 0: int
+9:42 -1: int
+9:47 (-1, 0): (int, int)
+9:48 -1: int
+9:52 0: int
+9:56 {⏎        ni, nj = i + di, j + dj⏎   ...: 値なし
+10:9 ni: int
+10:13 nj: int
+10:18 i + di: int
+10:18 i: int
+10:22 di: int
+10:26 j + dj: int
+10:26 j: int
+10:30 dj: int
+11:9 if !(0 <= ni < H && 0 <= nj < W) || g...: 値なし
+11:12 !(0 <= ni < H && 0 <= nj < W) || grid...: bool
+11:12 !(0 <= ni < H && 0 <= nj < W) || grid...: bool
+11:12 !(0 <= ni < H && 0 <= nj < W): bool
+11:13 (0 <= ni < H && 0 <= nj < W): bool
+11:14 0 <= ni < H && 0 <= nj < W: bool
+11:14 0 <= ni < H: bool
+11:14 0: int
+11:19 ni: int
+11:24 H: int
+11:29 0 <= nj < W: bool
+11:29 0: int
+11:34 nj: int
+11:39 W: int
+11:45 grid[ni][nj] == '#': bool
+11:45 grid[ni][nj]: char
+11:45 grid[ni]: str
+11:45 grid: [str]
+11:50 ni: int
+11:54 nj: int
+11:61 '#': char
+11:68 dist[ni][nj] != -1: bool
+11:68 dist[ni][nj]: int
+11:68 dist[ni]: [int]
+11:68 dist: [[int]]
+11:73 ni: int
+11:77 nj: int
+11:84 -1: int
+11:87 { continue }: 到達しない
+11:89 continue: 到達しない
+12:9 dist[ni][nj]: int
+12:9 dist[ni]: [int]
+12:9 dist: [[int]]
+12:14 ni: int
+12:18 nj: int
+12:24 dist[i][j] + 1: int
+12:24 dist[i][j]: int
+12:24 dist[i]: [int]
+12:24 dist: [[int]]
+12:29 i: int
+12:32 j: int
+12:37 1: int
+13:9 q.push_back((ni, nj)): 値なし
+13:9 q: deque<(int, int)>
+13:21 (ni, nj): (int, int)
+13:22 ni: int
+13:26 nj: int
+16:1 print(dist): 値なし
+16:7 dist: [[int]]

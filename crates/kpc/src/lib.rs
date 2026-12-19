@@ -48,6 +48,15 @@ pub fn convert(text: &[u8], opts: &Options) -> Outcome {
         Some(t) if !sink.has_errors() => t,
         _ => return stop(&sink),
     };
+    // 下げを広げるまでの暫定の確かめ（kpc_lower::support）。
+    if let Some((span, what)) = kpc_lower::support::unsupported(&a.hir, &typed) {
+        sink.push(kpc_base::Diagnostic::new(
+            kpc_base::Code::TODO,
+            span,
+            format!("{what}はまだ C++ に変換できない（開発中）"),
+        ));
+        return stop(&sink);
+    }
     let prog = kpc_lower::lower(&a.hir, &typed, &interner, &strs, &src, opts.mode);
     let emitted = kpc_emit::emit(
         &prog,

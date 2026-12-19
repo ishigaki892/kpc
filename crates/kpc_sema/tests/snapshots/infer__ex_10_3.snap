@@ -1,0 +1,17 @@
+---
+source: crates/kpc_sema/tests/infer.rs
+expression: d
+---
+== 本体
+2:1 a: [int]
+2:5 []: [int]
+3:1 fill(a): 値なし
+3:6 a: [int]
+4:1 print(a): 値なし
+4:7 a: [int]
+== fill<[int]>([int]) -> 値なし
+1:13 a: [int]
+1:16 { a.push(1) }: 値なし
+1:18 a.push(1): 値なし
+1:18 a: [int]
+1:25 1: int

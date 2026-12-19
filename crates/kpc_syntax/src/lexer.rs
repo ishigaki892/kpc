@@ -19,12 +19,30 @@ pub fn lex(
         tokens: Vec::new(),
         pending_nl: None,
         fstack: Vec::new(),
+        quiet: Vec::new(),
         interner,
         strs,
         sink,
     };
     lx.run();
     lx.tokens
+}
+
+/// `pos` を含む行の次の 1 行のバイトの範囲（改行を含まない）。
+///
+/// L0012（埋め込み式が閉じない）の次の行では、そこから続く誤り（文字列の閉じ忘れ L0002 と
+/// 対応の無い閉じ括弧 P0003）を出さない（open-questions Q1 の回答 B）。埋め込み式は必ず
+/// `{` と同じ行で閉じるので、「閉じた次の行」は `{` の行の次の行になる。
+pub(crate) fn line_after(src: &[u8], pos: usize) -> (usize, usize) {
+    let Some(nl) = src[pos.min(src.len())..].iter().position(|&b| b == b'\n') else {
+        return (src.len(), src.len());
+    };
+    let lo = pos + nl + 1;
+    let hi = src[lo..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(src.len(), |n| lo + n);
+    (lo, hi)
 }
 
 fn code(n: u16) -> Code {
@@ -50,6 +68,8 @@ struct Lexer<'a> {
     /// まとめた改行の候補（4.1）。次の実際のトークンを見て出すかを決める。
     pending_nl: Option<Span>,
     fstack: Vec<FFrame>,
+    /// L0012 の次の 1 行（バイトの範囲）。ここでは L0002 を出さない（open-questions Q1）。
+    quiet: Vec<(usize, usize)>,
     interner: &'a mut Interner,
     strs: &'a mut StrTable,
     sink: &'a mut DiagnosticSink,
@@ -119,6 +139,13 @@ impl<'a> Lexer<'a> {
         self.sink.push(d);
     }
 
+    /// L0012 の次の行（`quiet`）で始まる誤りは出さない。
+    fn diag_unless_quiet(&mut self, at: usize, d: Diagnostic) {
+        if !self.quiet.iter().any(|&(lo, hi)| lo <= at && at <= hi) {
+            self.diag(d);
+        }
+    }
+
     /// トークンを出す。保留中の改行があれば、規則 3・4 に当たらない限り先に出す（4.1）。
     fn emit(&mut self, kind: TokenKind, span: Span) {
         if let Some(nl) = self.pending_nl.take() {
@@ -157,6 +184,7 @@ impl<'a> Lexer<'a> {
     /// 埋め込み式が閉じないまま行末・ファイルの終わり・閉じない `"` に来た（L0012）。
     fn unclosed_embed(&mut self, at: usize) {
         let open = self.fstack.last().map(|f| f.expr_open).unwrap_or_default();
+        self.quiet.push(line_after(self.src, open.lo as usize));
         self.diag(
             Diagnostic::new(code(12), open, "f 文字列の埋め込み式の `{` が閉じていない")
                 .help("埋め込み式は 1 行に書き、`}` で閉じる"),
@@ -267,6 +295,7 @@ impl<'a> Lexer<'a> {
             // 改行を含むコメントは改行 1 つ（3.6）。埋め込み式の中なら L0012（3.5）。
             if !self.fstack.is_empty() {
                 let open = self.fstack.last().map(|f| f.expr_open).unwrap_or_default();
+                self.quiet.push(line_after(self.src, open.lo as usize));
                 self.diag(
                     Diagnostic::new(code(12), open, "f 文字列の埋め込み式の `{` が閉じていない")
                         .label(
@@ -766,7 +795,8 @@ impl<'a> Lexer<'a> {
             return;
         }
         let sp = self.span(lo, self.pos);
-        self.diag(
+        self.diag_unless_quiet(
+            lo,
             Diagnostic::new(code(2), sp, "文字列が閉じていない")
                 .help("行の終わりまでに `\"` で閉じる。複数行なら `\"\"\"...\"\"\"`"),
         );
@@ -935,7 +965,8 @@ impl<'a> Lexer<'a> {
         }
         // 行末かファイルの終わりまで閉じなかった（L0002）。
         let open = self.fstack.last().map(|f| f.open).unwrap_or_default();
-        self.diag(
+        self.diag_unless_quiet(
+            open.lo as usize,
             Diagnostic::new(
                 code(2),
                 self.span(open.lo as usize, self.pos),

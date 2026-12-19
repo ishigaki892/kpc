@@ -377,8 +377,9 @@ fn l0012_unclosed_embed() {
     err(
         "x = f\"{a +\n b}\"",
         "Ident(x) = FStrStart FStrExprOpen Ident(a) + FStrExprClose FStrEnd Newline Ident(b) } Str(\"\")",
-        // 2 行目の `"` は新しい文字列の開きになり L0002 が続く（docs/open-questions.md の Q1）
-        &["L0012@1:7", "L0002@2:4"],
+        // 2 行目の `"` は新しい文字列の開きになるが、L0012 の次の行なので L0002 は出さない
+        // （docs/open-questions.md の Q1 の回答 B）
+        &["L0012@1:7"],
     );
     // 入れ子の f"{f"{x" は 2 段とも閉じる
     err(

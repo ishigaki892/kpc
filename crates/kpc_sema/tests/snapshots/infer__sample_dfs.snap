@@ -1,0 +1,53 @@
+---
+source: crates/kpc_sema/tests/infer.rs
+expression: d
+---
+== 本体
+1:6 N: int
+1:9 int: int
+1:14 M: int
+1:17 int: int
+1:22 edges: [(int, int)]
+1:29 [(int1, int1); M]: [(int, int)]
+1:30 (int1, int1): (int, int)
+1:31 int1: int
+1:37 int1: int
+1:44 M: int
+2:1 g: [[int]]
+2:1 g: [[int]] (グローバル)
+2:5 adj(N, edges, undirected): [[int]]
+2:9 N: int
+2:12 edges: [(int, int)]
+2:19 undirected: bool
+3:1 seen: [bool]
+3:1 seen: [bool] (グローバル)
+3:8 [false; N]: [bool]
+3:9 false: bool
+3:16 N: int
+11:1 dfs(0): 値なし
+11:5 0: int
+12:1 print(yesno(all(seen))): 値なし
+12:7 yesno(all(seen)): str
+12:13 all(seen): bool
+12:17 seen: [bool]
+== dfs<int>(int) -> 値なし
+5:8 v: int
+5:11 {⏎    seen[v] = true⏎    for u in g[v...: 値なし
+6:5 seen[v]: bool
+6:5 seen: [bool]
+6:10 v: int
+6:15 true: bool
+7:5 for u in g[v] {⏎        if !seen[u] {...: 値なし
+7:9 u: int
+7:14 g[v]: [int]
+7:14 g: [[int]]
+7:16 v: int
+7:19 {⏎        if !seen[u] { dfs(u) }⏎    }: 値なし
+8:9 if !seen[u] { dfs(u) }: 値なし
+8:12 !seen[u]: bool
+8:13 seen[u]: bool
+8:13 seen: [bool]
+8:18 u: int
+8:21 { dfs(u) }: 値なし
+8:23 dfs(u): 値なし
+8:27 u: int

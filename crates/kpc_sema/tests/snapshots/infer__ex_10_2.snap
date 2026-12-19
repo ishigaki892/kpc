@@ -1,0 +1,21 @@
+---
+source: crates/kpc_sema/tests/infer.rs
+expression: d
+---
+== 本体
+1:6 N: int
+1:9 int: int
+2:1 dp: [float]
+2:6 [INF; N]: [float]
+2:7 INF: float
+2:12 N: int
+3:1 dp[0]: float
+3:1 dp: [float]
+3:4 0: int
+3:9 0.5: float
+4:1 ok: bool
+4:6 dp[1] < INF: bool
+4:6 dp[1]: float
+4:6 dp: [float]
+4:9 1: int
+4:14 INF: float

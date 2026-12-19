@@ -7,6 +7,7 @@
 pub mod build;
 pub mod ir;
 pub mod strip;
+pub mod support;
 pub mod validate;
 
 use ir::*;

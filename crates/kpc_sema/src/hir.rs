@@ -485,6 +485,14 @@ pub enum Builtin {
     MaxFlow,
     McfGraph,
     TwoSat,
+    Convolution,
+    SuffixArray,
+    LcpArray,
+    ZAlgorithm,
+    PowMod,
+    InvMod,
+    FloorSum,
+    Crt,
 }
 
 impl Builtin {
@@ -534,6 +542,14 @@ impl Builtin {
         ("max_flow", Builtin::MaxFlow),
         ("mcf_graph", Builtin::McfGraph),
         ("two_sat", Builtin::TwoSat),
+        ("convolution", Builtin::Convolution),
+        ("suffix_array", Builtin::SuffixArray),
+        ("lcp_array", Builtin::LcpArray),
+        ("z_algorithm", Builtin::ZAlgorithm),
+        ("pow_mod", Builtin::PowMod),
+        ("inv_mod", Builtin::InvMod),
+        ("floor_sum", Builtin::FloorSum),
+        ("crt", Builtin::Crt),
     ];
 
     pub fn from_name(s: &str) -> Option<Builtin> {

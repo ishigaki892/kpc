@@ -2,7 +2,7 @@
 //! 「行:列 名前または式: 型」を位置の順に並べる。型変換は `(int -> float)` を添える。
 
 use crate::hir::*;
-use crate::typed::{InstanceId, InstanceKind, TypedHir};
+use crate::typed::{InstanceId, InstanceKind, RootKind, TypedHir};
 use kpc_base::{Interner, SourceFile};
 use std::collections::BTreeSet;
 
@@ -11,16 +11,37 @@ pub fn dump_types(hir: &Hir, typed: &TypedHir, interner: &Interner, src: &Source
     for (i, inst) in typed.instances.iter().enumerate() {
         let id = InstanceId(i as u32);
         let title = match inst.kind {
-            InstanceKind::Root => "本体".to_string(),
+            InstanceKind::Root(RootKind::Top) => "本体".to_string(),
+            InstanceKind::Root(RootKind::Gen) => "gen".to_string(),
+            InstanceKind::Root(RootKind::Brute) => "brute".to_string(),
+            InstanceKind::Testcases(_) => "testcases".to_string(),
             InstanceKind::Fn(f) => {
                 let func = hir.func(f);
-                let mut s = interner.resolve(func.name).to_string();
+                let mut s = String::new();
+                if let Some(p) = inst.parent
+                    && let InstanceKind::Fn(pf) = typed.instance(p).kind
+                {
+                    s.push_str(interner.resolve(hir.func(pf).name));
+                    s.push_str("::");
+                }
+                s.push_str(interner.resolve(func.name));
                 if !inst.key.is_empty() {
-                    let k: Vec<String> = inst.key.iter().map(|t| t.to_string()).collect();
+                    let k: Vec<String> = inst
+                        .key
+                        .iter()
+                        .map(|t| t.show(hir, interner).to_string())
+                        .collect();
                     s.push_str(&format!("<{}>", k.join(", ")));
                 }
-                let ps: Vec<String> = inst.params.iter().map(|t| t.to_string()).collect();
-                format!("{s}({}) -> {}", ps.join(", "), inst.ret)
+                if inst.serial > 0 {
+                    s.push_str(&format!("#{}", inst.serial + 1));
+                }
+                let ps: Vec<String> = inst
+                    .params
+                    .iter()
+                    .map(|t| t.show(hir, interner).to_string())
+                    .collect();
+                format!("{s}({}) -> {}", ps.join(", "), inst.ret.show(hir, interner))
             }
         };
         out.push_str(&format!("== {title}\n"));
@@ -33,13 +54,14 @@ pub fn dump_types(hir: &Hir, typed: &TypedHir, interner: &Interner, src: &Source
             let s = hir.sym(*sym);
             let lc = src.line_col(s.decl.lo);
             let name = interner.resolve(s.name);
+            let t = t.show(hir, interner);
             lines.insert((
                 s.decl.lo,
                 std::cmp::Reverse(s.decl.hi),
                 format!("{}:{} {name}: {t}", lc.line, lc.col),
             ));
         }
-        if inst.kind == InstanceKind::Root {
+        if inst.kind == InstanceKind::Root(RootKind::Top) {
             for (sym, t) in &typed.global_types {
                 let s = hir.sym(*sym);
                 let lc = src.line_col(s.decl.lo);
@@ -48,6 +70,7 @@ pub fn dump_types(hir: &Hir, typed: &TypedHir, interner: &Interner, src: &Source
                     SymbolKind::TopVar { global: true } => " (グローバル)",
                     _ => "",
                 };
+                let t = t.show(hir, interner);
                 lines.insert((
                     s.decl.lo,
                     std::cmp::Reverse(s.decl.hi),
@@ -59,7 +82,7 @@ pub fn dump_types(hir: &Hir, typed: &TypedHir, interner: &Interner, src: &Source
             if *inst_id != id {
                 continue;
             }
-            let sp = hir.span(*node);
+            let sp = typed.span(hir, *node);
             if sp.is_empty() {
                 continue;
             }
@@ -71,9 +94,13 @@ pub fn dump_types(hir: &Hir, typed: &TypedHir, interner: &Interner, src: &Source
                 text
             };
             let lc = src.line_col(sp.lo);
-            let mut line = format!("{}:{} {text}: {t}", lc.line, lc.col);
+            let mut line = format!("{}:{} {text}: {}", lc.line, lc.col, t.show(hir, interner));
             if let Some((a, b)) = typed.coercion(id, *node) {
-                line.push_str(&format!(" ({a} -> {b})"));
+                line.push_str(&format!(
+                    " ({} -> {})",
+                    a.show(hir, interner),
+                    b.show(hir, interner)
+                ));
             }
             lines.insert((sp.lo, std::cmp::Reverse(sp.hi), line));
         }

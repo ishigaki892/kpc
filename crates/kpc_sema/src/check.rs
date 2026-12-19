@@ -6,7 +6,7 @@
 
 use crate::hir::*;
 use crate::ty::Ty;
-use crate::typed::{InstanceId, InstanceKind, TypedHir};
+use crate::typed::{InstanceId, InstanceKind, RootKind, TypedHir};
 use kpc_base::{Diagnostic, DiagnosticSink, Interner};
 
 /// 意味検査のエラー（docs/errors.md の S の表）。
@@ -29,11 +29,22 @@ pub fn check(hir: &Hir, typed: &TypedHir, interner: &Interner, sink: &mut Diagno
     for (i, inst) in typed.instances.iter().enumerate() {
         c.inst = InstanceId(i as u32);
         match inst.kind {
-            InstanceKind::Root => {
+            InstanceKind::Root(RootKind::Top) => {
                 for s in &hir.top {
                     c.stmt(s);
                 }
             }
+            InstanceKind::Root(RootKind::Gen) => {
+                if let Some(b) = &hir.gen_body {
+                    c.block(b);
+                }
+            }
+            InstanceKind::Root(RootKind::Brute) => {
+                if let Some(b) = &hir.brute_body {
+                    c.block(b);
+                }
+            }
+            InstanceKind::Testcases(t) => c.block(&hir.testcases[t.index()].body),
             InstanceKind::Fn(f) => c.block(&hir.func(f).body),
         }
     }
@@ -50,7 +61,11 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     fn ty(&self, id: NodeId) -> &Ty {
-        self.typed.expr_ty(self.inst, id)
+        // 型推論が誤りで本体の途中までしか型を付けていないこともある（誤り型と同じに扱う）。
+        self.typed
+            .expr_types
+            .get(&(self.inst, id))
+            .unwrap_or(&Ty::Error)
     }
 
     fn main_rule(&mut self) {
@@ -144,7 +159,10 @@ impl Checker<'_> {
         if t.is_error() {
             return;
         }
-        let ok = matches!(t, Ty::Bool | Ty::Vec(_) | Ty::Str | Ty::Never);
+        let ok = matches!(
+            t,
+            Ty::Bool | Ty::Vec(_) | Ty::Coll(..) | Ty::Str | Ty::Never
+        );
         if !ok {
             let d = Diagnostic::new(
                 codes::BAD_CONDITION,

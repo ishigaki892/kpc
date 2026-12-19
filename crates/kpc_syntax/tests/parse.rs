@@ -81,9 +81,8 @@ fn newline_examples_11_3() {
 
 #[test]
 fn newline_in_fstring_embed() {
-    // 11.3 の最後の行。L0012 の後の連鎖は docs/open-questions.md の Q1。
-    let r = parse_str("x = f\"{a +\n b}\"");
-    assert_eq!(r.diags[0], "L0012@1:7");
+    // 11.3 の最後の行。L0012 だけを出す（docs/open-questions.md の Q1 の回答 B）。
+    err("x = f\"{a +\n b}\"", &["L0012@1:7"]);
 }
 
 #[test]
@@ -426,6 +425,17 @@ fn recovery_11_5() {
     err("x = 'ab'", &["L0005@1:5"]);
     err("print(f\"{x\")", &["L0012@1:9"]);
     err("match x { , 0 => a }", &["P0001@1:11"]);
+}
+
+/// L0012 の次の 1 行では、L0002 と対応の無い閉じ括弧（P0003）を出さない（open-questions Q1 の回答 B）。
+#[test]
+fn quiet_line_after_l0012() {
+    err("x = f\"{a +\n b}\"", &["L0012@1:7"]);
+    err("print(f\"{x\n)", &["L0012@1:9"]);
+    // 抑えるのは次の 1 行だけ。2 行先の閉じ括弧は P0003
+    err("x = f\"{a +\n b\n}", &["L0012@1:7", "P0003@3:1"]);
+    // 次の行でも P0003 以外の構文エラーは出す
+    err("x = f\"{a +\ny = = 1", &["L0012@1:7", "P0001@2:5"]);
 }
 
 #[test]

@@ -52,6 +52,8 @@ pub fn ctype(t: &Ty) -> CType {
             _ => CType::Vec(Box::new(ctype(e))),
         },
         Ty::Never | Ty::Error => panic!("変換器のバグ: C++ の型にならない型 {t}"),
+        // 下げを広げるまで（実装の順番 8）は、ドライバの事前の確かめで止める。
+        _ => panic!("変換器のバグ: 下げが未対応の型 {t}"),
     }
 }
 
@@ -84,12 +86,12 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
     let mut inst_names = Vec::new();
     for inst in &typed.instances {
         match inst.kind {
-            InstanceKind::Root => inst_names.push(None),
+            InstanceKind::Root(_) | InstanceKind::Testcases(_) => inst_names.push(None),
             InstanceKind::Fn(f) => {
                 let mut base = user_name(interner.resolve(hir.func(f).name));
                 for k in &inst.key {
                     base.push('_');
-                    base.push_str(&k.mangle());
+                    base.push_str(&k.mangle(hir, interner));
                 }
                 if inst.serial > 0 {
                     base.push_str(&format!("_{}", inst.serial + 1));
@@ -1266,7 +1268,7 @@ impl<'a> Builder<'a> {
             Callee::Builtin(Builtin::Print) => self.print(cx, args),
             Callee::User(f) => {
                 let target = match self.typed.callees.get(&(cx.inst, e.id)) {
-                    Some(CallTarget::User(i)) => *i,
+                    Some(CallTarget::User { inst, .. }) => *inst,
                     _ => panic!("変換器のバグ: 呼び出し先が無い"),
                 };
                 let name = self.plan.inst_names[target.index()].clone().unwrap();

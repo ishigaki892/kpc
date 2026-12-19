@@ -43,6 +43,12 @@ pub fn parse(
         "トークン列の最後は Eof"
     );
     let lex_err = mark_lex_errors(&tokens, sink);
+    let quiet = sink
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code == Code::new(Stage::L, 12))
+        .map(|d| crate::lexer::line_after(src, d.span.lo as usize))
+        .collect();
     let names = Names {
         mod_: interner.intern("mod"),
         sample: interner.intern("sample"),
@@ -56,6 +62,7 @@ pub fn parse(
         src,
         toks: tokens,
         lex_err,
+        quiet,
         pos: 0,
         prev_end: 0,
         frames: vec![Frame {
@@ -256,6 +263,8 @@ pub(crate) struct Parser<'a> {
     src: &'a [u8],
     toks: Vec<Token>,
     lex_err: Vec<bool>,
+    /// L0012 の次の 1 行。ここの対応の無い閉じ括弧は P0003 を出さない（open-questions Q1）。
+    quiet: Vec<(usize, usize)>,
     pos: usize,
     /// 最後に読んだトークンの終わり。
     prev_end: u32,
@@ -561,6 +570,18 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// L0012 の次の行の誤りは、文を誤りにする（続く誤りを抑える）だけで出さない。
+    fn error_unless_quiet(&mut self, at: Span, d: Diagnostic) {
+        let lo = at.lo as usize;
+        if self.quiet.iter().any(|&(a, b)| a <= lo && lo <= b) {
+            if let Some(f) = self.stmts.last_mut() {
+                f.errored = true;
+            }
+            return;
+        }
+        self.error(d);
+    }
+
     /// 警告は文の誤りとは別に出す（字句エラーのある文では出さない）。
     fn warn(&mut self, d: Diagnostic) {
         if self.stmts.last().is_some_and(|f| f.lex_err) {
@@ -688,7 +709,7 @@ impl<'a> Parser<'a> {
                         open,
                         format!("ここで開いた括弧は `{}` で閉じる", c.as_str()),
                     );
-                self.error(d);
+                self.error_unless_quiet(t.span, d);
                 self.bump();
                 continue;
             }
@@ -840,7 +861,7 @@ impl<'a> Parser<'a> {
                     t.span,
                     format!("対応する開き括弧の無い `{}`", c.as_str()),
                 );
-                self.error(d);
+                self.error_unless_quiet(t.span, d);
                 self.bump();
                 self.end_stmt();
                 continue;

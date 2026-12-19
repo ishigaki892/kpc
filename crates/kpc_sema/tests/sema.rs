@@ -62,8 +62,10 @@ fn literal_destinations_3_3() {
     let d = ok("x: float = 0");
     has(&d, "1:12 0: float");
     has(&d, "1:1 x: float");
-    let d = ok("x: float = 7 / 2");
-    // 演算の結果は受け取らないので整数の割り算のまま、変換する（3.3）
+    // 演算の結果は受け取らないので整数の割り算のまま、変換する（3.3）。警告 T1002 も出る
+    let o = run("x: float = 7 / 2");
+    assert_eq!(o.diags, ["T1002@1:12"], "{}", o.rendered);
+    let d = o.dump.unwrap();
     has(&d, "1:12 7 / 2: int (int -> float)");
     has(&d, "1:12 7: int");
     let d = ok("x: float = -INF");
@@ -89,8 +91,8 @@ fn widening_and_meet() {
     has(&d, "1:5 1: float");
     // 連鎖比較の中央の INF は狭い方（7.2 の 2）
     let d = ok("n = 1\nd = 0.5\nb = n < INF < d");
-    // 中央の項は狭い方の int に決まり、float との比較では変換する
-    has(&d, "3:9 INF: int (int -> float)");
+    // 中央の項は狭い方の int に決まる。連鎖比較の項には型変換を記録しない（open-questions Q4）
+    has(&d, "3:9 INF: int");
     has(&d, "3:15 d: float");
     let d = ok("a = 3000000000000000000000\nb = a + 1");
     has(&d, "1:1 a: i128");

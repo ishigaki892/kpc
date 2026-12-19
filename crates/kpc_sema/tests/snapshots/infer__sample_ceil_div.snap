@@ -1,0 +1,29 @@
+---
+source: crates/kpc_sema/tests/infer.rs
+expression: d
+---
+== 本体
+1:6 N: int
+1:9 int: int
+1:14 K: int
+1:17 int: int
+1:22 A: [int]
+1:25 [int; N]: [int]
+1:26 int: int
+1:31 N: int
+2:1 A.sort(): 値なし
+2:1 A: [int]
+3:1 pages: int
+3:9 N /^ K: int
+3:9 N: int
+3:14 K: int
+4:1 print(pages, A[^1] - A[0]): 値なし
+4:7 pages: int
+4:14 A[^1] - A[0]: int
+4:14 A[^1]: int
+4:14 A: [int]
+4:16 ^1: int
+4:17 1: int
+4:22 A[0]: int
+4:22 A: [int]
+4:24 0: int

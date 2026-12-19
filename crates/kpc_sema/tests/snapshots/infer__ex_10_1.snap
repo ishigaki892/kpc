@@ -1,0 +1,52 @@
+---
+source: crates/kpc_sema/tests/infer.rs
+expression: d
+---
+== 本体
+1:6 N: int
+1:9 int: int
+1:14 W: int
+1:17 int: int
+1:22 items: [(int, int)]
+1:29 [(int, int); N]: [(int, int)]
+1:30 (int, int): (int, int)
+1:31 int: int
+1:36 int: int
+1:42 N: int
+2:1 dp: [int]
+2:6 [-INF; W + 1]: [int]
+2:7 -INF: int
+2:13 W + 1: int
+2:13 W: int
+2:17 1: int
+3:1 dp[0]: int
+3:1 dp: [int]
+3:4 0: int
+3:9 0: int
+4:1 for (w, v) in items {⏎    for j in (w...: 値なし
+4:5 (w, v): (int, int)
+4:6 w: int
+4:9 v: int
+4:15 items: [(int, int)]
+4:21 {⏎    for j in (w..=W).rev() {⏎      ...: 値なし
+5:5 for j in (w..=W).rev() {⏎        dp[j...: 値なし
+5:9 j: int
+5:14 (w..=W).rev(): range
+5:14 (w..=W): range
+5:15 w..=W: range
+5:15 w: int
+5:19 W: int
+5:28 {⏎        dp[j] >?= dp[j - w] + v⏎    }: 値なし
+6:9 dp[j]: int
+6:9 dp: [int]
+6:12 j: int
+6:19 dp[j - w] + v: int
+6:19 dp[j - w]: int
+6:19 dp: [int]
+6:22 j - w: int
+6:22 j: int
+6:26 w: int
+6:31 v: int
+9:1 print(max(dp)): 値なし
+9:7 max(dp): int
+9:11 dp: [int]
