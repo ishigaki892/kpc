@@ -391,6 +391,14 @@ impl Builder<'_> {
         self.cmp_ty(t, false)
     }
 
+    /// map の値の型の比較（`kp_chmin_map<M, C>` の `C`）。
+    pub(crate) fn map_val_less(&mut self, mt: &Ty) -> String {
+        let Ty::Coll(_, ts) = mt else {
+            panic!("変換器のバグ: map でない型 {mt}")
+        };
+        self.less_ty(&ts[1].clone())
+    }
+
     /// 逆順の比較（`minheap`）の関数オブジェクトの型名。
     pub(crate) fn greater_ty(&mut self, t: &Ty) -> String {
         self.cmp_ty(t, true)

@@ -196,27 +196,28 @@ inline typename M::mapped_type kp_map_get_or(const M& m, const typename M::key_t
     typename M::const_iterator it = m.find(k);
     return it == m.end() ? d : it->second;
 }
-template <class M>
+// C は値の型の比較（C++出力 4.3。char・構造体を含む値も比べられるように）。
+template <class M, class C>
 inline bool kp_chmin_map(M& m, const typename M::key_type& k, const typename M::mapped_type& v) {
     typename M::iterator it = m.find(k);
     if (it == m.end()) {
         m.emplace(k, v);
         return true;
     }
-    if (v < it->second) {
+    if (C{}(v, it->second)) {
         it->second = v;
         return true;
     }
     return false;
 }
-template <class M>
+template <class M, class C>
 inline bool kp_chmax_map(M& m, const typename M::key_type& k, const typename M::mapped_type& v) {
     typename M::iterator it = m.find(k);
     if (it == m.end()) {
         m.emplace(k, v);
         return true;
     }
-    if (it->second < v) {
+    if (C{}(it->second, v)) {
         it->second = v;
         return true;
     }

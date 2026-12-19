@@ -398,33 +398,57 @@ impl Builder<'_> {
     fn arm_test(&mut self, cx: &mut FnCx, p: &HirPat, s: &CExpr, t: &Ty) -> ArmTest {
         let cond = self.pat_cond(p, s, t);
         let mut binds = Vec::new();
+        if or_binds(p) {
+            // 変数を束縛する `|` が（入れ子のどこかに）あれば、変数を先に既定値で宣言し、
+            // 候補ごとに `if (検査) { 代入 } else …` で代入する（カンマ演算子を出さない）。
+            let mut syms = Vec::new();
+            pat_syms(p, &mut syms);
+            for sym in &syms {
+                binds.push(CStmt::Decl {
+                    ty: self.cty(&self.sym_ty(cx, *sym)),
+                    name: self.var_name(cx, *sym),
+                    init: None,
+                    konst: false,
+                });
+            }
+            binds.extend(self.bind_stmts(cx, p, s, t));
+        } else {
+            let mut acc = Vec::new();
+            pat_bindings(p, s, t, &mut acc);
+            for (sym, x) in acc {
+                binds.push(CStmt::Decl {
+                    ty: self.cty(&self.sym_ty(cx, sym)),
+                    name: self.var_name(cx, sym),
+                    init: Some(x),
+                    konst: false,
+                });
+            }
+        }
+        ArmTest { cond, binds }
+    }
+
+    /// 当てはまったと分かっているパターンの変数への代入（宣言は済んでいる）。`s` は純粋。
+    fn bind_stmts(&mut self, cx: &FnCx, p: &HirPat, s: &CExpr, t: &Ty) -> Vec<CStmt> {
         match &p.kind {
-            HirPatKind::Or(alts) if alts.iter().any(pat_binds_any) => {
-                let mut syms = Vec::new();
-                pat_syms(&alts[0], &mut syms);
-                for sym in &syms {
-                    binds.push(CStmt::Decl {
-                        ty: self.cty(&self.sym_ty(cx, *sym)),
-                        name: self.var_name(cx, *sym),
-                        init: None,
-                        konst: false,
-                    });
+            HirPatKind::Bind(sym) => vec![CStmt::Expr(CExpr::Binary(
+                "=",
+                Box::new(CExpr::Var(self.var_name(cx, *sym))),
+                Box::new(s.clone()),
+            ))],
+            HirPatKind::Tuple(ps) => {
+                let Ty::Tuple(ts) = t else { return Vec::new() };
+                let mut out = Vec::new();
+                for (i, (q, et)) in ps.iter().zip(ts).enumerate() {
+                    let m = tuple_member(s.clone(), i, ts.len());
+                    out.extend(self.bind_stmts(cx, q, &m, et));
                 }
-                // 候補を後ろから `if (検査) { 代入 } else …` に組む（最後の候補は検査を省く）。
+                out
+            }
+            HirPatKind::Or(alts) if alts.iter().any(pat_binds_any) => {
+                // 候補を後ろから組む（最後の候補は検査を省く）。
                 let mut chain: Vec<CStmt> = Vec::new();
                 for (i, alt) in alts.iter().enumerate().rev() {
-                    let mut acc = Vec::new();
-                    pat_bindings(alt, s, t, &mut acc);
-                    let assigns: Vec<CStmt> = acc
-                        .into_iter()
-                        .map(|(sym, x)| {
-                            CStmt::Expr(CExpr::Binary(
-                                "=",
-                                Box::new(CExpr::Var(self.var_name(cx, sym))),
-                                Box::new(x),
-                            ))
-                        })
-                        .collect();
+                    let assigns = self.bind_stmts(cx, alt, s, t);
                     let c = if i + 1 == alts.len() {
                         None
                     } else {
@@ -439,22 +463,10 @@ impl Builder<'_> {
                         }],
                     };
                 }
-                binds.extend(chain);
+                chain
             }
-            _ => {
-                let mut acc = Vec::new();
-                pat_bindings(p, s, t, &mut acc);
-                for (sym, x) in acc {
-                    binds.push(CStmt::Decl {
-                        ty: self.cty(&self.sym_ty(cx, sym)),
-                        name: self.var_name(cx, sym),
-                        init: Some(x),
-                        konst: false,
-                    });
-                }
-            }
+            _ => Vec::new(),
         }
-        ArmTest { cond, binds }
     }
 
     /// パターンの検査の式（None は常に真）。`s` は純粋。
@@ -526,6 +538,15 @@ impl Builder<'_> {
                 acc
             }
         }
+    }
+}
+
+/// 変数を束縛する `|` を（入れ子のどこかに）含むか。
+fn or_binds(p: &HirPat) -> bool {
+    match &p.kind {
+        HirPatKind::Or(alts) => alts.iter().any(|a| pat_binds_any(a) || or_binds(a)),
+        HirPatKind::Tuple(ps) => ps.iter().any(or_binds),
+        _ => false,
     }
 }
 

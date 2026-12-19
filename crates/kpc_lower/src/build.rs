@@ -929,7 +929,7 @@ impl<'a> Builder<'a> {
                 } else {
                     "kp_chmax_map".into()
                 },
-                targs: vec![self.cty(&bt)],
+                targs: vec![self.cty(&bt), CType::Named(self.map_val_less(&bt))],
                 args: vs,
                 pos: None,
             }));

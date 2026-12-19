@@ -1,0 +1,17 @@
+// map の <?= / chmin は値の型の比較を使う（char・構造体の値。C++出力 4.3・6.4）
+struct P {
+    a: int,
+    b: int,
+}
+m: map<int, P> = map[]
+m[1] <?= P(3, 4)
+m[1] <?= P(2, 9)
+m[1] <?= P(5, 0)
+print(m[1].a, m[1].b)
+c: map<str, char> = map[]
+c["x"] >?= 'b'
+c["x"] >?= 'z'
+c["x"] >?= 'a'
+print(c["x"])
+d: map<int, int> = map[]
+print(chmin(d[0], 5), chmin(d[0], 7), chmax(d[0], 9), d[0])

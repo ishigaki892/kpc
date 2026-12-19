@@ -428,7 +428,7 @@ impl Builder<'_> {
             pre,
             CExpr::Call {
                 f: f.into(),
-                targs: vec![self.cty(&bt)],
+                targs: vec![self.cty(&bt), CType::Named(self.map_val_less(&bt))],
                 args: vs,
                 pos: None,
             },
