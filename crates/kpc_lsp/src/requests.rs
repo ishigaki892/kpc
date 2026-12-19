@@ -1,6 +1,7 @@
 //! リクエストの振り分け。どのリクエストもスナップショット 1 つから答える（LSP 7 章）。
 
 use crate::analysis::Snapshot;
+use crate::shift::View;
 use crate::{nav, syntax};
 use lsp_types as lt;
 use serde_json::Value;
@@ -66,6 +67,32 @@ pub fn doc_uri(params: &Value) -> Option<String> {
     params["textDocument"]["uri"].as_str().map(str::to_string)
 }
 
+/// リクエストに答えるときに見るスナップショット（4.3）。`cur` は今の版。名前解決・型推論が
+/// 要る機能は、今の版で届かなければ最後に届いた版を位置をずらして使う。
+pub struct Views<'a> {
+    pub cur: &'a Snapshot,
+    /// 名前解決まで届いた版（今の版か `last_hir`）。
+    pub names: Option<View<'a>>,
+    /// 型推論まで届いた版（今の版か `last_typed`）。
+    pub typed: Option<View<'a>>,
+}
+
+impl<'a> Views<'a> {
+    /// 今の版だけを見る（古い版が無いとき）。
+    pub fn current(cur: &'a Snapshot) -> Views<'a> {
+        Views {
+            cur,
+            names: cur.names.is_some().then(|| View::current(cur)),
+            typed: cur.front.typed.is_some().then(|| View::current(cur)),
+        }
+    }
+
+    /// ホバーに使う窓：型まで届いた版を先に、無ければ名前解決まで届いた版。
+    fn hover(&self) -> Option<&View<'a>> {
+        self.typed.as_ref().or(self.names.as_ref())
+    }
+}
+
 /// リクエストの失敗（LSP のエラーコードとメッセージ）。
 pub type Failure = (i32, String);
 
@@ -86,9 +113,10 @@ fn json<T: serde::Serialize>(v: T) -> Result<Value, Failure> {
 pub fn answer(
     method: &str,
     params: Value,
-    snap: &Snapshot,
+    views: &Views,
     caps: ClientCaps,
 ) -> Result<Value, Failure> {
+    let snap = views.cur;
     match method {
         "textDocument/documentSymbol" => json(syntax::document_symbols(snap)),
         "textDocument/foldingRange" => json(syntax::folding_ranges(snap)),
@@ -98,43 +126,45 @@ pub fn answer(
         }
         "textDocument/semanticTokens/full" => {
             json(syntax::semantic_tokens(snap, caps.multiline_tokens, &|s| {
-                nav::name_kind(snap, s)
+                views.names.as_ref().and_then(|v| nav::name_kind_in(v, s))
             }))
         }
         "textDocument/hover" => {
             let p: lt::HoverParams = parse(params)?;
-            json(nav::hover(snap, p.text_document_position_params.position))
+            let pos = p.text_document_position_params.position;
+            json(views.hover().and_then(|v| nav::hover(v, pos)))
         }
         "textDocument/definition" => {
             let p: lt::GotoDefinitionParams = parse(params)?;
             let tp = p.text_document_position_params;
-            json(nav::definition(snap, &tp.text_document.uri, tp.position))
+            json(views.names.as_ref().map_or(Vec::new(), |v| {
+                nav::definition(v, &tp.text_document.uri, tp.position)
+            }))
         }
         "textDocument/typeDefinition" => {
             let p: lt::request::GotoTypeDefinitionParams = parse(params)?;
             let tp = p.text_document_position_params;
-            json(nav::type_definition(
-                snap,
-                &tp.text_document.uri,
-                tp.position,
-            ))
+            json(views.typed.as_ref().map_or(Vec::new(), |v| {
+                nav::type_definition(v, &tp.text_document.uri, tp.position)
+            }))
         }
         "textDocument/references" => {
             let p: lt::ReferenceParams = parse(params)?;
             let tp = p.text_document_position;
-            json(nav::references(
-                snap,
-                &tp.text_document.uri,
-                tp.position,
-                p.context.include_declaration,
-            ))
+            let include = p.context.include_declaration;
+            json(views.names.as_ref().map_or(Vec::new(), |v| {
+                nav::references(v, &tp.text_document.uri, tp.position, include)
+            }))
         }
         "textDocument/documentHighlight" => {
             let p: lt::DocumentHighlightParams = parse(params)?;
-            json(nav::highlight(
-                snap,
-                p.text_document_position_params.position,
-            ))
+            let pos = p.text_document_position_params.position;
+            json(
+                views
+                    .names
+                    .as_ref()
+                    .map_or(Vec::new(), |v| nav::highlight(v, pos)),
+            )
         }
         _ => Err((
             lsp_server::ErrorCode::MethodNotFound as i32,

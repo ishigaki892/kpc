@@ -10,6 +10,7 @@ pub mod line_index;
 pub mod nav;
 pub mod requests;
 pub mod server;
+pub mod shift;
 
 pub use server::{Config, run_stdio, serve};
 pub mod syntax;

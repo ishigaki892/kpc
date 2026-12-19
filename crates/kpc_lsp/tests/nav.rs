@@ -2,6 +2,7 @@
 
 use kpc_lsp::analysis::{Snapshot, analyze};
 use kpc_lsp::line_index::Encoding;
+use kpc_lsp::shift::View;
 use kpc_lsp::{nav, syntax};
 use lsp_types as lt;
 
@@ -47,7 +48,7 @@ fn snap(text: &str) -> Snapshot {
 }
 
 fn hover_text(s: &Snapshot, p: lt::Position) -> String {
-    match nav::hover(s, p) {
+    match nav::hover(&View::current(s), p) {
         None => "(なし)".into(),
         Some(h) => {
             let lt::HoverContents::Markup(m) = h.contents else {
@@ -109,22 +110,22 @@ fn hover_uncalled_and_resolve_only() {
 fn definition_and_references() {
     let (text, ps) = cursors("fn f(ref a$0) {\n    a += 1\n}\nx = 0\nf(x$0)\nprint(x)\nx = 2\n");
     let s = snap(&text);
-    let defs: Vec<String> = nav::definition(&s, &uri(), ps[1])
+    let defs: Vec<String> = nav::definition(&View::current(&s), &uri(), ps[1])
         .iter()
         .map(|l| rng(&l.range))
         .collect();
     assert_eq!(defs, ["4:1-4:2"]);
-    let refs: Vec<String> = nav::references(&s, &uri(), ps[1], true)
+    let refs: Vec<String> = nav::references(&View::current(&s), &uri(), ps[1], true)
         .iter()
         .map(|l| rng(&l.range))
         .collect();
     assert_eq!(refs, ["4:1-4:2", "5:3-5:4", "6:7-6:8", "7:1-7:2"]);
-    let refs: Vec<String> = nav::references(&s, &uri(), ps[1], false)
+    let refs: Vec<String> = nav::references(&View::current(&s), &uri(), ps[1], false)
         .iter()
         .map(|l| rng(&l.range))
         .collect();
     assert_eq!(refs, ["5:3-5:4", "6:7-6:8", "7:1-7:2"]);
-    let hl: Vec<String> = nav::highlight(&s, ps[1])
+    let hl: Vec<String> = nav::highlight(&View::current(&s), ps[1])
         .iter()
         .map(|h| format!("{} {:?}", rng(&h.range), h.kind.unwrap()))
         .collect();
@@ -138,7 +139,7 @@ fn definition_and_references() {
         ]
     );
     // 引数：定義は Write、`a += 1` も Write
-    let hl: Vec<String> = nav::highlight(&s, ps[0])
+    let hl: Vec<String> = nav::highlight(&View::current(&s), ps[0])
         .iter()
         .map(|h| format!("{} {:?}", rng(&h.range), h.kind.unwrap()))
         .collect();
@@ -150,18 +151,18 @@ fn named_args_and_builtin_args() {
     let (text, ps) =
         cursors("fn f(a, sep = 1) { a + sep }\nprint(f(1, se$0p = 2), 1, s$0ep = \",\")\n");
     let s = snap(&text);
-    let refs: Vec<String> = nav::references(&s, &uri(), ps[0], true)
+    let refs: Vec<String> = nav::references(&View::current(&s), &uri(), ps[0], true)
         .iter()
         .map(|l| rng(&l.range))
         .collect();
     // 仮引数の定義・本体の参照・名前付き引数。print の sep は入らない
     assert_eq!(refs, ["1:9-1:12", "1:24-1:27", "2:12-2:15"]);
-    let refs: Vec<String> = nav::references(&s, &uri(), ps[1], true)
+    let refs: Vec<String> = nav::references(&View::current(&s), &uri(), ps[1], true)
         .iter()
         .map(|l| rng(&l.range))
         .collect();
     assert_eq!(refs, ["2:25-2:28"]);
-    assert!(nav::definition(&s, &uri(), ps[1]).is_empty());
+    assert!(nav::definition(&View::current(&s), &uri(), ps[1]).is_empty());
 }
 
 #[test]
@@ -171,7 +172,7 @@ fn type_definition() {
     );
     let s = snap(&text);
     let td = |p| -> Vec<String> {
-        nav::type_definition(&s, &uri(), p)
+        nav::type_definition(&View::current(&s), &uri(), p)
             .iter()
             .map(|l| rng(&l.range))
             .collect()

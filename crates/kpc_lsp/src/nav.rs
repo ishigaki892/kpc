@@ -4,6 +4,7 @@
 use crate::analysis::Snapshot;
 use crate::builtin_docs::{self, Doc};
 use crate::index::{Index, Occ, Role, Target};
+use crate::shift::View;
 use kpc_base::Span;
 use kpc_sema::hir::*;
 use kpc_sema::typed::{InstanceId, TypedHir};
@@ -385,10 +386,11 @@ fn markdown(code: &str, notes: &[String]) -> String {
 }
 
 /// ホバー（7.2）。
-pub fn hover(snap: &Snapshot, pos: lt::Position) -> Option<lt::Hover> {
+pub fn hover(v: &View, pos: lt::Position) -> Option<lt::Hover> {
+    let snap = v.snap;
     let cx = Cx::new(snap)?;
-    let off = snap.index.offset(pos);
-    if let Some(o) = cx.ix.occ_at(off) {
+    let (off, cur) = v.cursor(pos)?;
+    if let Some(o) = cx.ix.occ_at(off).filter(|o| v.covers(o.span, cur)) {
         let mut parts: Vec<(String, Vec<String>)> = Vec::new();
         for t in &o.targets {
             let h = match t {
@@ -406,17 +408,17 @@ pub fn hover(snap: &Snapshot, pos: lt::Position) -> Option<lt::Hover> {
             }
         }
         if !parts.is_empty() {
-            let v: Vec<String> = parts.iter().map(|(c, n)| markdown(c, n)).collect();
+            let texts: Vec<String> = parts.iter().map(|(c, n)| markdown(c, n)).collect();
             return Some(lt::Hover {
                 contents: lt::HoverContents::Markup(lt::MarkupContent {
                     kind: lt::MarkupKind::Markdown,
-                    value: v.join("\n\n---\n\n"),
+                    value: texts.join("\n\n---\n\n"),
                 }),
-                range: Some(snap.index.range(o.span)),
+                range: Some(v.lsp_range(o.span)?),
             });
         }
     }
-    let n = cx.ix.node_at(off)?;
+    let n = cx.ix.node_at(off).filter(|n| v.covers(n.span, cur))?;
     let body = &cx.ix.bodies[n.body as usize];
     let (code, notes) = if body.uncalled.is_some() {
         (
@@ -438,23 +440,27 @@ pub fn hover(snap: &Snapshot, pos: lt::Position) -> Option<lt::Hover> {
             kind: lt::MarkupKind::Markdown,
             value: markdown(&code, &notes),
         }),
-        range: Some(snap.index.range(n.span)),
+        range: Some(v.lsp_range(n.span)?),
     })
 }
 
-fn location(snap: &Snapshot, uri: &lt::Uri, s: Span) -> lt::Location {
-    lt::Location {
+fn location(v: &View, uri: &lt::Uri, s: Span) -> Option<lt::Location> {
+    Some(lt::Location {
         uri: uri.clone(),
-        range: snap.index.range(s),
-    }
+        range: v.lsp_range(s)?,
+    })
 }
 
 /// 定義へ移動（7.3）。
-pub fn definition(snap: &Snapshot, uri: &lt::Uri, pos: lt::Position) -> Vec<lt::Location> {
+pub fn definition(v: &View, uri: &lt::Uri, pos: lt::Position) -> Vec<lt::Location> {
+    let snap = v.snap;
+    let Some((off, cur)) = v.cursor(pos) else {
+        return Vec::new();
+    };
     let Some(cx) = Cx::new(snap) else {
         return Vec::new();
     };
-    let Some(o) = cx.ix.occ_at(snap.index.offset(pos)) else {
+    let Some(o) = cx.ix.occ_at(off).filter(|o| v.covers(o.span, cur)) else {
         return Vec::new();
     };
     let spans: BTreeSet<(u32, u32)> = o
@@ -465,7 +471,7 @@ pub fn definition(snap: &Snapshot, uri: &lt::Uri, pos: lt::Position) -> Vec<lt::
         .collect();
     spans
         .into_iter()
-        .map(|(lo, hi)| location(snap, uri, Span::new(lo, hi)))
+        .filter_map(|(lo, hi)| location(v, uri, Span::new(lo, hi)))
         .collect()
 }
 
@@ -488,16 +494,19 @@ fn collect_named(t: &Ty, out: &mut BTreeSet<Target>, hir: &Hir) {
 }
 
 /// 型の定義へ移動（7.3）。式の型に出てくる構造体・列挙型の定義のすべて。
-pub fn type_definition(snap: &Snapshot, uri: &lt::Uri, pos: lt::Position) -> Vec<lt::Location> {
+pub fn type_definition(v: &View, uri: &lt::Uri, pos: lt::Position) -> Vec<lt::Location> {
+    let snap = v.snap;
+    let Some((off, cur)) = v.cursor(pos) else {
+        return Vec::new();
+    };
     let Some(cx) = Cx::new(snap) else {
         return Vec::new();
     };
     let Some(typed) = cx.typed else {
         return Vec::new();
     };
-    let off = snap.index.offset(pos);
     let mut tys: Vec<&Ty> = Vec::new();
-    match cx.ix.occ_at(off) {
+    match cx.ix.occ_at(off).filter(|o| v.covers(o.span, cur)) {
         Some(o) if o.targets.iter().any(|t| matches!(t, Target::Sym(_))) => {
             for t in &o.targets {
                 if let Target::Sym(s) = t {
@@ -513,7 +522,7 @@ pub fn type_definition(snap: &Snapshot, uri: &lt::Uri, pos: lt::Position) -> Vec
             }
         }
         _ => {
-            if let Some(n) = cx.ix.node_at(off) {
+            if let Some(n) = cx.ix.node_at(off).filter(|n| v.covers(n.span, cur)) {
                 for i in &cx.ix.bodies[n.body as usize].insts {
                     if let Some(t) = typed.expr_types.get(&(*i, n.id)) {
                         tys.push(t);
@@ -533,13 +542,13 @@ pub fn type_definition(snap: &Snapshot, uri: &lt::Uri, pos: lt::Position) -> Vec
         .collect();
     spans
         .into_iter()
-        .map(|(lo, hi)| location(snap, uri, Span::new(lo, hi)))
+        .filter_map(|(lo, hi)| location(v, uri, Span::new(lo, hi)))
         .collect()
 }
 
 /// カーソルの下の出現と同じ指す先を持つ出現（位置の順）。ラベル以外の組み込みも含む。
-fn same_targets(ix: &Index, off: u32) -> Vec<&Occ> {
-    let Some(o) = ix.occ_at(off) else {
+fn same_targets<'a>(v: &View, ix: &'a Index, off: u32, cur: u32) -> Vec<&'a Occ> {
+    let Some(o) = ix.occ_at(off).filter(|o| v.covers(o.span, cur)) else {
         return Vec::new();
     };
     let ts: BTreeSet<&Target> = o.targets.iter().collect();
@@ -551,29 +560,35 @@ fn same_targets(ix: &Index, off: u32) -> Vec<&Occ> {
 
 /// 参照（7.4）。
 pub fn references(
-    snap: &Snapshot,
+    v: &View,
     uri: &lt::Uri,
     pos: lt::Position,
     include_decl: bool,
 ) -> Vec<lt::Location> {
-    let Some(ix) = snap.names.as_ref() else {
+    let Some((off, cur)) = v.cursor(pos) else {
         return Vec::new();
     };
-    same_targets(ix, snap.index.offset(pos))
+    let Some(ix) = v.snap.names.as_ref() else {
+        return Vec::new();
+    };
+    same_targets(v, ix, off, cur)
         .into_iter()
         .filter(|o| include_decl || o.role != Role::Def)
-        .map(|o| location(snap, uri, o.span))
+        .filter_map(|o| location(v, uri, o.span))
         .collect()
 }
 
 /// ハイライト（7.4）。
-pub fn highlight(snap: &Snapshot, pos: lt::Position) -> Vec<lt::DocumentHighlight> {
-    let Some(cx) = Cx::new(snap) else {
+pub fn highlight(v: &View, pos: lt::Position) -> Vec<lt::DocumentHighlight> {
+    let Some((off, cur)) = v.cursor(pos) else {
         return Vec::new();
     };
-    same_targets(cx.ix, snap.index.offset(pos))
+    let Some(cx) = Cx::new(v.snap) else {
+        return Vec::new();
+    };
+    same_targets(v, cx.ix, off, cur)
         .into_iter()
-        .map(|o| {
+        .filter_map(|o| {
             let kind = match o.role {
                 Role::Read => lt::DocumentHighlightKind::READ,
                 Role::Write => lt::DocumentHighlightKind::WRITE,
@@ -596,12 +611,20 @@ pub fn highlight(snap: &Snapshot, pos: lt::Position) -> Vec<lt::DocumentHighligh
                     }
                 }
             };
-            lt::DocumentHighlight {
-                range: snap.index.range(o.span),
+            Some(lt::DocumentHighlight {
+                range: v.lsp_range(o.span)?,
                 kind: Some(kind),
-            }
+            })
         })
         .collect()
+}
+
+/// 今の本文のトークンの範囲 `span` の名前の種類と修飾。古い版なら位置を戻して引く（4.3）。
+pub fn name_kind_in(v: &View, span: Span) -> Option<(u32, u32)> {
+    if v.is_current() {
+        return name_kind(v.snap, span);
+    }
+    name_kind(v.snap, v.cur_span_to_old(span)?)
 }
 
 /// セマンティックトークンの名前の種類と修飾（7.8）。`syntax::TOKEN_TYPES` と

@@ -6,8 +6,10 @@
 
 use crate::analysis::{self, Snapshot};
 use crate::line_index::{Encoding, LineIndex};
-use crate::requests::{self, ClientCaps};
+use crate::requests::{self, ClientCaps, Views};
+use crate::shift::{Edit, EditLog, MAX_EDITS, View};
 use crossbeam_channel::{Receiver, Sender, never, select};
+use kpc_base::Span;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types as lt;
 use lsp_types::notification::Notification as _;
@@ -103,10 +105,71 @@ struct Doc {
     index: LineIndex,
     /// 最後に作れたスナップショット。
     snapshot: Option<Arc<Snapshot>>,
+    /// 構文エラーの無かった最後の版（4.1）。
+    last_hir: Option<Arc<Snapshot>>,
+    /// 名前解決のエラーの無かった最後の版（4.1）。
+    last_typed: Option<Arc<Snapshot>>,
+    /// 編集の列（4.1）。`last_hir`・`last_typed` の版より後の編集だけを持つ。
+    edits: EditLog,
     /// 解析を始める時刻（待ち時間の満了）。
     due: Option<Instant>,
     /// 時間切れになった版。次に編集されるまで解析しない。
     stuck: Option<i32>,
+}
+
+impl Doc {
+    /// 答えるときに見るスナップショットの組（4.3）。`cur` は今の版のスナップショット。
+    fn views<'a>(&'a self, cur: &'a Snapshot) -> Views<'a> {
+        let old = |s: &'a Option<Arc<Snapshot>>| {
+            let s = s.as_ref()?;
+            Some(View::new(s, self.edits.after(s.version)?, &self.index))
+        };
+        Views {
+            cur,
+            names: if cur.names.is_some() {
+                Some(View::current(cur))
+            } else {
+                old(&self.last_hir)
+            },
+            typed: if cur.front.typed.is_some() {
+                Some(View::current(cur))
+            } else {
+                old(&self.last_typed)
+            },
+        }
+    }
+
+    /// 編集の列を縮める（4.1）。2 つのスナップショットの版のうち小さい方を m として、
+    /// m 以下の編集を捨てる。列が上限を超えたら版 m を指すスナップショットを捨てて縮め直す。
+    /// どちらも無いときは、届いた最後の版（これより古い版は後から届かない）まで捨てる。
+    fn trim_edits(&mut self) {
+        loop {
+            let m = [&self.last_hir, &self.last_typed]
+                .iter()
+                .filter_map(|s| s.as_ref().map(|s| s.version))
+                .min();
+            let Some(m) = m else {
+                if let Some(s) = &self.snapshot {
+                    let v = s.version;
+                    self.edits.drop_upto(v);
+                }
+                if self.edits.len() > MAX_EDITS {
+                    self.edits.drop_all();
+                }
+                return;
+            };
+            self.edits.drop_upto(m);
+            if self.edits.len() <= MAX_EDITS {
+                return;
+            }
+            if self.last_hir.as_ref().is_some_and(|s| s.version == m) {
+                self.last_hir = None;
+            }
+            if self.last_typed.as_ref().is_some_and(|s| s.version == m) {
+                self.last_typed = None;
+            }
+        }
+    }
 }
 
 enum Job {
@@ -370,8 +433,13 @@ impl Server {
         let client = self.client;
         let method = p.method.clone();
         let params = p.params;
+        let doc = self.docs.get(&p.key);
         let r = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            requests::answer(&method, params, snap, client)
+            let views = match doc {
+                Some(d) if d.version == snap.version => d.views(snap),
+                _ => Views::current(snap),
+            };
+            requests::answer(&method, params, &views, client)
         }));
         let resp = match r {
             Ok(Ok(v)) => Response::new_ok(p.id, v),
@@ -432,6 +500,9 @@ impl Server {
                         text,
                         version,
                         snapshot: None,
+                        last_hir: None,
+                        last_typed: None,
+                        edits: EditLog::default(),
                         due: Some(Instant::now()),
                         stuck: None,
                     },
@@ -447,18 +518,24 @@ impl Server {
                 let Some(doc) = self.docs.get_mut(&key) else {
                     return;
                 };
+                let version = p.text_document.version;
                 for c in p.content_changes {
-                    match c.range {
-                        Some(r) => {
-                            let s = doc.index.span(r);
-                            doc.text
-                                .splice(s.lo as usize..s.hi as usize, c.text.into_bytes());
-                        }
-                        None => doc.text = c.text.into_bytes(),
-                    }
+                    let new = c.text.into_bytes();
+                    let s = match c.range {
+                        Some(r) => doc.index.span(r),
+                        None => Span::new(0, doc.text.len() as u32),
+                    };
+                    doc.edits.push(Edit {
+                        lo: s.lo,
+                        old_len: s.hi - s.lo,
+                        new_len: new.len() as u32,
+                        version,
+                    });
+                    doc.text.splice(s.lo as usize..s.hi as usize, new);
                     doc.index = LineIndex::new(&doc.text, self.enc);
                 }
-                doc.version = p.text_document.version;
+                doc.version = version;
+                doc.trim_edits();
                 doc.due = Some(Instant::now() + self.cfg.debounce);
                 doc.stuck = None;
                 let v = doc.version;
@@ -548,6 +625,13 @@ impl Server {
         }
         let snap: Arc<Snapshot> = Arc::from(snap);
         doc.snapshot = Some(snap.clone());
+        if snap.front.hir.is_some() {
+            doc.last_hir = Some(snap.clone());
+        }
+        if snap.front.typed.is_some() {
+            doc.last_typed = Some(snap.clone());
+        }
+        doc.trim_edits();
         let v = snap.version;
         for p in self.take_pending(|q| q.key == key && q.version == v) {
             self.reply(p, &snap);

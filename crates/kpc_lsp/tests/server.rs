@@ -459,3 +459,91 @@ fn reading_requests() {
     assert_eq!(hl[1]["kind"], 2);
     c.finish().unwrap();
 }
+
+/// 範囲 `(行, 列)-(行, 列)` を本文に置き換える変更。
+fn edit(l0: u32, c0: u32, l1: u32, c1: u32, text: &str) -> Value {
+    json!([{"range": {"start": {"line": l0, "character": c0}, "end": {"line": l1, "character": c1}}, "text": text}])
+}
+
+fn at(line: u32, character: u32) -> Value {
+    json!({"textDocument": {"uri": URI}, "position": {"line": line, "character": character}})
+}
+
+#[test]
+fn old_version_fallback() {
+    let (mut c, _) = Client::start(fast(), json!({"capabilities": {}}));
+    c.open("x = 1\nfn f(a) { a + 1 }\nprint(f(x))\n");
+    assert!(codes(&c.diags()).is_empty());
+    // 1 行目の頭に崩れた行を足す（構文エラー）。古い版の位置は 1 行ずれる
+    c.change(2, edit(0, 0, 0, 0, "y = (\n"));
+    assert!(codes(&c.diags())[0].starts_with('P'));
+    // 4 行目の x の上でホバー・定義・参照
+    let h = c.request("textDocument/hover", at(3, 8));
+    assert!(
+        h["contents"]["value"].as_str().unwrap().contains("x: int"),
+        "{h}"
+    );
+    assert_eq!(h["range"]["start"], json!({"line": 3, "character": 8}));
+    let d = c.request("textDocument/definition", at(3, 8));
+    assert_eq!(d[0]["range"]["start"], json!({"line": 1, "character": 0}));
+    let mut p = at(3, 8);
+    p["context"] = json!({"includeDeclaration": true});
+    let r = c.request("textDocument/references", p);
+    assert_eq!(r.as_array().unwrap().len(), 2);
+    // 型の定義・ハイライトも古い版で答える
+    let hl = c.request("textDocument/documentHighlight", at(2, 10));
+    assert_eq!(hl.as_array().unwrap().len(), 2);
+    // 足した行の中は古い版に無いので答えない
+    assert_eq!(c.request("textDocument/hover", at(0, 0)), Value::Null);
+    // セマンティックトークン：古い版の名前の種類で x・f に色が付く
+    let t = c.request(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    let data: Vec<u64> = t["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
+    let legend_fn = 6; // TOKEN_TYPES の function
+    assert!(data.chunks(5).any(|k| k[3] == legend_fn), "{data:?}");
+    // 名前を書き換えた所は綴りが変わったので答えない（f → g）
+    c.change(3, edit(2, 3, 2, 4, "g"));
+    c.diags();
+    assert_eq!(c.request("textDocument/hover", at(2, 3)), Value::Null);
+    // 構文を直すと今の版で答える
+    c.change(4, edit(0, 0, 1, 0, ""));
+    assert!(codes(&c.diags())[0].starts_with("R0001"));
+    let h = c.request("textDocument/hover", at(2, 6));
+    assert!(
+        h["contents"]["value"].as_str().unwrap().contains("fn f"),
+        "{h}"
+    );
+    c.finish().unwrap();
+}
+
+#[test]
+fn edit_log_cap_drops_old_versions() {
+    let (mut c, _) = Client::start(fast(), json!({"capabilities": {}}));
+    c.open("x = 1\nprint(x)\n");
+    c.diags();
+    // 構文エラーにしてから、3 行目に 1 文字ずつ 1,001 回打つ
+    c.change(2, edit(2, 0, 2, 0, "y = ("));
+    for i in 0..1001u32 {
+        c.change(3 + i as i32, edit(2, 5 + i, 2, 5 + i, "1"));
+    }
+    let d = c.diags();
+    assert_eq!(d["version"], 1003);
+    // 編集が上限を超えたので古い版は捨てた：x の上でも答えない
+    assert_eq!(c.request("textDocument/hover", at(1, 6)), Value::Null);
+    // 構文が通れば持ち直す
+    c.change(1004, edit(2, 0, 2, 1006, ""));
+    c.diags();
+    let h = c.request("textDocument/hover", at(1, 6));
+    assert!(
+        h["contents"]["value"].as_str().unwrap().contains("x: int"),
+        "{h}"
+    );
+    c.finish().unwrap();
+}
