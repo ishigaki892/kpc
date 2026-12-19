@@ -90,6 +90,7 @@ fn ty_ok(t: &Ty) -> bool {
         | Ty::Never => true,
         Ty::Tuple(ts) => ts.iter().all(ty_ok),
         Ty::Vec(e) => ty_ok(e),
+        Ty::Coll(_, ts) => ts.iter().all(ty_ok),
         _ => false,
     }
 }
@@ -278,6 +279,17 @@ impl Walker<'_> {
             HirExprKind::Repeat { elem, count } => {
                 self.expr(elem);
                 self.expr(count);
+            }
+            HirExprKind::Collection { elems, .. } => {
+                for x in elems {
+                    self.expr(x);
+                }
+            }
+            HirExprKind::MapLit { entries, .. } => {
+                for (k, v) in entries {
+                    self.expr(k);
+                    self.expr(v);
+                }
             }
             HirExprKind::Comprehension { elem, clauses } => {
                 self.expr(elem);

@@ -205,6 +205,7 @@ const PURE_HELPERS: &[&str] = &[
     "kp_lcm_",
     "kp_popcount_",
     "kp_isqrt_",
+    "kp_map_cref",
     "kp_i128",
 ];
 
@@ -305,12 +306,13 @@ pub enum RuntimeId {
     Coll,
     Builtin,
     Rng,
+    Hash,
     In,
     Out,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 15] = [
+    pub const ALL: [RuntimeId; 16] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -324,6 +326,7 @@ impl RuntimeId {
         RuntimeId::Coll,
         RuntimeId::Builtin,
         RuntimeId::Rng,
+        RuntimeId::Hash,
         RuntimeId::In,
         RuntimeId::Out,
     ];
@@ -345,6 +348,7 @@ impl RuntimeId {
             Coll => (&[Core], &[Fail]),
             Builtin => (&[Coll], &[Fail]),
             Rng => (&[Core], &[Fail]),
+            Hash => (&[Core], &[]),
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
         }
@@ -388,6 +392,8 @@ pub struct CppProgram {
     pub globals: Vec<CGlobal>,
     /// 型ごとに生成した補助関数（要求された順）。
     pub helpers: Vec<GenHelper>,
+    /// pb_ds（`ordset`）の include が要るか。
+    pub pbds: bool,
     pub funcs: Vec<CFunc>,
     /// `main()` の最上位の文（前置きは文字列化が足す）。
     pub main: Vec<CStmt>,

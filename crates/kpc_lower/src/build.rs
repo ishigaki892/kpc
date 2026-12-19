@@ -33,7 +33,7 @@ pub fn user_name(base: &str) -> String {
     }
 }
 
-pub fn ctype(t: &Ty) -> CType {
+pub fn ctype_basic(t: &Ty) -> CType {
     match t {
         Ty::Int => CType::I64,
         Ty::I128 => CType::I128,
@@ -45,12 +45,12 @@ pub fn ctype(t: &Ty) -> CType {
         Ty::Range => CType::Range,
         Ty::Unit => CType::Void,
         Ty::Tuple(ts) if ts.len() == 2 => {
-            CType::Pair(Box::new(ctype(&ts[0])), Box::new(ctype(&ts[1])))
+            CType::Pair(Box::new(ctype_basic(&ts[0])), Box::new(ctype_basic(&ts[1])))
         }
-        Ty::Tuple(ts) => CType::Tuple(ts.iter().map(ctype).collect()),
+        Ty::Tuple(ts) => CType::Tuple(ts.iter().map(ctype_basic).collect()),
         Ty::Vec(e) => match **e {
             Ty::Bool => CType::Vec(Box::new(CType::Char)),
-            _ => CType::Vec(Box::new(ctype(e))),
+            _ => CType::Vec(Box::new(ctype_basic(e))),
         },
         Ty::Never | Ty::Error => panic!("変換器のバグ: C++ の型にならない型 {t}"),
         // 下げを広げるまで（実装の順番 8）は、ドライバの事前の確かめで止める。
@@ -129,6 +129,8 @@ pub struct Builder<'a> {
     /// 型ごとに生成した補助関数（C++出力 8.2）と、その名前。
     pub helpers: Vec<GenHelper>,
     pub helper_names: BTreeSet<String>,
+    /// `ordset` を使ったか（pb_ds の include）。
+    pub pbds: bool,
 }
 
 /// 下げた式の値（6.1）。
@@ -264,7 +266,7 @@ impl<'a> Builder<'a> {
             .iter()
             .zip(&i.params)
             .map(|(p, t)| CParam {
-                ty: ctype(t),
+                ty: self.cty(t),
                 kind: match p.mode {
                     PassMode::Plain => RefKind::ConstRef,
                     PassMode::Mut => RefKind::Value,
@@ -299,7 +301,7 @@ impl<'a> Builder<'a> {
         }
         CFunc {
             name: self.plan.inst_names[inst.index()].clone().unwrap(),
-            ret: ctype(&ret_ty),
+            ret: self.cty(&ret_ty),
             params,
             body,
             span: self.hir.span(f.id),
@@ -427,7 +429,7 @@ impl<'a> Builder<'a> {
                 let name = self.var_name(cx, *sym);
                 let is_global = self.plan.globals.contains_key(sym);
                 if *decl && !is_global {
-                    let ty = ctype(&self.sym_ty(cx, *sym));
+                    let ty = self.cty(&self.sym_ty(cx, *sym));
                     out.push(CStmt::Decl {
                         ty,
                         name,
@@ -451,14 +453,14 @@ impl<'a> Builder<'a> {
                 };
                 let t = self.fresh(cx, "t");
                 out.push(CStmt::Decl {
-                    ty: ctype(&ty),
+                    ty: self.cty(&ty),
                     name: t.clone(),
                     init: Some(v),
                     konst: false,
                 });
                 for (k, sub) in ps.iter().enumerate() {
                     let m = tuple_member(CExpr::var(&t), k, ts.len());
-                    let m = if ctype(&ts[k]).is_small() {
+                    let m = if self.cty(&ts[k]).is_small() {
                         m
                     } else {
                         CExpr::call("std::move", vec![m])
@@ -517,7 +519,7 @@ impl<'a> Builder<'a> {
             sorted_r.sort();
             let same_ty = ls
                 .iter()
-                .all(|s| ctype(&self.sym_ty(cx, *s)) == ctype(&self.sym_ty(cx, ls[0])));
+                .all(|s| self.cty(&self.sym_ty(cx, *s)) == self.cty(&self.sym_ty(cx, ls[0])));
             if distinct.len() == ls.len() && sorted_l == sorted_r && same_ty {
                 // 位置 i に rs[i] の値を入れる置換を、互換の列にする。
                 let mut cur: Vec<SymbolId> = ls.clone(); // cur[i] = 今 i の場所にある元の値
@@ -546,7 +548,7 @@ impl<'a> Builder<'a> {
                 Val::Expr(v) => {
                     let t = self.fresh(cx, "t");
                     out.push(CStmt::Decl {
-                        ty: ctype(&self.ty(cx, e.id).clone()),
+                        ty: self.cty(&self.ty(cx, e.id).clone()),
                         name: t.clone(),
                         init: Some(v),
                         konst: false,
@@ -569,7 +571,7 @@ impl<'a> Builder<'a> {
         fn ctype_of_place(b: &Builder, cx: &FnCx, p: &HirPlace) -> Option<CType> {
             match p.kind {
                 HirPlaceKind::Wild => None,
-                _ => Some(ctype(&b.place_ty(cx, p))),
+                _ => Some(b.cty(&b.place_ty(cx, p))),
             }
         }
     }
@@ -590,6 +592,33 @@ impl<'a> Builder<'a> {
         let Val::Expr(mut rv) = l.val else { return };
         let mut ppre = Vec::new();
         let place_ty = self.place_ty(cx, lhs);
+        // `m[k] <?= d`：map の書き込みの文脈なら kp_chmin_map（6.4）。右辺は先に評価済み。
+        if let (C::Min | C::Max, HirPlaceKind::Index { base, index }) = (op, &lhs.kind)
+            && let bt @ Ty::Coll(kpc_sema::ty::CollTy::Map | kpc_sema::ty::CollTy::HashMap, _) =
+                self.ty(cx, base.id)
+        {
+            if !matches!(rv, CExpr::Lit(_)) {
+                rv = self.pure_or_temp_force(cx, rv, &self.ty_of(cx, rhs), out);
+            }
+            let bl = self.lvalue_expr(cx, base);
+            let parts = vec![(bl, bt.clone()), self.part(cx, index)];
+            let Some(mut vs) = self.sequence(cx, parts, out, false) else {
+                return;
+            };
+            vs.push(rv);
+            self.use_rt(RuntimeId::Coll);
+            out.push(CStmt::Expr(CExpr::Call {
+                f: if op == C::Min {
+                    "kp_chmin_map".into()
+                } else {
+                    "kp_chmax_map".into()
+                },
+                targs: vec![self.cty(&bt)],
+                args: vs,
+                pos: None,
+            }));
+            return;
+        }
         let Some(lv) = self.place_lvalue(cx, lhs, &mut ppre) else {
             out.extend(ppre);
             return;
@@ -598,7 +627,7 @@ impl<'a> Builder<'a> {
         if !matches!(rv, CExpr::Lit(_)) && (!rv.is_pure() || place_impure) {
             let t = self.fresh(cx, "t");
             out.push(CStmt::Decl {
-                ty: ctype(&self.ty_of(cx, rhs)),
+                ty: self.cty(&self.ty_of(cx, rhs)),
                 name: t.clone(),
                 init: Some(rv),
                 konst: false,
@@ -615,14 +644,14 @@ impl<'a> Builder<'a> {
                 let l = self.less_ty(&place_ty);
                 CExpr::Call {
                     f: format!("{n}_by"),
-                    targs: vec![ctype(&place_ty), CType::Named(l)],
+                    targs: vec![self.cty(&place_ty), CType::Named(l)],
                     args: vec![lv, rv],
                     pos: None,
                 }
             } else {
                 CExpr::Call {
                     f: n.into(),
-                    targs: vec![ctype(&place_ty)],
+                    targs: vec![self.cty(&place_ty)],
                     args: vec![lv, rv],
                     pos: None,
                 }
@@ -693,10 +722,11 @@ impl<'a> Builder<'a> {
     /// 型推論が付けた型変換を入れる（6.3）。
     pub(crate) fn coerce(&self, cx: &FnCx, id: NodeId, e: CExpr, _from: &Ty) -> CExpr {
         match self.typed.coercion(cx.inst, id) {
-            Some((Ty::Char, to)) => {
-                CExpr::Cast(ctype(to), Box::new(CExpr::Cast(CType::UChar, Box::new(e))))
-            }
-            Some((_, to)) => CExpr::Cast(ctype(to), Box::new(e)),
+            Some((Ty::Char, to)) => CExpr::Cast(
+                self.cty(to),
+                Box::new(CExpr::Cast(CType::UChar, Box::new(e))),
+            ),
+            Some((_, to)) => CExpr::Cast(self.cty(to), Box::new(e)),
             None => e,
         }
     }
@@ -799,7 +829,7 @@ impl<'a> Builder<'a> {
             let needs_temp = matches!(last_impure, Some(k) if i < k) && !self.is_stable(&v, cx);
             if needs_temp {
                 let t = self.fresh(cx, "t");
-                let ty = ctype(&self.ty(cx, es[i].id));
+                let ty = self.cty(&self.ty(cx, es[i].id));
                 pre.push(CStmt::Decl {
                     ty,
                     name: t.clone(),
@@ -827,7 +857,7 @@ impl<'a> Builder<'a> {
         }
         let t = self.fresh(cx, "t");
         pre.push(CStmt::Decl {
-            ty: ctype(ty),
+            ty: self.cty(ty),
             name: t.clone(),
             init: Some(v),
             konst: false,
@@ -945,7 +975,9 @@ impl<'a> Builder<'a> {
                     return Lowered { pre, val: l.val };
                 };
                 let r = match op {
-                    UnOp::Not if matches!(self.ty(cx, expr.id), Ty::Vec(_) | Ty::Str) => {
+                    UnOp::Not
+                        if matches!(self.ty(cx, expr.id), Ty::Vec(_) | Ty::Str | Ty::Coll(..)) =>
+                    {
                         CExpr::MethodCall {
                             recv: Box::new(v),
                             name: "empty".into(),
@@ -1000,7 +1032,7 @@ impl<'a> Builder<'a> {
                 if e.value && !matches!(ty, Ty::Unit | Ty::Never) {
                     let t = self.fresh(cx, "v");
                     let mut pre = vec![CStmt::Decl {
-                        ty: ctype(ty),
+                        ty: self.cty(ty),
                         name: t.clone(),
                         init: None,
                         konst: false,
@@ -1070,7 +1102,7 @@ impl<'a> Builder<'a> {
                 let slot = if e.value && !matches!(ty, Ty::Unit | Ty::Never) {
                     let t = self.fresh(cx, "v");
                     pre.push(CStmt::Decl {
-                        ty: ctype(ty),
+                        ty: self.cty(ty),
                         name: t.clone(),
                         init: None,
                         konst: false,
@@ -1102,7 +1134,7 @@ impl<'a> Builder<'a> {
             HirExprKind::Char(c) => Self::val(CExpr::Lit(CLit::Char(*c))),
             HirExprKind::FStr(parts) => self.fstr(cx, parts),
             HirExprKind::Index { base, index } => {
-                let l = self.index(cx, e.id, base, index);
+                let l = self.index(cx, e.id, base, index, false);
                 let bool_elem = matches!(self.ty(cx, base.id), Ty::Vec(ref t) if **t == Ty::Bool)
                     && self.ty(cx, index.id) != Ty::Range;
                 match l.val {
@@ -1135,6 +1167,8 @@ impl<'a> Builder<'a> {
                 self.comprehension(cx, ty, elem, clauses)
             }
             HirExprKind::MethodCall { recv, args, .. } => self.method_call(cx, e, recv, args),
+            HirExprKind::Collection { elems, .. } => self.coll_lit(cx, ty, elems),
+            HirExprKind::MapLit { entries, .. } => self.map_lit(cx, ty, entries),
             HirExprKind::Continue { target } => {
                 let s = self.jump(cx, *target, false);
                 Lowered {
@@ -1550,7 +1584,7 @@ impl<'a> Builder<'a> {
             if *t == to {
                 e
             } else {
-                CExpr::Cast(ctype(&to), Box::new(e))
+                CExpr::Cast(self.cty(&to), Box::new(e))
             }
         };
         let (a, b) = (cast(lt, a), cast(rt, b));
@@ -1568,7 +1602,7 @@ impl<'a> Builder<'a> {
         }
         let t = self.fresh(cx, "t");
         pre.push(CStmt::Decl {
-            ty: ctype(ty),
+            ty: self.cty(ty),
             name: t.clone(),
             init: Some(v),
             konst: false,
@@ -1585,7 +1619,10 @@ impl<'a> Builder<'a> {
     ) -> Lowered {
         match callee {
             Callee::Builtin(Builtin::Print) => self.print(cx, args),
-            Callee::Builtin(b) => self.builtin_call(cx, e, *b, args),
+            Callee::Builtin(b) => {
+                let vals: Vec<&HirExpr> = args.iter().map(|a| &a.value).collect();
+                self.builtin_call(cx, e, *b, &vals)
+            }
             Callee::TypeConv(_) => self.conv_call(cx, e, args),
             Callee::User(f) => {
                 let target = match self.typed.callees.get(&(cx.inst, e.id)) {
@@ -1637,7 +1674,7 @@ impl<'a> Builder<'a> {
                 if !self.is_stable(v, cx) {
                     let t = self.fresh(cx, "t");
                     pre.push(CStmt::Decl {
-                        ty: ctype(&self.ty(cx, args[i].value.id)),
+                        ty: self.cty(&self.ty(cx, args[i].value.id)),
                         name: t.clone(),
                         init: Some(v.clone()),
                         konst: false,
@@ -1753,7 +1790,7 @@ impl<'a> Builder<'a> {
         match l.val {
             Val::Expr(v) => {
                 let v = match self.ty(cx, c.id) {
-                    Ty::Vec(_) | Ty::Str => CExpr::Unary(
+                    Ty::Vec(_) | Ty::Str | Ty::Coll(..) => CExpr::Unary(
                         "!",
                         Box::new(CExpr::MethodCall {
                             recv: Box::new(v),
@@ -1823,7 +1860,7 @@ impl<'a> Builder<'a> {
             }
             let t = self.fresh(cx, "v");
             pre.push(CStmt::Decl {
-                ty: ctype(&ty),
+                ty: self.cty(&ty),
                 name: t.clone(),
                 init: None,
                 konst: false,

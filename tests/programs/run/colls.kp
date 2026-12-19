@@ -1,0 +1,81 @@
+// set・multiset・ordset・map・hashset・hashmap・deque・heap（C++出力 6.5〜6.7・8.3）
+s = set[5, 1, 3]
+s.insert(4)
+s.remove(1)
+s.remove(100)
+print(len(s), 3 in s, 1 in s, s.min(), s.max(), min(s), max(s), sum(s))
+print(s.ge(4), s.gt(4), s.le(2, -1), s.lt(3, -1), s.ge(6, INF))
+for x in s {
+    print(x, end = " ")
+}
+print("")
+ms = multiset[2, 2, 2, 7]
+ms.remove_one(2)
+print(ms.count(2), len(ms))
+ms.remove_all(2)
+print(ms.count(2), len(ms))
+os = ordset[10, 30, 20]
+os.insert(5)
+print(os.kth(0), os.kth(3), os.rank(20), os.rank(25), 30 in os, 31 in os)
+m = map[1: "a", 2: "b", 1: "c"]
+print(m[1], m[2], len(m))
+print(m[9] == "", len(m))
+m[9] = "z"
+print(len(m), m.get(9, "?"), m.get(8, "?"))
+m.remove(9)
+print(9 in m, 1 in m)
+for (k, v) in m {
+    print(k, v)
+}
+print(m.ge(2), m.lt(2), m.gt(5, (0, "none")))
+cnt: map<str, int> = map[]
+for w in ["x", "y", "x", "x"] {
+    cnt[w] += 1
+}
+print(cnt["x"], cnt["y"], cnt["q"], len(cnt))
+best: map<int, int> = map[]
+best[3] <?= 10
+best[3] <?= 20
+best[3] <?= 5
+chmax(best[4], 7)
+print(best[3], best[4])
+g: map<int, [int]> = map[]
+g[0].push(1)
+g[0].push(2)
+g[5].push(3)
+print(g[0], len(g[7]), len(g))
+nested: map<int, map<int, int>> = map[]
+nested[1][2] = 3
+print(nested[1][2], nested[2][2], len(nested))
+hs = hashset[(1, 2), (3, 4)]
+hs.insert((1, 2))
+print(len(hs), (3, 4) in hs, (4, 3) in hs)
+hm = hashmap["a": 1]
+hm["b"] += 5
+print(hm["a"] + hm["b"], len(hm))
+cs = set['b', 'a', 'c']
+print(cs.min(), cs.max())
+d = deque[1, 2]
+d.push_front(0)
+d.push_back(3)
+print(d.pop_front(), d.pop_back(), len(d), d[0], d[^1])
+for x in d {
+    print(x, end = " ")
+}
+print("")
+h = minheap[5, 1, 3]
+h.push(0)
+print(h.pop(), h.top(), len(h))
+mh = maxheap[(1, 'a'), (3, 'b'), (2, 'c')]
+print(mh.top(), mh.pop(), mh.pop())
+q = deque[(0, 0)]
+while q {
+    (a, b) = q.pop_front()
+    if a < 2 {
+        q.push_back((a + 1, b + a))
+    } else {
+        print(a, b)
+    }
+}
+e: set<int> = set[]
+print(!e, !map[1: 2])

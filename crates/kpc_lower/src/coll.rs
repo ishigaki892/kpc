@@ -1,7 +1,7 @@
 //! 段階 B の続き：添字・スライス・タプル・配列のリテラル・内包表記・f 文字列・場所・
 //! コレクションの `for`（C++出力 6.5〜6.8）。
 
-use crate::build::{Builder, FnCx, Lowered, Val, ctype};
+use crate::build::{Builder, FnCx, Lowered, Val};
 use crate::ir::*;
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
@@ -58,14 +58,6 @@ pub(crate) fn functor_call(l: &str, args: Vec<CExpr>) -> CExpr {
     CExpr::call(format!("{l}{{}}"), args)
 }
 
-/// 要素の型の C++ での置き場所の型（`[bool]` の要素は `char`）。
-pub(crate) fn elem_storage(t: &Ty) -> CType {
-    match t {
-        Ty::Bool => CType::Char,
-        _ => ctype(t),
-    }
-}
-
 /// `for` の要素の 1 つ（束縛の材料）。
 pub(crate) struct Part {
     pub expr: CExpr,
@@ -118,7 +110,7 @@ impl Builder<'_> {
             if matches!(last, Some(k) if i < k) && !self.is_stable(&v, cx) {
                 let tmp = self.fresh(cx, "t");
                 pre.push(CStmt::Decl {
-                    ty: ctype(&t),
+                    ty: self.cty(&t),
                     name: tmp.clone(),
                     init: Some(v),
                     konst: false,
@@ -155,17 +147,19 @@ impl Builder<'_> {
         let l = self.expr(cx, e);
         pre.extend(l.pre);
         let Val::Expr(v) = l.val else { return None };
+        let is_ref_call = matches!(&v, CExpr::Call { f, .. } if f == "kp_map_cref");
         if v.is_pure()
-            && !matches!(
-                v,
-                CExpr::Init { .. } | CExpr::Construct { .. } | CExpr::Call { .. }
-            )
+            && (is_ref_call
+                || !matches!(
+                    v,
+                    CExpr::Init { .. } | CExpr::Construct { .. } | CExpr::Call { .. }
+                ))
         {
             return Some(v);
         }
         let t = self.fresh(cx, "c");
         pre.push(CStmt::Decl {
-            ty: ctype(&self.ty(cx, e.id)),
+            ty: self.cty(&self.ty(cx, e.id)),
             name: t.clone(),
             init: Some(v),
             konst: false,
@@ -199,6 +193,7 @@ impl Builder<'_> {
         id: NodeId,
         base: &HirExpr,
         index: &HirExpr,
+        write: bool,
     ) -> Lowered {
         let pos = self.pos(self.hir.span(id));
         let bt = self.ty(cx, base.id);
@@ -216,7 +211,7 @@ impl Builder<'_> {
             self.use_rt(RuntimeId::Idx);
             let (f, targs) = match &bt {
                 Ty::Str => ("kp_slice_str_range", vec![]),
-                Ty::Vec(e) => ("kp_slice_vec_range", vec![elem_storage(e)]),
+                Ty::Vec(e) => ("kp_slice_vec_range", vec![self.elem_storage(e)]),
                 _ => panic!("変換器のバグ: {bt} のスライス"),
             };
             return value(
@@ -230,10 +225,64 @@ impl Builder<'_> {
             );
         }
         match &bt {
-            Ty::Vec(_) | Ty::Str => {
+            Ty::Coll(kpc_sema::ty::CollTy::Map | kpc_sema::ty::CollTy::HashMap, _) => {
                 let mut pre = Vec::new();
-                let Some(b) = self.coll_operand(cx, base, &mut pre) else {
+                let b = if write {
+                    let l = self.lvalue_expr(cx, base);
+                    pre.extend(l.pre);
+                    let Val::Expr(b) = l.val else {
+                        return never(pre);
+                    };
+                    b
+                } else {
+                    let Some(b) = self.coll_operand(cx, base, &mut pre) else {
+                        return never(pre);
+                    };
+                    b
+                };
+                let kt = self.ty_of(cx, index);
+                let l = self.expr(cx, index);
+                pre.extend(l.pre);
+                let Val::Expr(k) = l.val else {
                     return never(pre);
+                };
+                if write {
+                    // 書き込みの文脈は `m[k]`（既定値で追加する）。場所は 2 回読みうるので
+                    // キーは純粋にしておく。
+                    let k = self.pure_or_temp(cx, k, &kt, &mut pre);
+                    value(pre, CExpr::Index(Box::new(b), Box::new(k)))
+                } else {
+                    self.use_rt(RuntimeId::Coll);
+                    let m = self.cty(&bt);
+                    value(
+                        pre,
+                        CExpr::Call {
+                            f: "kp_map_cref".into(),
+                            targs: vec![m],
+                            args: vec![b, k],
+                            pos: None,
+                        },
+                    )
+                }
+            }
+            Ty::Vec(_) | Ty::Str | Ty::Coll(kpc_sema::ty::CollTy::Deque, _) => {
+                let mut pre = Vec::new();
+                let b = if write {
+                    let l = self.lvalue_expr(cx, base);
+                    pre.extend(l.pre);
+                    let Val::Expr(b) = l.val else {
+                        return never(pre);
+                    };
+                    if b.is_pure() {
+                        b
+                    } else {
+                        self.pure_or_temp_force(cx, b, &bt, &mut pre)
+                    }
+                } else {
+                    let Some(b) = self.coll_operand(cx, base, &mut pre) else {
+                        return never(pre);
+                    };
+                    b
                 };
                 let l = self.idx_part(cx, index, &b);
                 pre.extend(l.pre);
@@ -310,7 +359,7 @@ impl Builder<'_> {
         let suffix = if inclusive { "_incl" } else { "" };
         let (f, targs) = match &bt {
             Ty::Str => (format!("kp_slice_str{suffix}"), vec![]),
-            Ty::Vec(e) => (format!("kp_slice_vec{suffix}"), vec![elem_storage(e)]),
+            Ty::Vec(e) => (format!("kp_slice_vec{suffix}"), vec![self.elem_storage(e)]),
             _ => panic!("変換器のバグ（未実装）: {bt} のスライス"),
         };
         value(
@@ -334,7 +383,7 @@ impl Builder<'_> {
         value(
             pre,
             CExpr::Init {
-                ty: ctype(ty),
+                ty: self.cty(ty),
                 elems: vs,
             },
         )
@@ -371,7 +420,7 @@ impl Builder<'_> {
         value(
             pre,
             CExpr::Construct {
-                ty: ctype(ty),
+                ty: self.cty(ty),
                 args: vec![len, x],
             },
         )
@@ -387,7 +436,7 @@ impl Builder<'_> {
     ) -> Lowered {
         let v = self.fresh(cx, "c");
         let mut pre = vec![CStmt::Decl {
-            ty: ctype(ty),
+            ty: self.cty(ty),
             name: v.clone(),
             init: None,
             konst: false,
@@ -488,7 +537,7 @@ impl Builder<'_> {
         match &p.kind {
             HirPlaceKind::Name { sym, .. } => Some(CExpr::Var(self.var_name(cx, *sym))),
             HirPlaceKind::Index { base, index } => {
-                let l = self.index(cx, p.id, base, index);
+                let l = self.index(cx, p.id, base, index, true);
                 pre.extend(l.pre);
                 match l.val {
                     Val::Expr(v) => Some(v),
@@ -500,7 +549,7 @@ impl Builder<'_> {
                     Ty::Tuple(ts) => ts.len(),
                     t => panic!("変換器のバグ: タプルでない {t} の添字"),
                 };
-                let l = self.expr(cx, base);
+                let l = self.lvalue_expr(cx, base);
                 pre.extend(l.pre);
                 match l.val {
                     Val::Expr(v) => Some(tuple_member(v, *index as usize, n)),
@@ -511,6 +560,118 @@ impl Builder<'_> {
                 panic!("変換器のバグ（未実装）: この左辺")
             }
         }
+    }
+
+    /// 書き込みの文脈で式を下げる（6.5 の「書き込みの文脈の伝わり方」）：map の `[]` は
+    /// 既定値で追加する `m[k]` にし、添字・タプルの添字をたどって左側に伝える。
+    pub(crate) fn lvalue_expr(&mut self, cx: &mut FnCx, e: &HirExpr) -> Lowered {
+        match &e.kind {
+            HirExprKind::Paren(x) => self.lvalue_expr(cx, x),
+            HirExprKind::Index { base, index } if self.ty(cx, index.id) != Ty::Range => {
+                self.index(cx, e.id, base, index, true)
+            }
+            HirExprKind::TupleIndex { base, index } => {
+                let n = match self.ty(cx, base.id) {
+                    Ty::Tuple(ts) => ts.len(),
+                    t => panic!("変換器のバグ: タプルでない {t} の添字"),
+                };
+                let l = self.lvalue_expr(cx, base);
+                match l.val {
+                    Val::Expr(v) => value(l.pre, tuple_member(v, *index as usize, n)),
+                    _ => l,
+                }
+            }
+            _ => self.expr(cx, e),
+        }
+    }
+
+    /// `set[…]`・`deque[…]` などのコレクションのリテラル（6.7）。
+    pub(crate) fn coll_lit(&mut self, cx: &mut FnCx, ty: &Ty, elems: &[HirExpr]) -> Lowered {
+        use kpc_sema::ty::CollTy;
+        let Ty::Coll(k, ts) = ty else {
+            panic!("変換器のバグ: コレクションでない {ty} のリテラル")
+        };
+        let mut pre = Vec::new();
+        let parts: Vec<(Lowered, Ty)> = elems.iter().map(|e| self.part(cx, e)).collect();
+        let Some(vs) = self.sequence(cx, parts, &mut pre, true) else {
+            return never(pre);
+        };
+        let c = self.cty(ty);
+        let v = match k {
+            CollTy::OrdSet | CollTy::MinHeap | CollTy::MaxHeap if !vs.is_empty() => {
+                self.use_rt(RuntimeId::Coll);
+                let f = if *k == CollTy::OrdSet {
+                    "kp_ordset_of"
+                } else {
+                    "kp_heap_of"
+                };
+                let list =
+                    CType::Named(format!("std::initializer_list<{}>", self.cty(&ts[0]).cpp()));
+                CExpr::Call {
+                    f: f.into(),
+                    targs: vec![c],
+                    args: vec![CExpr::Init {
+                        ty: list,
+                        elems: vs,
+                    }],
+                    pos: None,
+                }
+            }
+            _ => CExpr::Init { ty: c, elems: vs },
+        };
+        value(pre, v)
+    }
+
+    /// `map[k: v, …]`（6.7）。同じキーは後の値を残す。
+    pub(crate) fn map_lit(
+        &mut self,
+        cx: &mut FnCx,
+        ty: &Ty,
+        entries: &[(HirExpr, HirExpr)],
+    ) -> Lowered {
+        let Ty::Coll(_, ts) = ty else {
+            panic!("変換器のバグ: map でない {ty} のリテラル")
+        };
+        let c = self.cty(ty);
+        if entries.is_empty() {
+            return value(
+                vec![],
+                CExpr::Init {
+                    ty: c,
+                    elems: vec![],
+                },
+            );
+        }
+        let mut pre = Vec::new();
+        let mut parts = Vec::new();
+        for (k, v) in entries {
+            parts.push(self.part(cx, k));
+            parts.push(self.part(cx, v));
+        }
+        let Some(vs) = self.sequence(cx, parts, &mut pre, true) else {
+            return never(pre);
+        };
+        let pair = self.cty(&Ty::Tuple(vec![ts[0].clone(), ts[1].clone()]));
+        let elems = vs
+            .chunks(2)
+            .map(|kv| CExpr::Init {
+                ty: pair.clone(),
+                elems: kv.to_vec(),
+            })
+            .collect();
+        self.use_rt(RuntimeId::Coll);
+        value(
+            pre,
+            CExpr::Call {
+                f: "kp_map_of".into(),
+                targs: vec![c],
+                args: vec![CExpr::Init {
+                    ty: CType::Named(format!("std::initializer_list<{}>", pair.cpp())),
+                    elems,
+                }],
+                pos: None,
+            },
+        )
     }
 
     /// 場所の型（`[bool]` の要素なら `bool`）。
@@ -585,6 +746,11 @@ impl Builder<'_> {
             }
             Ty::Vec(e) => self.range_for(cx, id, pat, iter, &e, out, body),
             Ty::Str => self.range_for(cx, id, pat, iter, &Ty::Char, out, body),
+            Ty::Coll(kpc_sema::ty::CollTy::Map | kpc_sema::ty::CollTy::HashMap, ts) => {
+                let t = Ty::Tuple(vec![ts[0].clone(), ts[1].clone()]);
+                self.range_for(cx, id, pat, iter, &t, out, body)
+            }
+            Ty::Coll(_, ts) => self.range_for(cx, id, pat, iter, &ts[0], out, body),
             other => panic!("変換器のバグ（未実装）: {other} の for"),
         }
     }
@@ -746,7 +912,19 @@ impl Builder<'_> {
             return;
         };
         out.extend(pre);
-        let is_vec_bool = matches!(self.ty(cx, iter.id), Ty::Vec(ref e) if **e == Ty::Bool);
+        let iter_ty = self.ty(cx, iter.id);
+        let is_vec_bool = matches!(iter_ty, Ty::Vec(ref e) if **e == Ty::Bool);
+        // map の要素は `std::pair<const K, V>`（6.6 の表）。
+        let elem_cty = match &iter_ty {
+            Ty::Coll(kpc_sema::ty::CollTy::Map | kpc_sema::ty::CollTy::HashMap, ts) => {
+                CType::Named(format!(
+                    "std::pair<const {}, {}>",
+                    self.cty(&ts[0]).cpp(),
+                    self.cty(&ts[1]).cpp()
+                ))
+            }
+            _ => self.cty(elem),
+        };
         let mutable = self.pat_mutable(pat);
         let (var, mut head) = match &pat.kind {
             HirForPatKind::Bind(s) => (self.var_name(cx, *s), Vec::new()),
@@ -775,9 +953,9 @@ impl Builder<'_> {
                 (CType::Bool, RefKind::Value)
             }
         } else if mutable {
-            (ctype(elem), RefKind::Ref)
+            (elem_cty, RefKind::Ref)
         } else {
-            (ctype(elem), RefKind::ConstRef)
+            (elem_cty, RefKind::ConstRef)
         };
         let (b, brk) = self.loop_body_with(cx, id, head, None, body);
         out.push(CStmt::RangeFor {
@@ -931,7 +1109,7 @@ impl Builder<'_> {
                     .collect();
                 let part = Part {
                     expr: CExpr::Init {
-                        ty: ctype(&ty),
+                        ty: self.cty(&ty),
                         elems,
                     },
                     ty,
@@ -957,9 +1135,9 @@ impl Builder<'_> {
                         (CType::Bool, CExpr::Cast(CType::Bool, Box::new(part.expr)))
                     }
                 } else if part.lvalue {
-                    (ref_ty(&ctype(&part.ty), mutable), part.expr)
+                    (ref_ty(&self.cty(&part.ty), mutable), part.expr)
                 } else {
-                    (ctype(&part.ty), part.expr)
+                    (self.cty(&part.ty), part.expr)
                 };
                 head.push(CStmt::Decl {
                     ty,
@@ -986,7 +1164,7 @@ impl Builder<'_> {
                     // 値（作ったタプル）は一度変数に受けてから分ける。
                     let t = self.fresh(cx, "e");
                     head.push(CStmt::Decl {
-                        ty: ctype(&part.ty),
+                        ty: self.cty(&part.ty),
                         name: t.clone(),
                         init: Some(part.expr),
                         konst: true,

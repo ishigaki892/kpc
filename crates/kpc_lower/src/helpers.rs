@@ -5,7 +5,7 @@
 //! 型の名前（5.3）から組み立てるので、型ごとに一意になる。read の補助関数はデバッグ用では
 //! `_c` 付きの名前で、最後に位置を受け取り、読み込みの検査付きの版を呼ぶ（3.4）。
 
-use crate::build::{Builder, ctype};
+use crate::build::Builder;
 use crate::ir::*;
 use kpc_sema::hir::{HirReadLen, HirReadType, HirReadTypeKind};
 use kpc_sema::ty::Ty;
@@ -18,10 +18,6 @@ impl Builder<'_> {
             def,
             functor,
         });
-    }
-
-    fn mangle(&self, t: &Ty) -> String {
-        t.mangle(self.hir, self.interner)
     }
 
     // ================================================================
@@ -47,7 +43,7 @@ impl Builder<'_> {
         let name = format!("kp_print_{}", self.mangle(t));
         let is_vec = matches!(t, Ty::Vec(_));
         if self.helper_names.insert(name.clone()) {
-            let ct = ctype(t).cpp();
+            let ct = self.cty(t).cpp();
             let (decl, def) = match t {
                 Ty::Tuple(ts) => {
                     let mut body = Vec::new();
@@ -130,7 +126,7 @@ impl Builder<'_> {
         }
         let name = format!("kp_tostr_{}", self.mangle(t));
         if self.helper_names.insert(name.clone()) {
-            let ct = ctype(t).cpp();
+            let ct = self.cty(t).cpp();
             let mut body = vec!["    std::string s;".to_string()];
             match t {
                 Ty::Tuple(ts) => {
@@ -279,7 +275,7 @@ impl Builder<'_> {
             self.use_rt(RuntimeId::Conv);
         }
         let t = Self::read_ty(rt);
-        let ct = ctype(&t).cpp();
+        let ct = self.cty(&t).cpp();
         let n = Self::read_len_count(rt);
         let lens: Vec<String> = (0..n).map(|i| format!("n{i}")).collect();
         let mut params: Vec<String> = lens.iter().map(|l| format!("i64 {l}")).collect();
@@ -346,61 +342,120 @@ impl Builder<'_> {
     }
 
     // ================================================================
-    // 比較（4.3）
+    // 比較とハッシュ（4.3）
     // ================================================================
 
     /// 型が `char` を含むか（含めば生成した比較を使う）。
     pub(crate) fn has_char(t: &Ty) -> bool {
-        match t {
-            Ty::Char => true,
-            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(Self::has_char),
-            Ty::Vec(e) => Self::has_char(e),
-            _ => false,
-        }
+        Self::needs_gen_cmp(t)
     }
 
     /// 順序の比較の関数オブジェクトの型名（`std::less<T>` か生成した `kp_less_<型>`）。
     pub(crate) fn less_ty(&mut self, t: &Ty) -> String {
-        let ct = ctype(t).cpp();
+        self.cmp_ty(t, false)
+    }
+
+    /// 逆順の比較（`minheap`）の関数オブジェクトの型名。
+    pub(crate) fn greater_ty(&mut self, t: &Ty) -> String {
+        self.cmp_ty(t, true)
+    }
+
+    fn cmp_ty(&mut self, t: &Ty, greater: bool) -> String {
         if *t == Ty::Char {
             self.use_rt(RuntimeId::Builtin);
-            return "kp_less_char".into();
         }
-        if !Self::has_char(t) {
-            return format!("std::less<{ct}>");
+        let name = if greater {
+            self.greater_name(t)
+        } else {
+            self.less_name(t)
+        };
+        if *t == Ty::Char || !Self::needs_gen_cmp(t) {
+            return name;
         }
-        let name = format!("kp_less_{}", self.mangle(t));
-        if self.helper_names.insert(name.clone()) {
-            let sig = format!("bool {name}::operator()(const {ct}& a, const {ct}& b) const");
-            let body = match t {
-                Ty::Tuple(ts) => {
-                    let mut lines = Vec::new();
-                    for (i, e) in ts.iter().enumerate() {
-                        let l = self.less_ty(e);
-                        let ga = tuple_get("a", i, ts.len());
-                        let gb = tuple_get("b", i, ts.len());
-                        lines.push(format!(
-                            "    if ({l}{{}}({ga}, {gb})) {{\n        return true;\n    }}\n    if ({l}{{}}({gb}, {ga})) {{\n        return false;\n    }}"
-                        ));
-                    }
-                    lines.push("    return false;".into());
-                    lines.join("\n")
-                }
-                Ty::Vec(e) => {
+        if !self.helper_names.insert(name.clone()) {
+            return name;
+        }
+        let ct = self.cty(t).cpp();
+        let sig = format!("bool {name}::operator()(const {ct}& a, const {ct}& b) const");
+        let (x, y) = if greater { ("b", "a") } else { ("a", "b") };
+        let body = match t {
+            Ty::Tuple(ts) => {
+                let mut lines = Vec::new();
+                for (i, e) in ts.iter().enumerate() {
                     let l = self.less_ty(e);
-                    format!(
-                        "    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), {l}{{}});"
-                    )
+                    let ga = tuple_get(x, i, ts.len());
+                    let gb = tuple_get(y, i, ts.len());
+                    lines.push(format!(
+                        "    if ({l}{{}}({ga}, {gb})) {{\n        return true;\n    }}\n    if ({l}{{}}({gb}, {ga})) {{\n        return false;\n    }}"
+                    ));
                 }
-                _ => panic!("変換器のバグ（未実装）: {t} の比較"),
-            };
-            self.add_helper(
-                &name,
-                format!("struct {name} {{\n    bool operator()(const {ct}& a, const {ct}& b) const;\n}};"),
-                format!("{sig} {{\n{body}\n}}"),
-                true,
-            );
+                lines.push("    return false;".into());
+                lines.join("\n")
+            }
+            Ty::Vec(_) | Ty::Coll(..) => {
+                let el = match t {
+                    Ty::Vec(e) => (**e).clone(),
+                    Ty::Coll(_, ts) => ts[0].clone(),
+                    _ => unreachable!(),
+                };
+                let l = self.less_ty(&el);
+                format!(
+                    "    return std::lexicographical_compare({x}.begin(), {x}.end(), {y}.begin(), {y}.end(), {l}{{}});"
+                )
+            }
+            _ => panic!("変換器のバグ（未実装）: {t} の比較"),
+        };
+        self.add_helper(
+            &name,
+            format!(
+                "struct {name} {{\n    bool operator()(const {ct}& a, const {ct}& b) const;\n}};"
+            ),
+            format!("{sig} {{\n{body}\n}}"),
+            true,
+        );
+        name
+    }
+
+    /// ハッシュの関数オブジェクトの型名（4.3）。
+    pub(crate) fn hash_ty(&mut self, t: &Ty) -> String {
+        self.use_rt(RuntimeId::Hash);
+        let name = self.hash_name(t);
+        if matches!(t, Ty::Int | Ty::I128 | Ty::Char | Ty::Bool | Ty::Str) {
+            return name;
         }
+        if !self.helper_names.insert(name.clone()) {
+            return name;
+        }
+        let ct = self.cty(t).cpp();
+        let sig = format!("std::size_t {name}::operator()(const {ct}& x) const");
+        let mut lines = vec!["    u64 h = kp_hash_seed;".to_string()];
+        match t {
+            Ty::Tuple(ts) => {
+                for (i, e) in ts.iter().enumerate() {
+                    let h = self.hash_ty(e);
+                    lines.push(format!(
+                        "    h = kp_hash_mix(h, (u64){h}{{}}({}));",
+                        tuple_get("x", i, ts.len())
+                    ));
+                }
+            }
+            Ty::Vec(e) => {
+                let h = self.hash_ty(e);
+                let st = self.elem_storage(e).cpp();
+                let el = if **e == Ty::Bool { "(bool)y" } else { "y" };
+                lines.push(format!(
+                    "    for (const {st}& y : x) {{\n        h = kp_hash_mix(h, (u64){h}{{}}({el}));\n    }}"
+                ));
+            }
+            _ => panic!("変換器のバグ（未実装）: {t} のハッシュ"),
+        }
+        lines.push("    return (std::size_t)h;".into());
+        self.add_helper(
+            &name,
+            format!("struct {name} {{\n    std::size_t operator()(const {ct}& x) const;\n}};"),
+            format!("{sig} {{\n{}\n}}", lines.join("\n")),
+            true,
+        );
         name
     }
 }

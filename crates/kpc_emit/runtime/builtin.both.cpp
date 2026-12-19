@@ -112,3 +112,8 @@ inline std::vector<std::string> kp_utf8_chars(const std::string& s) {
     }
     return r;
 }
+struct kp_greater_char {
+    bool operator()(char a, char b) const {
+        return (unsigned char)a > (unsigned char)b;
+    }
+};

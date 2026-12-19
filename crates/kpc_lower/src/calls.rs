@@ -1,7 +1,7 @@
 //! 組み込み関数・型名の呼び出し・メソッドの下げ（C++出力 6.3・6.9・8.3）。
 
-use crate::build::{Builder, FnCx, Lowered, Val, ctype};
-use crate::coll::{elem_storage, functor_call, len_i64, never, value};
+use crate::build::{Builder, FnCx, Lowered, Val};
+use crate::coll::{functor_call, len_i64, never, value};
 use crate::ir::*;
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
@@ -36,30 +36,35 @@ fn begin_end(c: &CExpr) -> Vec<CExpr> {
 }
 
 impl Builder<'_> {
-    /// 実引数をすべて左から右に評価する。
-    fn args_vals(
-        &mut self,
-        cx: &mut FnCx,
-        args: &[HirArg],
-        pre: &mut Vec<CStmt>,
-    ) -> Option<Vec<CExpr>> {
-        let parts = args.iter().map(|a| self.part(cx, &a.value)).collect();
-        self.sequence(cx, parts, pre, false)
-    }
-
     /// 組み込み関数の呼び出し（8.3）。
     pub(crate) fn builtin_call(
         &mut self,
         cx: &mut FnCx,
         e: &HirExpr,
         b: Builtin,
-        args: &[HirArg],
+        args: &[&HirExpr],
     ) -> Lowered {
         let pos = Some(self.pos(self.hir.span(e.id)));
         let ty = self.ty(cx, e.id);
         let mut pre = Vec::new();
-        let atys: Vec<Ty> = args.iter().map(|a| self.ty_of(cx, &a.value)).collect();
-        let Some(mut vs) = self.args_vals(cx, args, &mut pre) else {
+        let atys: Vec<Ty> = args.iter().map(|a| self.ty_of(cx, a)).collect();
+        // chmin(m[k], d)：map の書き込みの文脈なら kp_chmin_map（6.4）。
+        if matches!(b, Builtin::Chmin | Builtin::Chmax)
+            && let Some(l) = self.chmin_map(cx, b == Builtin::Chmin, args[0], args[1])
+        {
+            return l;
+        }
+        let mutates_first = matches!(b, Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle);
+        let mut parts = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            if i == 0 && mutates_first {
+                let t = self.ty_of(cx, a);
+                parts.push((self.lvalue_expr(cx, a), t));
+            } else {
+                parts.push(self.part(cx, a));
+            }
+        }
+        let Some(mut vs) = self.sequence(cx, parts, &mut pre, false) else {
             return never(pre);
         };
         let call = |f: &str, targs: Vec<CType>, args: Vec<CExpr>, pos: Option<Pos>| CExpr::Call {
@@ -78,13 +83,27 @@ impl Builder<'_> {
             },
             Builtin::Max | Builtin::Min => {
                 let is_max = b == Builtin::Max;
-                if vs.len() == 1 {
-                    let Ty::Vec(el) = &atys[0] else {
-                        panic!("変換器のバグ（未実装）: {} の max / min", atys[0])
+                if vs.len() == 1
+                    && let Ty::Coll(
+                        kpc_sema::ty::CollTy::Set
+                        | kpc_sema::ty::CollTy::MultiSet
+                        | kpc_sema::ty::CollTy::OrdSet,
+                        _,
+                    ) = &atys[0]
+                {
+                    self.use_rt(RuntimeId::Coll);
+                    let f = if is_max { "kp_set_max" } else { "kp_set_min" };
+                    call(f, vec![self.cty(&atys[0])], vs, pos)
+                } else if vs.len() == 1 {
+                    let el = match &atys[0] {
+                        Ty::Vec(el) => (**el).clone(),
+                        Ty::Coll(_, ts) => ts[0].clone(),
+                        t => panic!("変換器のバグ（未実装）: {t} の max / min"),
                     };
+                    let el = &Box::new(el);
                     self.use_rt(RuntimeId::Builtin);
-                    let c = ctype(&atys[0]);
-                    let t = elem_storage(el);
+                    let c = self.cty(&atys[0]);
+                    let t = self.elem_storage(el);
                     let name = if is_max { "kp_max" } else { "kp_min" };
                     let r = if Self::has_char(el) {
                         let l = self.less_ty(el);
@@ -98,7 +117,7 @@ impl Builder<'_> {
                         r
                     }
                 } else {
-                    let t = ctype(&ty);
+                    let t = self.cty(&ty);
                     let f = if is_max { "std::max" } else { "std::min" };
                     let cmp = if Self::has_char(&ty) {
                         Some(self.less_ty(&ty))
@@ -129,13 +148,27 @@ impl Builder<'_> {
                 }
             }
             Builtin::Sum => match &atys[0] {
+                Ty::Coll(_, ts) => {
+                    self.use_rt(RuntimeId::Builtin);
+                    call(
+                        "kp_sum_coll",
+                        vec![self.cty(&ts[0]), self.cty(&atys[0])],
+                        vs,
+                        pos,
+                    )
+                }
                 Ty::Range => {
                     self.use_rt(RuntimeId::Range);
                     call("kp_range_sum", vec![], vs, pos)
                 }
                 Ty::Vec(el) => {
                     self.use_rt(RuntimeId::Builtin);
-                    call("kp_sum_coll", vec![ctype(el), ctype(&atys[0])], vs, pos)
+                    call(
+                        "kp_sum_coll",
+                        vec![self.cty(el), self.cty(&atys[0])],
+                        vs,
+                        pos,
+                    )
                 }
                 t => panic!("変換器のバグ（未実装）: {t} の sum"),
             },
@@ -149,7 +182,7 @@ impl Builder<'_> {
                 let l = self.less_ty(&el);
                 call(
                     "kp_sorted",
-                    vec![ctype(&atys[0]), CType::Named(l)],
+                    vec![self.cty(&atys[0]), CType::Named(l)],
                     vs,
                     None,
                 )
@@ -168,7 +201,7 @@ impl Builder<'_> {
                     unreachable!()
                 };
                 self.use_rt(RuntimeId::Builtin);
-                call("kp_prefix", vec![ctype(el)], vs, None)
+                call("kp_prefix", vec![self.cty(el)], vs, None)
             }
             Builtin::Compress => {
                 let Ty::Vec(el) = &atys[0] else {
@@ -178,7 +211,7 @@ impl Builder<'_> {
                 let l = self.less_ty(el);
                 call(
                     "kp_compress",
-                    vec![elem_storage(el), CType::Named(l)],
+                    vec![self.elem_storage(el), CType::Named(l)],
                     vs,
                     None,
                 )
@@ -190,7 +223,7 @@ impl Builder<'_> {
                     t => panic!("変換器のバグ: {t} の rle"),
                 };
                 self.use_rt(RuntimeId::Builtin);
-                call("kp_rle", vec![ctype(&el), ctype(&atys[0])], vs, None)
+                call("kp_rle", vec![self.cty(&el), self.cty(&atys[0])], vs, None)
             }
             Builtin::Popcount => {
                 self.use_rt(RuntimeId::Num);
@@ -233,7 +266,7 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Rng);
                 pre.push(CStmt::Expr(call(
                     "kp_shuffle",
-                    vec![elem_storage(el)],
+                    vec![self.elem_storage(el)],
                     vs,
                     None,
                 )));
@@ -244,7 +277,7 @@ impl Builder<'_> {
                     unreachable!()
                 };
                 self.use_rt(RuntimeId::Rng);
-                let r = call("kp_rand_choice", vec![elem_storage(el)], vs, pos);
+                let r = call("kp_rand_choice", vec![self.elem_storage(el)], vs, pos);
                 if **el == Ty::Bool {
                     CExpr::Cast(CType::Bool, Box::new(r))
                 } else {
@@ -266,7 +299,7 @@ impl Builder<'_> {
                     let x = vs.pop().unwrap();
                     vs.push(CExpr::Cast(CType::Char, Box::new(x)));
                 }
-                call(f, vec![elem_storage(el), CType::Named(l)], vs, None)
+                call(f, vec![self.elem_storage(el), CType::Named(l)], vs, None)
             }
             Builtin::Chmin | Builtin::Chmax => {
                 self.use_rt(RuntimeId::Coll);
@@ -280,12 +313,12 @@ impl Builder<'_> {
                     let l = self.less_ty(t);
                     call(
                         &format!("{n}_by"),
-                        vec![ctype(t), CType::Named(l)],
+                        vec![self.cty(t), CType::Named(l)],
                         vs,
                         None,
                     )
                 } else {
-                    call(n, vec![ctype(t)], vs, None)
+                    call(n, vec![self.cty(t)], vs, None)
                 }
             }
             Builtin::IsInf => {
@@ -320,6 +353,48 @@ impl Builder<'_> {
             other => panic!("変換器のバグ（未実装）: 組み込み関数 {other:?}"),
         };
         value(pre, v)
+    }
+
+    /// `chmin(m[k], d)` / `m[k] <?= d` の map の形（6.4）。左辺が map の添字でなければ None。
+    pub(crate) fn chmin_map(
+        &mut self,
+        cx: &mut FnCx,
+        is_min: bool,
+        place: &HirExpr,
+        rhs: &HirExpr,
+    ) -> Option<Lowered> {
+        let HirExprKind::Index { base, index } = &place.kind else {
+            return None;
+        };
+        let bt = self.ty(cx, base.id);
+        if !matches!(
+            bt,
+            Ty::Coll(kpc_sema::ty::CollTy::Map | kpc_sema::ty::CollTy::HashMap, _)
+        ) {
+            return None;
+        }
+        let mut pre = Vec::new();
+        let bl = self.lvalue_expr(cx, base);
+        let parts = vec![(bl, bt.clone()), self.part(cx, index), self.part(cx, rhs)];
+        let vs = self.sequence(cx, parts, &mut pre, false);
+        let Some(vs) = vs else {
+            return Some(never(pre));
+        };
+        self.use_rt(RuntimeId::Coll);
+        let f = if is_min {
+            "kp_chmin_map"
+        } else {
+            "kp_chmax_map"
+        };
+        Some(value(
+            pre,
+            CExpr::Call {
+                f: f.into(),
+                targs: vec![self.cty(&bt)],
+                args: vs,
+                pos: None,
+            },
+        ))
     }
 
     /// 浮動小数点・i128 を int に変換する（範囲の検査付き。`x` は純粋）。
@@ -371,8 +446,10 @@ impl Builder<'_> {
                     pos,
                 }
             }
-            (Ty::I128 | Ty::Float | Ty::F80, Ty::Char) => CExpr::Cast(ctype(&to), Box::new(uc(x))),
-            (Ty::I128 | Ty::Float | Ty::F80, _) => CExpr::Cast(ctype(&to), Box::new(x)),
+            (Ty::I128 | Ty::Float | Ty::F80, Ty::Char) => {
+                CExpr::Cast(self.cty(&to), Box::new(uc(x)))
+            }
+            (Ty::I128 | Ty::Float | Ty::F80, _) => CExpr::Cast(self.cty(&to), Box::new(x)),
             (Ty::Char, Ty::Int) => {
                 let x = self.pure_or_temp(cx, x, &from, &mut pre);
                 self.use_rt(RuntimeId::Conv);
@@ -400,14 +477,28 @@ impl Builder<'_> {
         recv: &HirExpr,
         args: &[HirArg],
     ) -> Lowered {
+        use kpc_sema::ty::CollTy as K;
         let pos = Some(self.pos(self.hir.span(e.id)));
-        let name = match self.typed.callees.get(&(cx.inst, e.id)) {
-            Some(CallTarget::Method { name, .. }) => *name,
+        let (name, mutates) = match self.typed.callees.get(&(cx.inst, e.id)) {
+            Some(CallTarget::Method { name, mutates }) => (*name, *mutates),
+            Some(CallTarget::Builtin(b)) => {
+                // 組み込み関数のメソッドの形 `s.min()`（型推論 9 章）。
+                let b = *b;
+                let mut all = vec![recv];
+                all.extend(args.iter().map(|a| &a.value));
+                return self.builtin_call(cx, e, b, &all);
+            }
             other => panic!("変換器のバグ（未実装）: メソッドの呼び出し先 {other:?}"),
         };
         let rt = self.ty(cx, recv.id);
         let mut pre = Vec::new();
-        let mut parts = vec![self.part(cx, recv)];
+        // 書き換えるメソッドの受け手は書き込みの文脈（6.5）。
+        let recv_l = if mutates {
+            self.lvalue_expr(cx, recv)
+        } else {
+            self.expr(cx, recv)
+        };
+        let mut parts = vec![(recv_l, rt.clone())];
         parts.extend(args.iter().map(|a| self.part(cx, &a.value)));
         let Some(mut vs) = self.sequence(cx, parts, &mut pre, false) else {
             return never(pre);
@@ -418,33 +509,53 @@ impl Builder<'_> {
             name: n.into(),
             args,
         };
-        let stmt = |pre: &mut Vec<CStmt>, e: CExpr| {
+        let helper = |f: &str, targs: Vec<CType>, args: Vec<CExpr>, pos: Option<Pos>| CExpr::Call {
+            f: f.into(),
+            targs,
+            args,
+            pos,
+        };
+        let c = self.cty(&rt);
+        let unit_stmt = |mut pre: Vec<CStmt>, e: CExpr| {
             pre.push(CStmt::Expr(e));
+            unit(pre)
+        };
+        let bool_cast = |el: &Ty, e: CExpr| {
+            if *el == Ty::Bool {
+                CExpr::Cast(CType::Bool, Box::new(e))
+            } else {
+                e
+            }
         };
         match (&rt, name) {
-            (Ty::Vec(_), "push") => {
-                stmt(&mut pre, mcall(r, "push_back", vs));
-                unit(pre)
+            (Ty::Vec(_), "push") => unit_stmt(pre, mcall(r, "push_back", vs)),
+            (Ty::Coll(K::Deque, _), "push_front" | "push_back") => {
+                unit_stmt(pre, mcall(r, name, vs))
+            }
+            (Ty::Coll(K::MinHeap | K::MaxHeap, _), "push") => unit_stmt(pre, mcall(r, "push", vs)),
+            (Ty::Coll(K::Set | K::MultiSet | K::OrdSet | K::HashSet, _), "insert") => {
+                unit_stmt(pre, mcall(r, "insert", vs))
             }
             (Ty::Vec(el), "pop") => {
                 self.use_rt(RuntimeId::Coll);
-                let c = CExpr::Call {
-                    f: "kp_vec_pop".into(),
-                    targs: vec![elem_storage(el)],
-                    args: vec![r],
-                    pos,
-                };
-                let c = if **el == Ty::Bool {
-                    CExpr::Cast(CType::Bool, Box::new(c))
-                } else {
-                    c
-                };
-                if e.value {
-                    value(pre, c)
-                } else {
-                    stmt(&mut pre, c);
-                    unit(pre)
-                }
+                let st = self.elem_storage(el);
+                let v = helper("kp_vec_pop", vec![st], vec![r], pos);
+                value(pre, bool_cast(el, v))
+            }
+            (Ty::Coll(K::Deque, ts), "pop_front" | "pop_back") => {
+                self.use_rt(RuntimeId::Coll);
+                let t = self.cty(&ts[0]);
+                value(
+                    pre,
+                    helper(&format!("kp_deq_{name}"), vec![t], vec![r], pos),
+                )
+            }
+            (Ty::Coll(K::MinHeap | K::MaxHeap, _), "pop" | "top") => {
+                self.use_rt(RuntimeId::Coll);
+                value(
+                    pre,
+                    helper(&format!("kp_heap_{name}"), vec![c], vec![r], pos),
+                )
             }
             (Ty::Vec(el), "sort") => {
                 let l = self.less_ty(el);
@@ -453,18 +564,68 @@ impl Builder<'_> {
                     ty: CType::Named(l),
                     elems: vec![],
                 });
-                stmt(&mut pre, CExpr::call("std::sort", a));
-                unit(pre)
+                unit_stmt(pre, CExpr::call("std::sort", a))
             }
-            (Ty::Vec(_), "rev") => {
-                stmt(&mut pre, CExpr::call("std::reverse", begin_end(&r)));
-                unit(pre)
-            }
+            (Ty::Vec(_), "rev") => unit_stmt(pre, CExpr::call("std::reverse", begin_end(&r))),
             (Ty::Vec(_), "dedup") => {
                 let uniq = CExpr::call("std::unique", begin_end(&r));
                 let end = begin_end(&r).pop().unwrap();
-                stmt(&mut pre, mcall(r, "erase", vec![uniq, end]));
-                unit(pre)
+                unit_stmt(pre, mcall(r, "erase", vec![uniq, end]))
+            }
+            (Ty::Coll(K::Set | K::OrdSet | K::HashSet, _), "remove")
+            | (Ty::Coll(K::MultiSet, _), "remove_all")
+            | (Ty::Coll(K::Map | K::HashMap, _), "remove") => unit_stmt(pre, mcall(r, "erase", vs)),
+            (Ty::Coll(K::MultiSet, _), "remove_one") => {
+                self.use_rt(RuntimeId::Coll);
+                vs.insert(0, r);
+                unit_stmt(pre, helper("kp_ms_remove_one", vec![c], vs, None))
+            }
+            (Ty::Coll(K::Set | K::MultiSet | K::OrdSet, _), "ge" | "gt" | "le" | "lt") => {
+                self.use_rt(RuntimeId::Coll);
+                let or = vs.len() == 2;
+                vs.insert(0, r);
+                let f = if or {
+                    format!("kp_set_{name}_or")
+                } else {
+                    format!("kp_set_{name}")
+                };
+                value(pre, helper(&f, vec![c], vs, if or { None } else { pos }))
+            }
+            (Ty::Coll(K::Map, _), "ge" | "gt" | "le" | "lt") => {
+                self.use_rt(RuntimeId::Coll);
+                let or = vs.len() == 2;
+                vs.insert(0, r);
+                let f = if or {
+                    format!("kp_map_{name}_or")
+                } else {
+                    format!("kp_map_{name}")
+                };
+                value(pre, helper(&f, vec![c], vs, if or { None } else { pos }))
+            }
+            (Ty::Coll(K::Set | K::MultiSet | K::OrdSet, _), "min" | "max") => {
+                self.use_rt(RuntimeId::Coll);
+                value(
+                    pre,
+                    helper(&format!("kp_set_{name}"), vec![c], vec![r], pos),
+                )
+            }
+            (Ty::Coll(K::MultiSet, _), "count") => value(
+                pre,
+                CExpr::Cast(CType::I64, Box::new(mcall(r, "count", vs))),
+            ),
+            (Ty::Coll(K::OrdSet, _), "rank") => value(
+                pre,
+                CExpr::Cast(CType::I64, Box::new(mcall(r, "order_of_key", vs))),
+            ),
+            (Ty::Coll(K::OrdSet, _), "kth") => {
+                self.use_rt(RuntimeId::Coll);
+                vs.insert(0, r);
+                value(pre, helper("kp_oset_kth", vec![c], vs, pos))
+            }
+            (Ty::Coll(K::Map | K::HashMap, _), "get") => {
+                self.use_rt(RuntimeId::Coll);
+                vs.insert(0, r);
+                value(pre, helper("kp_map_get_or", vec![c], vs, None))
             }
             (Ty::Range, "rev") => {
                 self.use_rt(RuntimeId::Range);
@@ -473,15 +634,7 @@ impl Builder<'_> {
             (Ty::Range, "step") => {
                 self.use_rt(RuntimeId::Range);
                 vs.insert(0, r);
-                value(
-                    pre,
-                    CExpr::Call {
-                        f: "kp_range_step".into(),
-                        targs: vec![],
-                        args: vs,
-                        pos,
-                    },
-                )
+                value(pre, helper("kp_range_step", vec![], vs, pos))
             }
             _ => panic!("変換器のバグ（未実装）: {rt} のメソッド {name}"),
         }
@@ -489,13 +642,25 @@ impl Builder<'_> {
 
     /// `x in s`（6.4）。`x`・`s` は下げた式。
     pub(crate) fn contains(&mut self, st: &Ty, x: CExpr, s: CExpr) -> CExpr {
+        use kpc_sema::ty::CollTy as K;
         match st {
-            Ty::Vec(_) => CExpr::call("std::ranges::contains", vec![s, x]),
-            Ty::Str => CExpr::MethodCall {
-                recv: Box::new(s),
-                name: "contains".into(),
-                args: vec![x],
-            },
+            Ty::Vec(_) | Ty::Coll(K::Deque, _) => CExpr::call("std::ranges::contains", vec![s, x]),
+            Ty::Str | Ty::Coll(K::Set | K::MultiSet | K::Map | K::HashSet | K::HashMap, _) => {
+                CExpr::MethodCall {
+                    recv: Box::new(s),
+                    name: "contains".into(),
+                    args: vec![x],
+                }
+            }
+            Ty::Coll(K::OrdSet, _) => {
+                self.use_rt(RuntimeId::Coll);
+                CExpr::Call {
+                    f: "kp_oset_contains".into(),
+                    targs: vec![self.cty(st)],
+                    args: vec![s, x],
+                    pos: None,
+                }
+            }
             Ty::Range => {
                 self.use_rt(RuntimeId::Range);
                 CExpr::call("kp_range_contains", vec![s, x])

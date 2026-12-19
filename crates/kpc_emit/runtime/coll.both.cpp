@@ -40,3 +40,185 @@ template <class C, class T>
 inline bool kp_contains(const C& c, const T& x) {
     return std::find(c.begin(), c.end(), x) != c.end();
 }
+template <class T>
+inline T kp_deq_pop_front(std::deque<T>& a) {
+    T x = std::move(a.front());
+    a.pop_front();
+    return x;
+}
+template <class T>
+inline T kp_deq_pop_back(std::deque<T>& a) {
+    T x = std::move(a.back());
+    a.pop_back();
+    return x;
+}
+template <class H>
+inline typename H::value_type kp_heap_pop(H& h) {
+    typename H::value_type x = h.top();
+    h.pop();
+    return x;
+}
+template <class H>
+inline typename H::value_type kp_heap_top(const H& h) {
+    return h.top();
+}
+template <class H>
+inline H kp_heap_of(std::initializer_list<typename H::value_type> xs) {
+    H h;
+    for (const typename H::value_type& x : xs) {
+        h.push(x);
+    }
+    return h;
+}
+template <class O>
+inline O kp_ordset_of(std::initializer_list<typename O::key_type> xs) {
+    O s;
+    for (const typename O::key_type& x : xs) {
+        s.insert(x);
+    }
+    return s;
+}
+template <class M>
+inline M kp_map_of(std::initializer_list<std::pair<typename M::key_type, typename M::mapped_type>> xs) {
+    M m;
+    for (const std::pair<typename M::key_type, typename M::mapped_type>& x : xs) {
+        m.insert_or_assign(x.first, x.second);
+    }
+    return m;
+}
+template <class S>
+inline typename S::key_type kp_set_min(const S& s) {
+    return *s.begin();
+}
+template <class S>
+inline typename S::key_type kp_set_max(const S& s) {
+    return *std::prev(s.end());
+}
+template <class S>
+inline typename S::key_type kp_set_ge(const S& s, const typename S::key_type& x) {
+    return *s.lower_bound(x);
+}
+template <class S>
+inline typename S::key_type kp_set_gt(const S& s, const typename S::key_type& x) {
+    return *s.upper_bound(x);
+}
+template <class S>
+inline typename S::key_type kp_set_le(const S& s, const typename S::key_type& x) {
+    return *std::prev(s.upper_bound(x));
+}
+template <class S>
+inline typename S::key_type kp_set_lt(const S& s, const typename S::key_type& x) {
+    return *std::prev(s.lower_bound(x));
+}
+template <class S>
+inline typename S::key_type kp_set_ge_or(const S& s, const typename S::key_type& x, const typename S::key_type& d) {
+    typename S::const_iterator it = s.lower_bound(x);
+    return it == s.end() ? d : *it;
+}
+template <class S>
+inline typename S::key_type kp_set_gt_or(const S& s, const typename S::key_type& x, const typename S::key_type& d) {
+    typename S::const_iterator it = s.upper_bound(x);
+    return it == s.end() ? d : *it;
+}
+template <class S>
+inline typename S::key_type kp_set_le_or(const S& s, const typename S::key_type& x, const typename S::key_type& d) {
+    typename S::const_iterator it = s.upper_bound(x);
+    return it == s.begin() ? d : *std::prev(it);
+}
+template <class S>
+inline typename S::key_type kp_set_lt_or(const S& s, const typename S::key_type& x, const typename S::key_type& d) {
+    typename S::const_iterator it = s.lower_bound(x);
+    return it == s.begin() ? d : *std::prev(it);
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_entry(typename M::const_iterator it) {
+    return std::pair<typename M::key_type, typename M::mapped_type>{it->first, it->second};
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_ge(const M& m, const typename M::key_type& k) {
+    return kp_map_entry<M>(m.lower_bound(k));
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_gt(const M& m, const typename M::key_type& k) {
+    return kp_map_entry<M>(m.upper_bound(k));
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_le(const M& m, const typename M::key_type& k) {
+    return kp_map_entry<M>(std::prev(m.upper_bound(k)));
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_lt(const M& m, const typename M::key_type& k) {
+    return kp_map_entry<M>(std::prev(m.lower_bound(k)));
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_ge_or(const M& m, const typename M::key_type& k, const std::pair<typename M::key_type, typename M::mapped_type>& d) {
+    typename M::const_iterator it = m.lower_bound(k);
+    return it == m.end() ? d : kp_map_entry<M>(it);
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_gt_or(const M& m, const typename M::key_type& k, const std::pair<typename M::key_type, typename M::mapped_type>& d) {
+    typename M::const_iterator it = m.upper_bound(k);
+    return it == m.end() ? d : kp_map_entry<M>(it);
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_le_or(const M& m, const typename M::key_type& k, const std::pair<typename M::key_type, typename M::mapped_type>& d) {
+    typename M::const_iterator it = m.upper_bound(k);
+    return it == m.begin() ? d : kp_map_entry<M>(std::prev(it));
+}
+template <class M>
+inline std::pair<typename M::key_type, typename M::mapped_type> kp_map_lt_or(const M& m, const typename M::key_type& k, const std::pair<typename M::key_type, typename M::mapped_type>& d) {
+    typename M::const_iterator it = m.lower_bound(k);
+    return it == m.begin() ? d : kp_map_entry<M>(std::prev(it));
+}
+template <class S>
+inline void kp_ms_remove_one(S& s, const typename S::key_type& x) {
+    typename S::iterator it = s.find(x);
+    if (it != s.end()) {
+        s.erase(it);
+    }
+}
+template <class O>
+inline bool kp_oset_contains(const O& s, const typename O::key_type& x) {
+    return s.find(x) != s.end();
+}
+template <class O>
+inline typename O::key_type kp_oset_kth(const O& s, i64 i) {
+    return *s.find_by_order((std::size_t)i);
+}
+template <class M>
+inline const typename M::mapped_type& kp_map_cref(const M& m, const typename M::key_type& k) {
+    static const typename M::mapped_type def{};
+    typename M::const_iterator it = m.find(k);
+    return it == m.end() ? def : it->second;
+}
+template <class M>
+inline typename M::mapped_type kp_map_get_or(const M& m, const typename M::key_type& k, const typename M::mapped_type& d) {
+    typename M::const_iterator it = m.find(k);
+    return it == m.end() ? d : it->second;
+}
+template <class M>
+inline bool kp_chmin_map(M& m, const typename M::key_type& k, const typename M::mapped_type& v) {
+    typename M::iterator it = m.find(k);
+    if (it == m.end()) {
+        m.emplace(k, v);
+        return true;
+    }
+    if (v < it->second) {
+        it->second = v;
+        return true;
+    }
+    return false;
+}
+template <class M>
+inline bool kp_chmax_map(M& m, const typename M::key_type& k, const typename M::mapped_type& v) {
+    typename M::iterator it = m.find(k);
+    if (it == m.end()) {
+        m.emplace(k, v);
+        return true;
+    }
+    if (it->second < v) {
+        it->second = v;
+        return true;
+    }
+    return false;
+}

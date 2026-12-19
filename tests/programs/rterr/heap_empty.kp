@@ -1,0 +1,4 @@
+h: minheap<int> = minheap[]
+h.push(1)
+print(h.pop())
+print(h.top())

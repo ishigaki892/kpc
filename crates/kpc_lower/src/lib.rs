@@ -11,6 +11,7 @@ pub mod helpers;
 pub mod ir;
 pub mod strip;
 pub mod support;
+mod types;
 pub mod validate;
 
 use ir::*;
@@ -41,7 +42,9 @@ pub fn lower(
         mode,
         helpers: Vec::new(),
         helper_names: BTreeSet::new(),
+        pbds: false,
     };
+    b.prepare_types();
     let mut funcs = Vec::new();
     for (i, inst) in typed.instances.iter().enumerate() {
         if let InstanceKind::Fn(_) = inst.kind {
@@ -55,7 +58,7 @@ pub fn lower(
     let globals_ordered: Vec<CGlobal> = gs
         .into_iter()
         .map(|(s, n)| CGlobal {
-            ty: build::ctype(&typed.global_types[s]),
+            ty: b.cty(&typed.global_types[s]),
             name: n.clone(),
         })
         .collect();
@@ -74,6 +77,7 @@ pub fn lower(
         runtime: Vec::new(),
         globals: globals_ordered,
         helpers,
+        pbds: b.pbds,
         funcs,
         main,
     };

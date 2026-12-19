@@ -42,6 +42,7 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/builtin.both.cpp"),
             include_str!("../runtime/builtin.debug.cpp"),
         ),
+        RuntimeId::Hash => (include_str!("../runtime/hash.both.cpp"), ""),
         RuntimeId::Rng => (
             include_str!("../runtime/rng.both.cpp"),
             include_str!("../runtime/rng.debug.cpp"),
