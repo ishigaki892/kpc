@@ -9,11 +9,28 @@ use std::collections::BTreeSet;
 
 pub fn validate(p: &CppProgram) {
     let mut globals: BTreeSet<String> = p.globals.iter().map(|g| g.name.clone()).collect();
+    globals.extend(p.consts.iter().map(|c| c.name.clone()));
     for f in &p.funcs {
         globals.insert(f.name.clone());
     }
-    for f in &p.funcs {
+    let members: Vec<BTreeSet<String>> = p
+        .closures
+        .iter()
+        .map(|c| c.members.iter().map(|(_, n)| n.clone()).collect())
+        .collect();
+    let mut all: Vec<(&CFunc, Option<&BTreeSet<String>>)> =
+        p.funcs.iter().map(|f| (f, None)).collect();
+    all.extend(
+        p.closures
+            .iter()
+            .zip(&members)
+            .map(|(c, m)| (&c.op, Some(m))),
+    );
+    for (f, mem) in all {
         let mut scope = vec![globals.clone()];
+        if let Some(m) = mem {
+            scope.push(m.clone());
+        }
         let top: BTreeSet<String> = f.params.iter().map(|x| x.name.clone()).collect();
         scope.push(top);
         let mut labels = BTreeSet::new();
@@ -119,7 +136,15 @@ fn expr(e: &CExpr, scope: &[BTreeSet<String>], f: &str) {
         CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Member(a, _) => {
             expr(a, scope, f)
         }
-        CExpr::Init { elems: args, .. } | CExpr::Construct { args, .. } => {
+        CExpr::Init { elems: args, .. }
+        | CExpr::Construct { args, .. }
+        | CExpr::ClosureNew { ptrs: args, .. } => {
+            for a in args {
+                expr(a, scope, f);
+            }
+        }
+        CExpr::Invoke { callee, args } => {
+            expr(callee, scope, f);
             for a in args {
                 expr(a, scope, f);
             }

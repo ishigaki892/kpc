@@ -142,6 +142,17 @@ pub enum CExpr {
     },
     /// メンバー `e.first`・`e.u_x`。
     Member(Box<CExpr>, String),
+    /// クロージャの値を作る `kp_clos_1{&u_k, &u_cnt, true}`（7.1）。最後の `true`（`kp_init`）は
+    /// デバッグ用だけ文字列化が足す。
+    ClosureNew {
+        ty: CType,
+        ptrs: Vec<CExpr>,
+    },
+    /// 関数オブジェクトの呼び出し `u_f(x)`（クロージャの値の呼び出し。6.9）。
+    Invoke {
+        callee: Box<CExpr>,
+        args: Vec<CExpr>,
+    },
 }
 
 impl CExpr {
@@ -168,6 +179,8 @@ impl CExpr {
             }
             CExpr::Init { elems, .. } => elems.iter().all(CExpr::is_pure),
             CExpr::Construct { args, .. } => args.iter().all(CExpr::is_pure),
+            CExpr::ClosureNew { ptrs, .. } => ptrs.iter().all(CExpr::is_pure),
+            CExpr::Invoke { .. } => false,
             CExpr::Index(a, b) | CExpr::Binary(_, a, b) => a.is_pure() && b.is_pure(),
             CExpr::Cond(a, b, c) => a.is_pure() && b.is_pure() && c.is_pure(),
             CExpr::Check { args, inner, .. } => args.iter().all(CExpr::is_pure) && inner.is_pure(),
@@ -298,6 +311,26 @@ pub struct CEnum {
     pub variants: Vec<String>,
 }
 
+/// クロージャの構造体（7.1）：キャプチャごとのポインタのメンバーと `operator()`。
+/// `op.name` は `kp_clos_1::operator()` の形。`kp_init` はデバッグ用だけ文字列化が足す。
+#[derive(Clone, PartialEq, Debug)]
+pub struct CClosure {
+    pub name: String,
+    /// （ポインタの型, 名前）。
+    pub members: Vec<(CType, String)>,
+    pub op: CFunc,
+}
+
+/// 定数（9 段目。7.5）。`init` が無ければ既定値で宣言し、`main()` の定義の位置で代入する。
+#[derive(Clone, PartialEq, Debug)]
+pub struct CConst {
+    pub ty: CType,
+    pub name: String,
+    pub init: Option<CExpr>,
+    /// 整数の定数（`constexpr`）。
+    pub constexpr: bool,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct CGlobal {
     pub ty: CType,
@@ -321,12 +354,14 @@ pub enum RuntimeId {
     Builtin,
     Rng,
     Hash,
+    Memo,
+    Clos,
     In,
     Out,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 16] = [
+    pub const ALL: [RuntimeId; 18] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -341,6 +376,8 @@ impl RuntimeId {
         RuntimeId::Builtin,
         RuntimeId::Rng,
         RuntimeId::Hash,
+        RuntimeId::Memo,
+        RuntimeId::Clos,
         RuntimeId::In,
         RuntimeId::Out,
     ];
@@ -363,6 +400,8 @@ impl RuntimeId {
             Builtin => (&[Coll], &[Fail]),
             Rng => (&[Core], &[Fail]),
             Hash => (&[Core], &[]),
+            Memo => (&[Core], &[Fail]),
+            Clos => (&[Fail], &[]),
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
         }
@@ -370,7 +409,7 @@ impl RuntimeId {
 
     /// デバッグ用だけの断片か（提出用では呼ばれないので出さない）。
     pub fn debug_only(self) -> bool {
-        matches!(self, RuntimeId::Ovf | RuntimeId::Conv)
+        matches!(self, RuntimeId::Ovf | RuntimeId::Conv | RuntimeId::Clos)
     }
 }
 
@@ -407,12 +446,16 @@ pub struct CppProgram {
     pub structs: Vec<CStruct>,
     /// 出力する断片（D で依存を閉じたもの。並びは出力の順）。
     pub runtime: Vec<RuntimeId>,
+    /// 定数（定義順）。
+    pub consts: Vec<CConst>,
     pub globals: Vec<CGlobal>,
     /// 型ごとに生成した補助関数（要求された順）。
     pub helpers: Vec<GenHelper>,
     /// pb_ds（`ordset`）の include が要るか。
     pub pbds: bool,
     pub funcs: Vec<CFunc>,
+    /// クロージャの構造体（型付きのクロージャの表の順）。
+    pub closures: Vec<CClosure>,
     /// `main()` の最上位の文（前置きは文字列化が足す）。
     pub main: Vec<CStmt>,
 }

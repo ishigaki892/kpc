@@ -1,0 +1,5 @@
+memo[5] fn f(i) {
+    if i == 0 { 0 } else { f(i - 1) + 1 }
+}
+print(f(4))
+print(f(5))

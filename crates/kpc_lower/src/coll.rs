@@ -535,7 +535,7 @@ impl Builder<'_> {
         pre: &mut Vec<CStmt>,
     ) -> Option<CExpr> {
         match &p.kind {
-            HirPlaceKind::Name { sym, .. } => Some(CExpr::Var(self.var_name(cx, *sym))),
+            HirPlaceKind::Name { sym, .. } => Some(self.var_expr(cx, *sym)),
             HirPlaceKind::Index { base, index } => {
                 let l = self.index(cx, p.id, base, index, true);
                 pre.extend(l.pre);

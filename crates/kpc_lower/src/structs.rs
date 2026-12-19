@@ -131,7 +131,9 @@ impl Builder<'_> {
         let name = self.plan.inst_names[inst.index()]
             .clone()
             .expect("変換器のバグ: インスタンスの名前が無い");
-        let call = CExpr::call(name, slots.into_iter().map(Option::unwrap).collect());
+        let mut all: Vec<CExpr> = slots.into_iter().map(Option::unwrap).collect();
+        all.extend(self.capture_args(cx, inst));
+        let call = CExpr::call(name, all);
         if self.typed.instance(inst).ret == Ty::Unit {
             pre.push(CStmt::Expr(call));
             Lowered {

@@ -1,0 +1,107 @@
+// クロージャ・ネストした関数・memo fn・testcases（C++出力 7 章）
+fn solve(a) {
+    k = 3
+    cnt = 0
+    f = |x| x * k
+    fn add(v) {
+        cnt += f(v)
+    }
+    for x in a {
+        add(x)
+    }
+    cnt
+}
+print(solve([1, 2, 3]))
+
+memo fn fib(n) {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+print(fib(80))
+
+memo[31, 31] fn binom(n, k) {
+    if k == 0 || k == n { 1 } else { binom(n - 1, k - 1) + binom(n - 1, k) }
+}
+print(binom(30, 15))
+
+memo fn paths(i, j) {
+    if i == 0 || j == 0 { 1 } else { paths(i - 1, j) + paths(i, j - 1) }
+}
+print(paths(10, 10))
+
+memo fn answer() { 42 }
+print(answer(), answer())
+
+memo[10] fn even(n) -> bool {
+    if n == 0 { true } else { !even(n - 1) }
+}
+print(even(7), even(8))
+
+total = 0
+add = |x| {
+    total += x
+}
+add(5)
+add(7)
+print(total)
+
+fn apply(g, x) { g(x) + g(x) }
+mul = 4
+print(apply(|y| y * mul, 5))
+
+fn count_calls(n) {
+    seen = [false; n + 1]
+    calls = 0
+    fn go(i) {
+        calls += 1
+        if i >= n {
+            return
+        }
+        seen[i] = true
+        go(i + 1)
+    }
+    go(0)
+    calls
+}
+print(count_calls(5))
+
+fn ways(n) {
+    memo fn w(i) {
+        if i <= 1 { 1 } else { w(i - 1) + w(i - 2) }
+    }
+    w(n)
+}
+print(ways(30), ways(10))
+
+fn hoist_demo() {
+    fn f() { x * 2 }
+    g = || f()
+    x = 10
+    g()
+}
+print(hoist_demo())
+
+fn sum_with(a) {
+    s = 0
+    for x in a {
+        fn addx() {
+            s += x
+        }
+        addx()
+    }
+    s
+}
+print(sum_with([1, 2, 3]))
+
+memo fn sq(n) { n * n }
+print(sq(3))
+sq.clear()
+print(sq(4))
+
+testcases {
+    read n: int
+    print(n * 2)
+}
+
+testcases(2) {
+    print("tc")
+}

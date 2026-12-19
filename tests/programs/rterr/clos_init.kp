@@ -1,0 +1,8 @@
+fn main() {
+    fn h() {
+        print(g(1))
+    }
+    print(0)
+    h()
+    g = |x| x + 1
+}

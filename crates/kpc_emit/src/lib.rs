@@ -92,13 +92,16 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         }
     }
     w.blank();
-    // 4 段目：構造体と列挙型の前方宣言
-    if !prog.enums.is_empty() || !prog.structs.is_empty() {
+    // 4 段目：構造体と列挙型とクロージャの前方宣言
+    if !prog.enums.is_empty() || !prog.structs.is_empty() || !prog.closures.is_empty() {
         for e in &prog.enums {
             w.line(format!("enum class {} : int;", e.name));
         }
         for st in &prog.structs {
             w.line(format!("struct {};", st.name));
+        }
+        for c in &prog.closures {
+            w.line(format!("struct {};", c.name));
         }
         w.blank();
     }
@@ -129,7 +132,37 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         w.line("};".to_string());
         w.blank();
     }
-    // 9 段目：グローバル変数
+    // 8 段目：クロージャの構造体（ポインタのメンバーと operator() の宣言）
+    for c in &prog.closures {
+        w.line(format!("struct {} {{", c.name));
+        for (t, n) in &c.members {
+            w.line(format!("    {} {n} = nullptr;", ctype(t)));
+        }
+        if prog.mode == Mode::Debug {
+            w.line("    bool kp_init = false;".into());
+        }
+        let op = CFunc {
+            name: "operator()".into(),
+            ..c.op.clone()
+        };
+        w.line(format!("    {} const;", signature(&op)));
+        w.line("};".into());
+        w.blank();
+    }
+    // 9 段目：定数（定義順）とグローバル変数
+    if !prog.consts.is_empty() {
+        for c in &prog.consts {
+            match &c.init {
+                Some(v) => {
+                    let kw = if c.constexpr { "constexpr" } else { "const" };
+                    let v = w.expr(v, 0);
+                    w.line(format!("{kw} {} {} = {v};", ctype(&c.ty), c.name));
+                }
+                None => w.line(format!("{} {}{{}};", ctype(&c.ty), c.name)),
+            }
+        }
+        w.blank();
+    }
     if !prog.globals.is_empty() {
         for g in &prog.globals {
             w.line(format!("{} {}{{}};", ctype(&g.ty), g.name));
@@ -160,6 +193,16 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         w.line(format!("{} {{", signature(f)));
         w.indent += 1;
         w.stmts(&f.body);
+        w.indent -= 1;
+        w.line("}".into());
+        w.at_output();
+        w.blank();
+    }
+    for c in &prog.closures {
+        w.at_source(c.op.span);
+        w.line(format!("{} const {{", signature(&c.op)));
+        w.indent += 1;
+        w.stmts(&c.op.body);
         w.indent -= 1;
         w.line("}".into());
         w.at_output();
@@ -523,6 +566,18 @@ impl Writer<'_> {
             CExpr::Member(a, m) => {
                 let s = self.expr(a, PRIMARY);
                 (format!("{s}.{m}"), PRIMARY)
+            }
+            CExpr::ClosureNew { ty, ptrs } => {
+                let mut a: Vec<String> = ptrs.iter().map(|x| self.expr(x, 1)).collect();
+                if self.mode == Mode::Debug {
+                    a.push("true".into());
+                }
+                (format!("{}{{{}}}", ctype(ty), a.join(", ")), PRIMARY)
+            }
+            CExpr::Invoke { callee, args } => {
+                let c = self.expr(callee, PRIMARY);
+                let a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
+                (format!("{c}({})", a.join(", ")), PRIMARY)
             }
             CExpr::Check {
                 f,

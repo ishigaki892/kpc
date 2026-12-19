@@ -1,16 +1,17 @@
 //! HIR のすべての式と左辺をたどる小さな訪問器。ネストした関数の本体には入らない
-//! （別の本体として扱う）。クロージャの本体には入る。
+//! （別の本体として扱う）。クロージャの本体には、`_in` 版の `cl` が真のときだけ入る
+//! （意味検査は入る。下げのキャプチャの解析はクロージャを別の本体として扱う）。
 
 use crate::hir::*;
 
-pub(super) enum Node<'a> {
+pub enum Node<'a> {
     Expr(&'a HirExpr),
     Place(&'a HirPlace),
 }
 
-pub(super) fn expr<'a>(hir: &'a Hir, e: &'a HirExpr, f: &mut dyn FnMut(Node<'a>)) {
+pub fn expr_in<'a>(hir: &'a Hir, e: &'a HirExpr, cl: bool, f: &mut dyn FnMut(Node<'a>)) {
     f(Node::Expr(e));
-    let mut x = |c: &'a HirExpr| expr(hir, c, f);
+    let mut x = |c: &'a HirExpr| expr_in(hir, c, cl, f);
     match &e.kind {
         HirExprKind::Int { .. }
         | HirExprKind::Float { .. }
@@ -77,28 +78,28 @@ pub(super) fn expr<'a>(hir: &'a Hir, e: &'a HirExpr, f: &mut dyn FnMut(Node<'a>)
             }
         }
         HirExprKind::If { cond, then, els } => {
-            expr(hir, cond, f);
-            block(hir, then, f);
+            expr_in(hir, cond, cl, f);
+            block_in(hir, then, cl, f);
             if let Some(c) = els {
-                expr(hir, c, f);
+                expr_in(hir, c, cl, f);
             }
         }
-        HirExprKind::Block(b) | HirExprKind::Loop { body: b } => block(hir, b, f),
+        HirExprKind::Block(b) | HirExprKind::Loop { body: b } => block_in(hir, b, cl, f),
         HirExprKind::While { cond, body } => {
-            expr(hir, cond, f);
-            block(hir, body, f);
+            expr_in(hir, cond, cl, f);
+            block_in(hir, body, cl, f);
         }
         HirExprKind::For { iter, body, .. } => {
-            expr(hir, iter, f);
-            block(hir, body, f);
+            expr_in(hir, iter, cl, f);
+            block_in(hir, body, cl, f);
         }
         HirExprKind::Match { scrut, arms } => {
-            expr(hir, scrut, f);
+            expr_in(hir, scrut, cl, f);
             for a in arms {
                 if let Some(g) = &a.guard {
-                    expr(hir, g, f);
+                    expr_in(hir, g, cl, f);
                 }
-                expr(hir, &a.body, f);
+                expr_in(hir, &a.body, cl, f);
             }
         }
         HirExprKind::Index { base, index } => {
@@ -120,12 +121,12 @@ pub(super) fn expr<'a>(hir: &'a Hir, e: &'a HirExpr, f: &mut dyn FnMut(Node<'a>)
         }
         HirExprKind::Comprehension { elem, clauses } => {
             for c in clauses {
-                expr(hir, &c.iter, f);
+                expr_in(hir, &c.iter, cl, f);
                 for k in &c.conds {
-                    expr(hir, k, f);
+                    expr_in(hir, k, cl, f);
                 }
             }
-            expr(hir, elem, f);
+            expr_in(hir, elem, cl, f);
         }
         HirExprKind::MapLit { entries, .. } => {
             for (k, v) in entries {
@@ -138,70 +139,74 @@ pub(super) fn expr<'a>(hir: &'a Hir, e: &'a HirExpr, f: &mut dyn FnMut(Node<'a>)
                 x(v);
             }
         }
-        HirExprKind::Closure(c) => expr(hir, &hir.closure(*c).body, f),
+        HirExprKind::Closure(c) => {
+            if cl {
+                expr_in(hir, &hir.closure(*c).body, cl, f)
+            }
+        }
     }
 }
 
-pub(super) fn block<'a>(hir: &'a Hir, b: &'a HirBlock, f: &mut dyn FnMut(Node<'a>)) {
+pub fn block_in<'a>(hir: &'a Hir, b: &'a HirBlock, cl: bool, f: &mut dyn FnMut(Node<'a>)) {
     for s in &b.stmts {
-        stmt(hir, s, f);
+        stmt_in(hir, s, cl, f);
     }
     if let Some(t) = &b.tail {
-        expr(hir, t, f);
+        expr_in(hir, t, cl, f);
     }
 }
 
-pub(super) fn stmt<'a>(hir: &'a Hir, s: &'a HirStmt, f: &mut dyn FnMut(Node<'a>)) {
+pub fn stmt_in<'a>(hir: &'a Hir, s: &'a HirStmt, cl: bool, f: &mut dyn FnMut(Node<'a>)) {
     match &s.kind {
         HirStmtKind::Assign { lhs, rhs, .. } => {
             for e in rhs {
-                expr(hir, e, f);
+                expr_in(hir, e, cl, f);
             }
             for p in lhs {
-                place(hir, p, f);
+                place_in(hir, p, cl, f);
             }
         }
         HirStmtKind::Compound { lhs, rhs, .. } => {
-            expr(hir, rhs, f);
-            place(hir, lhs, f);
+            expr_in(hir, rhs, cl, f);
+            place_in(hir, lhs, cl, f);
         }
         HirStmtKind::Read(items) => {
             for it in items {
-                place(hir, &it.place, f);
+                place_in(hir, &it.place, cl, f);
             }
         }
-        HirStmtKind::Expr(e) => expr(hir, e, f),
+        HirStmtKind::Expr(e) => expr_in(hir, e, cl, f),
         HirStmtKind::Testcases(t) => {
             let tc = &hir.testcases[t.index()];
             if let Some(c) = &tc.count {
-                expr(hir, c, f);
+                expr_in(hir, c, cl, f);
             }
         }
         HirStmtKind::Const(_) | HirStmtKind::Fn(_) => {}
     }
 }
 
-pub(super) fn place<'a>(hir: &'a Hir, p: &'a HirPlace, f: &mut dyn FnMut(Node<'a>)) {
+pub fn place_in<'a>(hir: &'a Hir, p: &'a HirPlace, cl: bool, f: &mut dyn FnMut(Node<'a>)) {
     f(Node::Place(p));
     match &p.kind {
         HirPlaceKind::Name { .. } | HirPlaceKind::Wild => {}
         HirPlaceKind::Index { base, index } => {
-            expr(hir, base, f);
-            expr(hir, index, f);
+            expr_in(hir, base, cl, f);
+            expr_in(hir, index, cl, f);
         }
         HirPlaceKind::Field { base, .. } | HirPlaceKind::TupleIndex { base, .. } => {
-            expr(hir, base, f)
+            expr_in(hir, base, cl, f)
         }
         HirPlaceKind::Tuple(ps) => {
             for q in ps {
-                place(hir, q, f);
+                place_in(hir, q, cl, f);
             }
         }
     }
 }
 
 /// 式や左辺が直接名指すシンボル（`x`、`x = …` の `x`）。
-pub(super) fn named_sym(n: &Node) -> Option<SymbolId> {
+pub fn named_sym(n: &Node) -> Option<SymbolId> {
     match n {
         Node::Expr(e) => match e.kind {
             HirExprKind::Var(s) => Some(s),
@@ -212,4 +217,20 @@ pub(super) fn named_sym(n: &Node) -> Option<SymbolId> {
             _ => None,
         },
     }
+}
+
+pub fn expr<'a>(hir: &'a Hir, e: &'a HirExpr, f: &mut dyn FnMut(Node<'a>)) {
+    expr_in(hir, e, true, f)
+}
+
+pub fn block<'a>(hir: &'a Hir, b: &'a HirBlock, f: &mut dyn FnMut(Node<'a>)) {
+    block_in(hir, b, true, f)
+}
+
+pub fn stmt<'a>(hir: &'a Hir, s: &'a HirStmt, f: &mut dyn FnMut(Node<'a>)) {
+    stmt_in(hir, s, true, f)
+}
+
+pub fn place<'a>(hir: &'a Hir, p: &'a HirPlace, f: &mut dyn FnMut(Node<'a>)) {
+    place_in(hir, p, true, f)
 }

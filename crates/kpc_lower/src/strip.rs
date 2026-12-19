@@ -64,7 +64,15 @@ fn expr(e: &mut CExpr) {
     match e {
         CExpr::Lit(_) | CExpr::Var(_) | CExpr::Raw(_) => {}
         CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Member(a, _) => expr(a),
-        CExpr::Init { elems: args, .. } | CExpr::Construct { args, .. } => {
+        CExpr::Init { elems: args, .. }
+        | CExpr::Construct { args, .. }
+        | CExpr::ClosureNew { ptrs: args, .. } => {
+            for a in args {
+                expr(a);
+            }
+        }
+        CExpr::Invoke { callee, args } => {
+            expr(callee);
             for a in args {
                 expr(a);
             }

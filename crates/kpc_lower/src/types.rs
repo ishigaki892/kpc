@@ -61,6 +61,7 @@ impl Builder<'_> {
             }
             Ty::Struct(sid) => CType::Named(self.plan.struct_names[sid.index()].clone()),
             Ty::Enum(eid) => CType::Named(self.plan.enum_names[eid.index()].clone()),
+            Ty::Closure(c) => CType::Named(self.plan.closure_names[*c as usize].clone()),
             _ => ctype_basic(t),
         }
     }

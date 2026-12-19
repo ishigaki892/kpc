@@ -6,9 +6,11 @@
 
 pub mod build;
 mod calls;
+mod closures;
 mod coll;
 pub mod helpers;
 pub mod ir;
+pub mod lift;
 pub mod strip;
 mod structs;
 pub mod support;
@@ -45,15 +47,25 @@ pub fn lower(
         helper_names: BTreeSet::new(),
         pbds: false,
         prepared: Vec::new(),
+        consts: Vec::new(),
+        const_done: Default::default(),
+        const_init: Default::default(),
     };
     b.prepare_types();
     let mut funcs = Vec::new();
     for (i, inst) in typed.instances.iter().enumerate() {
-        if let InstanceKind::Fn(_) = inst.kind {
-            funcs.push(b.build_fn(kpc_sema::typed::InstanceId(i as u32)));
+        let id = kpc_sema::typed::InstanceId(i as u32);
+        match inst.kind {
+            InstanceKind::Fn(_) => funcs.extend(b.build_fn(id)),
+            InstanceKind::Testcases(_) => funcs.push(b.build_testcases(id)),
+            InstanceKind::Root(_) => {}
         }
     }
     let main = b.build_main(typed.root.expect("根のインスタンス"));
+    // クロージャは本体が別のクロージャを作りうるので、全部の関数の後で作る。
+    let closures: Vec<CClosure> = (0..typed.closures.len())
+        .map(|i| b.build_closure(i as u32))
+        .collect();
     let enums = hir
         .enums
         .iter()
@@ -82,13 +94,27 @@ pub fn lower(
     // 9 段目は定義順に置く（シンボルの番号の順）。
     let mut gs: Vec<_> = plan.globals.iter().collect();
     gs.sort_by_key(|(s, _)| **s);
-    let globals_ordered: Vec<CGlobal> = gs
+    let mut globals_ordered: Vec<CGlobal> = gs
         .into_iter()
         .map(|(s, n)| CGlobal {
             ty: b.cty(&typed.global_types[s]),
             name: n.clone(),
         })
         .collect();
+    // 最上位の memo fn の入れ物は常にグローバル（3.1 の A.3）。インスタンスの順。
+    let mut memos: Vec<_> = plan.memo_names.iter().collect();
+    memos.sort_by_key(|(m, _)| **m);
+    for (m, n) in memos {
+        if typed.instance(*m).parent.is_none() {
+            globals_ordered.push(CGlobal {
+                ty: b.memo_ty(*m),
+                name: n.clone(),
+            });
+        }
+    }
+    let mut consts = std::mem::take(&mut b.consts);
+    consts.sort_by_key(|(sp, c)| (sp.lo, c.name.clone()));
+    let consts: Vec<CConst> = consts.into_iter().map(|(_, c)| c).collect();
     let used = std::mem::take(&mut b.runtime);
     let helpers = std::mem::take(&mut b.helpers);
     let settings = CSettings {
@@ -104,10 +130,12 @@ pub fn lower(
         enums,
         structs,
         runtime: Vec::new(),
+        consts,
         globals: globals_ordered,
         helpers,
         pbds: b.pbds,
         funcs,
+        closures,
         main,
     };
     // 段階 C
@@ -199,5 +227,7 @@ fn has_unreachable(prog: &CppProgram) -> bool {
             _ => false,
         })
     }
-    prog.funcs.iter().any(|f| walk(&f.body)) || walk(&prog.main)
+    prog.funcs.iter().any(|f| walk(&f.body))
+        || prog.closures.iter().any(|c| walk(&c.op.body))
+        || walk(&prog.main)
 }

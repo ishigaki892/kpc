@@ -16,18 +16,7 @@ pub fn unsupported(hir: &Hir, typed: &TypedHir) -> Option<(Span, String)> {
         match inst.kind {
             InstanceKind::Root(RootKind::Top) => {}
             InstanceKind::Root(_) => {}
-            InstanceKind::Testcases(t) => {
-                found.push((hir.span(hir.testcases[t.index()].id), "testcases".into()))
-            }
-            InstanceKind::Fn(f) => {
-                let func = hir.func(f);
-                if func.parent.is_some() {
-                    found.push((func.name_span, "ネストした関数".into()));
-                }
-                if func.memo.is_some() {
-                    found.push((func.name_span, "memo fn".into()));
-                }
-            }
+            InstanceKind::Testcases(_) | InstanceKind::Fn(_) => {}
         }
     }
     if hir.gen_body.is_some() || hir.brute_body.is_some() {
@@ -64,6 +53,9 @@ pub fn unsupported(hir: &Hir, typed: &TypedHir) -> Option<(Span, String)> {
     for f in &hir.fns {
         w.block(&f.body);
     }
+    for tc in &hir.testcases {
+        w.block(&tc.body);
+    }
     found.extend(w.found);
     found
         .into_iter()
@@ -85,7 +77,7 @@ fn ty_ok(t: &Ty) -> bool {
         Ty::Tuple(ts) => ts.iter().all(ty_ok),
         Ty::Vec(e) => ty_ok(e),
         Ty::Coll(_, ts) => ts.iter().all(ty_ok),
-        Ty::Struct(_) | Ty::Enum(_) => true,
+        Ty::Struct(_) | Ty::Enum(_) | Ty::Closure(_) => true,
         _ => false,
     }
 }
@@ -187,7 +179,13 @@ impl Walker<'_> {
             }
             HirExprKind::Call { callee, args } => {
                 let ok = match callee {
-                    Callee::User(_) | Callee::TypeConv(_) | Callee::Struct(_) => true,
+                    Callee::User(_) | Callee::TypeConv(_) | Callee::Struct(_) | Callee::Var(_) => {
+                        true
+                    }
+                    Callee::Expr(x) => {
+                        self.expr(x);
+                        true
+                    }
                     Callee::Builtin(b) => !matches!(
                         b,
                         Builtin::Dbg
@@ -299,7 +297,8 @@ impl Walker<'_> {
                 }
             }
             HirExprKind::Field { base, .. } => self.expr(base),
-            HirExprKind::Variant { .. } => {}
+            HirExprKind::Variant { .. } | HirExprKind::MemoClear(_) => {}
+            HirExprKind::Closure(c) => self.expr(&self.hir.closure(*c).body),
             HirExprKind::Match { scrut, arms } => {
                 self.expr(scrut);
                 for a in arms {

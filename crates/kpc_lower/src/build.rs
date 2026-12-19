@@ -70,6 +70,16 @@ pub struct Plan {
     pub struct_names: Vec<String>,
     /// EnumId → C++ の列挙型名。
     pub enum_names: Vec<String>,
+    /// キャプチャの計画（7.1・7.2）。
+    pub lift: crate::lift::Lift,
+    /// どれかの本体がキャプチャする変数（巻き上げの候補）。
+    pub captured: HashSet<SymbolId>,
+    /// 型付きのクロージャの表の番号 → 構造体の名前（`kp_clos_<n>`）。
+    pub closure_names: Vec<String>,
+    /// memo fn のインスタンス → 入れ物の名前（`kp_memo_<インスタンスの名前>`）。
+    pub memo_names: HashMap<InstanceId, String>,
+    /// 定数のシンボル → C++ の名前（7.5）。
+    pub const_names: HashMap<SymbolId, String>,
 }
 
 pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
@@ -99,10 +109,17 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
         .iter()
         .map(|en| take(user_name(interner.resolve(en.name)), &mut top_names))
         .collect();
-    let mut inst_names = Vec::new();
+    let mut inst_names: Vec<Option<String>> = Vec::new();
     for inst in &typed.instances {
         match inst.kind {
-            InstanceKind::Root(_) | InstanceKind::Testcases(_) => inst_names.push(None),
+            InstanceKind::Root(_) => inst_names.push(None),
+            InstanceKind::Testcases(t) => {
+                // `testcases` の本体は `kp_testcases_<n>`（7.4）。
+                inst_names.push(Some(take(
+                    format!("kp_testcases_{}", t.index() + 1),
+                    &mut top_names,
+                )));
+            }
             InstanceKind::Fn(f) => {
                 let func = hir.func(f);
                 // メソッドと演算子は `u_P__名前`・`u_P__op_add`（5.3）。
@@ -118,7 +135,13 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
                         };
                         format!("u_{owner}__{m}")
                     }
-                    None => user_name(interner.resolve(func.name)),
+                    // ネストした関数は親の C++ の名前 + `__` + 関数名（5.3）。
+                    None => match inst.parent.and_then(|p| inst_names[p.index()].clone()) {
+                        Some(parent) if func.parent.is_some() => {
+                            format!("{parent}__{}", interner.resolve(func.name))
+                        }
+                        _ => user_name(interner.resolve(func.name)),
+                    },
                 };
                 for k in &inst.key {
                     base.push('_');
@@ -131,6 +154,11 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
             }
         }
     }
+    let mut const_names = HashMap::new();
+    for c in &hir.consts {
+        let base = user_name(interner.resolve(c.name));
+        const_names.insert(c.sym, take(base, &mut top_names));
+    }
     let mut globals = HashMap::new();
     let mut gsyms: Vec<SymbolId> = typed.global_types.keys().copied().collect();
     gsyms.sort();
@@ -140,12 +168,34 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
             globals.insert(s, take(base, &mut top_names));
         }
     }
+    let closure_names: Vec<String> = (0..typed.closures.len())
+        .map(|i| take(format!("kp_clos_{}", i + 1), &mut top_names))
+        .collect();
+    let mut memo_names = HashMap::new();
+    for (i, inst) in typed.instances.iter().enumerate() {
+        if let InstanceKind::Fn(f) = inst.kind
+            && hir.func(f).memo.is_some()
+            && let Some(n) = &inst_names[i]
+        {
+            memo_names.insert(
+                InstanceId(i as u32),
+                take(format!("kp_memo_{n}"), &mut top_names),
+            );
+        }
+    }
+    let lift = crate::lift::analyze(hir, typed);
+    let captured = lift.caps.values().flatten().copied().collect();
     Plan {
         inst_names,
         globals,
         top_names,
         struct_names,
         enum_names,
+        lift,
+        captured,
+        closure_names,
+        memo_names,
+        const_names,
     }
 }
 
@@ -165,6 +215,10 @@ pub struct Builder<'a> {
     pub pbds: bool,
     /// 下げる前の確かめで見た構造体（再帰を止める）。
     pub prepared: Vec<Ty>,
+    /// 定数（9 段目）と、初期化付きで出した定数の名前。
+    pub consts: Vec<(Span, CConst)>,
+    pub const_done: HashSet<SymbolId>,
+    pub const_init: HashSet<String>,
 }
 
 /// 下げた式の値（6.1）。
@@ -202,6 +256,32 @@ pub(crate) struct FnCx {
     pub depth: usize,
     /// `for mut x in seen`（`[bool]`）の `x`：C++ では `char&` なので読むときに `(bool)` を挟む。
     pub bool_refs: HashSet<SymbolId>,
+    /// クロージャの本体の中のキャプチャ：ポインタのメンバーなので `(*u_k)` で参照する（7.1）。
+    pub derefs: HashSet<SymbolId>,
+    /// ブロックの先頭へ巻き上げた変数：最初の代入を宣言でなく代入にする（7.2）。
+    pub hoisted: HashSet<SymbolId>,
+    /// memo の入れ物をポインタのメンバーで持つ（クロージャの本体）。
+    pub memo_derefs: HashSet<InstanceId>,
+    /// 巻き上げた memo の入れ物（定義の位置では空にし直すだけ）。
+    pub hoisted_memo: HashSet<FnId>,
+}
+
+impl FnCx {
+    pub(crate) fn new(inst: InstanceId, names: HashMap<SymbolId, String>) -> FnCx {
+        FnCx {
+            inst,
+            names,
+            temp: 0,
+            label: 0,
+            loops: Vec::new(),
+            depth: 0,
+            bool_refs: HashSet::new(),
+            derefs: HashSet::new(),
+            hoisted: HashSet::new(),
+            memo_derefs: HashSet::new(),
+            hoisted_memo: HashSet::new(),
+        }
+    }
 }
 
 impl<'a> Builder<'a> {
@@ -218,7 +298,12 @@ impl<'a> Builder<'a> {
     }
 
     /// C++ の関数の中のローカルの名前を付ける（5.2）。
-    fn local_names(&self, owner: Owner) -> HashMap<SymbolId, String> {
+    /// C++ の関数の中の名前（5.2）。`extra` はキャプチャ（引数かメンバーで受ける外の変数）。
+    pub(crate) fn local_names(
+        &self,
+        owner: Owner,
+        extra: &[SymbolId],
+    ) -> HashMap<SymbolId, String> {
         let mut syms: Vec<SymbolId> = (0..self.hir.symbols.len() as u32)
             .map(SymbolId)
             .filter(|s| {
@@ -230,6 +315,7 @@ impl<'a> Builder<'a> {
                     )
             })
             .collect();
+        syms.extend(extra.iter().copied());
         syms.sort_by_key(|s| (self.hir.sym(*s).decl.lo, *s));
         let mut count: HashMap<String, u32> = HashMap::new();
         for s in &syms {
@@ -259,7 +345,32 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn sym_ty(&self, cx: &FnCx, s: SymbolId) -> Ty {
-        self.typed.sym_ty(cx.inst, s).clone()
+        self.sym_ty_in(cx.inst, s)
+    }
+
+    /// シンボルの型。キャプチャした変数は持ち主のインスタンス（親をたどる）で引く。
+    pub(crate) fn sym_ty_in(&self, inst: InstanceId, s: SymbolId) -> Ty {
+        let mut i = Some(inst);
+        while let Some(k) = i {
+            if let Some(t) = self.typed.sym_types.get(&(k, s)) {
+                return t.clone();
+            }
+            i = self.typed.instance(k).parent;
+        }
+        if let Some(t) = self.typed.global_types.get(&s) {
+            return t.clone();
+        }
+        panic!("変換器のバグ: 型の無いシンボル {s:?}")
+    }
+
+    /// 変数を参照する式（クロージャの中のキャプチャは `(*u_k)`）。
+    pub(crate) fn var_expr(&self, cx: &FnCx, s: SymbolId) -> CExpr {
+        let v = CExpr::Var(self.var_name(cx, s));
+        if cx.derefs.contains(&s) {
+            CExpr::Unary("*", Box::new(v))
+        } else {
+            v
+        }
     }
 
     pub(crate) fn ty(&self, cx: &FnCx, id: NodeId) -> Ty {
@@ -268,6 +379,9 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn var_name(&self, cx: &FnCx, s: SymbolId) -> String {
         if let Some(n) = self.plan.globals.get(&s) {
+            return n.clone();
+        }
+        if let Some(n) = self.plan.const_names.get(&s) {
             return n.clone();
         }
         cx.names
@@ -285,22 +399,16 @@ impl<'a> Builder<'a> {
     // 関数と main
     // ================================================================
 
-    pub fn build_fn(&mut self, inst: InstanceId) -> CFunc {
-        let i = self.typed.instance(inst);
+    /// 利用者の関数のインスタンス（memo fn なら外側と本体の 2 つ）。
+    pub fn build_fn(&mut self, inst: InstanceId) -> Vec<CFunc> {
+        let i = self.typed.instance(inst).clone();
         let InstanceKind::Fn(fid) = i.kind else {
             unreachable!()
         };
         let f = self.hir.func(fid);
-        let mut cx = FnCx {
-            inst,
-            names: self.local_names(Owner::Fn(fid)),
-            temp: 0,
-            label: 0,
-            loops: Vec::new(),
-            depth: 0,
-            bool_refs: HashSet::new(),
-        };
-        let params = f
+        let caps: Vec<SymbolId> = self.plan.lift.caps(Owner::Fn(fid)).to_vec();
+        let mut cx = FnCx::new(inst, self.local_names(Owner::Fn(fid), &caps));
+        let mut params: Vec<CParam> = f
             .params
             .iter()
             .zip(&i.params)
@@ -314,49 +422,35 @@ impl<'a> Builder<'a> {
                 name: cx.names[&p.sym].clone(),
             })
             .collect();
-        let ret_ty = i.ret.clone();
-        let mut body = Vec::new();
-        self.stmts(&mut cx, &f.body.stmts, &mut body);
-        match &f.body.tail {
-            Some(t) => {
-                body.push(CStmt::Line(self.span(t.id)));
-                let l = self.expr(&mut cx, t);
-                body.extend(l.pre);
-                match l.val {
-                    Val::Expr(e) if ret_ty != Ty::Unit => body.push(CStmt::Return(Some(e))),
-                    Val::Expr(e) => self.discard(e, &mut body),
-                    Val::Unit => {}
-                    Val::Never => {}
-                }
-                if ret_ty != Ty::Unit && matches!(self.ty(&cx, t.id), Ty::Never) {
-                    body.push(CStmt::Unreachable(self.pos(self.span(f.body.id))));
-                }
-            }
-            None => {
-                if ret_ty != Ty::Unit {
-                    body.push(CStmt::Unreachable(self.pos(self.span(f.body.id))));
-                }
-            }
+        if f.parent.is_some() {
+            let names = cx.names.clone();
+            params.extend(self.capture_params(inst, fid, &names));
         }
-        CFunc {
-            name: self.plan.inst_names[inst.index()].clone().unwrap(),
-            ret: self.cty(&ret_ty),
+        let body = self.fn_body_block(&mut cx, &f.body, &i.ret);
+        let name = self.plan.inst_names[inst.index()].clone().unwrap();
+        let span = self.span(f.id);
+        if f.memo.is_some() {
+            let outer = self.memo_outer(inst, params.clone(), span);
+            let inner = CFunc {
+                name: format!("{name}__body"),
+                ret: self.cty(&i.ret),
+                params,
+                body,
+                span,
+            };
+            return vec![outer, inner];
+        }
+        vec![CFunc {
+            name,
+            ret: self.cty(&i.ret),
             params,
             body,
-            span: self.span(f.id),
-        }
+            span,
+        }]
     }
 
     pub fn build_main(&mut self, root: InstanceId) -> Vec<CStmt> {
-        let mut cx = FnCx {
-            inst: root,
-            names: self.local_names(Owner::Top),
-            temp: 0,
-            label: 0,
-            loops: Vec::new(),
-            depth: 0,
-            bool_refs: HashSet::new(),
-        };
+        let mut cx = FnCx::new(root, self.local_names(Owner::Top, &[]));
         let mut out = Vec::new();
         self.stmts(&mut cx, &self.hir.top, &mut out);
         // 利用者の `fn main` があれば最後に呼ぶ（C++出力 7.5）。
@@ -379,9 +473,83 @@ impl<'a> Builder<'a> {
     // ================================================================
 
     pub(crate) fn stmts(&mut self, cx: &mut FnCx, ss: &[HirStmt], out: &mut Vec<CStmt>) {
+        self.hoist(cx, ss, out);
         for s in ss {
             out.push(CStmt::Line(self.span(s.id)));
             self.stmt(cx, s, out);
+        }
+    }
+
+    /// 定数の定義（7.5）。整数は `constexpr`、リテラルと初期化付きの定数だけでできた値は
+    /// 初期化付きの `const`、それ以外は既定値で宣言してここで代入する。
+    fn const_def(&mut self, cx: &mut FnCx, c: ConstId, out: &mut Vec<CStmt>) {
+        let k = &self.hir.consts[c.index()];
+        if !self.const_done.insert(k.sym) {
+            return;
+        }
+        let name = self.plan.const_names[&k.sym].clone();
+        let ty = self.sym_ty(cx, k.sym);
+        let span = self.hir.sym(k.sym).decl;
+        if let (Some(v), Ty::Int | Ty::I128) = (k.int_value, &ty) {
+            let init = self.int_lit(v.unsigned_abs(), v < 0, &ty);
+            self.const_init.insert(name.clone());
+            self.consts.push((
+                span,
+                CConst {
+                    ty: self.cty(&ty),
+                    name,
+                    init: Some(init),
+                    constexpr: true,
+                },
+            ));
+            return;
+        }
+        let l = self.expr(cx, &k.value);
+        let ct = self.cty(&ty);
+        match l.val {
+            Val::Expr(v) if l.pre.is_empty() && init_const_ty(&ty) && self.foldable(&v) => {
+                self.const_init.insert(name.clone());
+                self.consts.push((
+                    span,
+                    CConst {
+                        ty: ct,
+                        name,
+                        init: Some(v),
+                        constexpr: false,
+                    },
+                ));
+            }
+            val => {
+                self.consts.push((
+                    span,
+                    CConst {
+                        ty: ct,
+                        name: name.clone(),
+                        init: None,
+                        constexpr: false,
+                    },
+                ));
+                out.extend(l.pre);
+                if let Val::Expr(v) = val {
+                    out.push(CStmt::Expr(CExpr::Binary(
+                        "=",
+                        Box::new(CExpr::Var(name)),
+                        Box::new(v),
+                    )));
+                }
+            }
+        }
+    }
+
+    /// 9 段目で初期化できる式か（リテラル・初期化付きの定数と、検査の要らない演算だけ）。
+    fn foldable(&self, e: &CExpr) -> bool {
+        match e {
+            CExpr::Lit(_) | CExpr::Raw(_) => true,
+            CExpr::Var(n) => self.const_init.contains(n),
+            CExpr::Unary(_, x) | CExpr::Cast(_, x) => self.foldable(x),
+            CExpr::Binary(_, a, b) => self.foldable(a) && self.foldable(b),
+            CExpr::Init { elems, .. } => elems.iter().all(|x| self.foldable(x)),
+            _ => false,
         }
     }
 
@@ -456,8 +624,9 @@ impl<'a> Builder<'a> {
                     self.assign(cx, &it.place, v, out);
                 }
             }
-            HirStmtKind::Const(_) | HirStmtKind::Fn(_) => {}
-            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
+            HirStmtKind::Const(c) => self.const_def(cx, *c, out),
+            HirStmtKind::Fn(f) => self.fn_def(cx, *f, out),
+            HirStmtKind::Testcases(t) => self.testcases_stmt(cx, *t, out),
         }
     }
 
@@ -467,7 +636,7 @@ impl<'a> Builder<'a> {
             HirPlaceKind::Name { sym, decl } => {
                 let name = self.var_name(cx, *sym);
                 let is_global = self.plan.globals.contains_key(sym);
-                if *decl && !is_global {
+                if *decl && !is_global && !cx.hoisted.contains(sym) {
                     let ty = self.cty(&self.sym_ty(cx, *sym));
                     out.push(CStmt::Decl {
                         ty,
@@ -478,7 +647,7 @@ impl<'a> Builder<'a> {
                 } else {
                     out.push(CStmt::Expr(CExpr::Binary(
                         "=",
-                        Box::new(CExpr::Var(name)),
+                        Box::new(self.var_expr(cx, *sym)),
                         Box::new(v),
                     )));
                 }
@@ -805,9 +974,10 @@ impl<'a> Builder<'a> {
             CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Get(a, _) | CExpr::Member(a, _) => {
                 self.is_stable(a, cx)
             }
-            CExpr::Init { elems: xs, .. } | CExpr::Construct { args: xs, .. } => {
-                xs.iter().all(|x| self.is_stable(x, cx))
-            }
+            CExpr::Init { elems: xs, .. }
+            | CExpr::Construct { args: xs, .. }
+            | CExpr::ClosureNew { ptrs: xs, .. } => xs.iter().all(|x| self.is_stable(x, cx)),
+            CExpr::Invoke { .. } => false,
             CExpr::Binary(_, a, b) | CExpr::Index(a, b) => {
                 self.is_stable(a, cx) && self.is_stable(b, cx)
             }
@@ -982,7 +1152,7 @@ impl<'a> Builder<'a> {
             HirExprKind::Bool(b) => Self::val(CExpr::Lit(CLit::Bool(*b))),
             HirExprKind::Str(s) => Self::val(CExpr::Lit(CLit::Str(self.strs.get(*s).to_vec()))),
             HirExprKind::Var(s) => {
-                let v = CExpr::Var(self.var_name(cx, *s));
+                let v = self.var_expr(cx, *s);
                 Self::val(if cx.bool_refs.contains(s) {
                     CExpr::Cast(CType::Bool, Box::new(v))
                 } else {
@@ -1227,6 +1397,8 @@ impl<'a> Builder<'a> {
             HirExprKind::Field { base, name, .. } => self.field(cx, base, *name),
             HirExprKind::Variant { enum_id, index } => Self::val(self.variant(*enum_id, *index)),
             HirExprKind::Match { scrut, arms } => self.match_expr(cx, e, scrut, arms),
+            HirExprKind::Closure(c) => self.closure_new(cx, e, *c),
+            HirExprKind::MemoClear(_) => self.memo_clear(cx, e),
             HirExprKind::Continue { target } => {
                 let s = self.jump(cx, *target, false);
                 Lowered {
@@ -1713,6 +1885,14 @@ impl<'a> Builder<'a> {
                 self.user_call(cx, e, target, None, args)
             }
             Callee::Struct(sid) => self.struct_new(cx, *sid, args),
+            Callee::Var(s) => {
+                let f = Self::val(self.var_expr(cx, *s));
+                self.closure_call(cx, e, f, args)
+            }
+            Callee::Expr(x) => {
+                let f = self.expr(cx, x);
+                self.closure_call(cx, e, f, args)
+            }
             _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
@@ -2091,6 +2271,15 @@ impl<'a> Builder<'a> {
         self.for_each(cx, Some(id), pat, iter, out, &mut |b, cx| {
             b.block_stmts(cx, body)
         });
+    }
+}
+
+/// 初期化付きの `const` にできる型（7.5）：浮動小数点・modint・bool・char・str とそのタプル。
+fn init_const_ty(t: &Ty) -> bool {
+    match t {
+        Ty::Float | Ty::F80 | Ty::Mint(_) | Ty::Bool | Ty::Char | Ty::Str => true,
+        Ty::Tuple(ts) => ts.iter().all(init_const_ty),
+        _ => false,
     }
 }
 

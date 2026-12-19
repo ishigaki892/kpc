@@ -8,7 +8,7 @@
 mod program;
 mod scope;
 mod types;
-mod visit;
+use crate::visit;
 
 use crate::hir::*;
 use crate::ty::{CollTy, Ty};

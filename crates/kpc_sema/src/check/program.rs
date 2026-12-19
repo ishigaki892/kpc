@@ -2,11 +2,11 @@
 //! クロージャ、コレクションのキーの型、gen / brute から届く最上位の変数、`fn main`）。
 
 use super::types::{CmpProblem, HashProblem, Judge, capturing_closures, hir_ty, memo_key};
-use super::visit::{self, Node};
 use super::{Checker, codes};
 use crate::hir::*;
 use crate::ty::{CollTy, Ty};
 use crate::typed::{CallTarget, InstanceKind};
+use crate::visit::{self, Node};
 use kpc_base::{Diagnostic, Span};
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -10,6 +10,7 @@ pub mod infer;
 pub mod resolve;
 pub mod ty;
 pub mod typed;
+pub mod visit;
 
 pub use dump::dump_types;
 pub use hir::Hir;
