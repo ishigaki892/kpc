@@ -1,0 +1,10 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: sx
+---
+(read (N int) (M int) (edges (array (tuple int1 int1) M)))
+(assign g (call adj N edges undirected))
+(assign seen (repeat false N))
+(fn dfs (v) (block (assign (index-place seen v) true) :tail (for u (index g v) (block :tail (if (not (index seen u)) (block :tail (call dfs u)))))))
+(expr (call dfs 0))
+(expr (call print (call yesno (call all seen))))

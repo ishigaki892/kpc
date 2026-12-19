@@ -1,0 +1,9 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: sx
+---
+(read (N int) (W int) (items (array (tuple int int) N)))
+(assign dp (repeat (neg INF) (+ W 1)))
+(assign (index-place dp 0) 0)
+(expr (for (tuple-pat w v) items (block :tail (for j (method (paren (range-incl w W)) rev) (block (compound max (index-place dp j) (+ (index dp (- j w)) v)))))))
+(expr (call print (call max dp)))

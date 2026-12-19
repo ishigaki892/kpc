@@ -1,0 +1,11 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: sx
+---
+(read (H int) (W int) (grid (array str H)))
+(assign (tuple-place si sj) (index (comp (tuple i j) (for i (range 0 H)) (for j (range 0 W) (if (== (index (index grid i) j) (char 83))))) 0))
+(assign dist (repeat (repeat (neg 1) W) H))
+(assign (index-place (index dist si) sj) 0)
+(assign q (coll deque (tuple si sj)))
+(expr (while q (block (assign (tuple-place i j) (method q pop_front)) :tail (for (tuple-pat di dj) (array (tuple 0 1) (tuple 1 0) (tuple 0 (neg 1)) (tuple (neg 1) 0)) (block (assign (ni nj) ((+ i di) (+ j dj))) (expr (if (|| (|| (not (paren (&& (chain 0 <= ni < H) (chain 0 <= nj < W)))) (== (index (index grid ni) nj) (char 35))) (!= (index (index dist ni) nj) (neg 1))) (block :tail (continue)))) (assign (index-place (index dist ni) nj) (+ (index (index dist i) j) 1)) :tail (method q push_back (tuple ni nj)))))))
+(expr (call print dist))

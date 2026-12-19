@@ -1,0 +1,17 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: printed
+---
+read N: int, M: int, edges: [(int1, int1); M]
+g = adj(N, edges, undirected)
+seen = [false; N]
+fn dfs(v) {
+    seen[v] = true
+    for u in g[v] {
+        if !seen[u] {
+            dfs(u)
+        }
+    }
+}
+dfs(0)
+print(yesno(all(seen)))

@@ -1,0 +1,8 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: sx
+---
+(read (N int) (K int) (A (array int N)))
+(expr (method A sort))
+(assign pages (/^ N K))
+(expr (call print pages (- (index A (from-end 1)) (index A 0))))

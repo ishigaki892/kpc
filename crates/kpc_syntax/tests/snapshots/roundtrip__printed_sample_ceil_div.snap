@@ -1,0 +1,8 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: printed
+---
+read N: int, K: int, A: [int; N]
+A.sort()
+pages = N /^ K
+print(pages, A[^1] - A[0])

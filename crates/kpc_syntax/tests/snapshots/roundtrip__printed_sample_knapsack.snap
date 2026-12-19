@@ -1,0 +1,13 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: printed
+---
+read N: int, W: int, items: [(int, int); N]
+dp = [-INF; W + 1]
+dp[0] = 0
+for (w, v) in items {
+    for j in (w..=W).rev() {
+        dp[j] >?= dp[j - w] + v
+    }
+}
+print(max(dp))

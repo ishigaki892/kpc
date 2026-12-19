@@ -1,0 +1,21 @@
+---
+source: crates/kpc_syntax/tests/roundtrip.rs
+expression: printed
+---
+read H: int, W: int, grid: [str; H]
+(si, sj) = [(i, j) for i in 0..H for j in 0..W if grid[i][j] == 'S'][0]
+dist = [[-1; W]; H]
+dist[si][sj] = 0
+q = deque[(si, sj)]
+while q {
+    (i, j) = q.pop_front()
+    for (di, dj) in [(0, 1), (1, 0), (0, -1), (-1, 0)] {
+        ni, nj = i + di, j + dj
+        if !(0 <= ni < H && 0 <= nj < W) || grid[ni][nj] == '#' || dist[ni][nj] != -1 {
+            continue
+        }
+        dist[ni][nj] = dist[i][j] + 1
+        q.push_back((ni, nj))
+    }
+}
+print(dist)
