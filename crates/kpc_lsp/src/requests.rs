@@ -2,7 +2,7 @@
 
 use crate::analysis::Snapshot;
 use crate::shift::View;
-use crate::{nav, syntax};
+use crate::{complete, nav, syntax};
 use lsp_types as lt;
 use serde_json::Value;
 
@@ -32,6 +32,10 @@ pub fn capabilities(caps: &mut lt::ServerCapabilities) {
     caps.folding_range_provider = Some(lt::FoldingRangeProviderCapability::Simple(true));
     caps.selection_range_provider = Some(lt::SelectionRangeProviderCapability::Simple(true));
     caps.hover_provider = Some(lt::HoverProviderCapability::Simple(true));
+    caps.completion_provider = Some(lt::CompletionOptions {
+        trigger_characters: Some(vec![".".into(), ":".into(), "@".into()]),
+        ..Default::default()
+    });
     caps.definition_provider = Some(lt::OneOf::Left(true));
     caps.type_definition_provider = Some(lt::TypeDefinitionProviderCapability::Simple(true));
     caps.references_provider = Some(lt::OneOf::Left(true));
@@ -55,6 +59,7 @@ pub fn known(method: &str) -> bool {
             | "textDocument/selectionRange"
             | "textDocument/semanticTokens/full"
             | "textDocument/hover"
+            | "textDocument/completion"
             | "textDocument/definition"
             | "textDocument/typeDefinition"
             | "textDocument/references"
@@ -128,6 +133,10 @@ pub fn answer(
             json(syntax::semantic_tokens(snap, caps.multiline_tokens, &|s| {
                 views.names.as_ref().and_then(|v| nav::name_kind_in(v, s))
             }))
+        }
+        "textDocument/completion" => {
+            let p: lt::CompletionParams = parse(params)?;
+            json(complete::complete(views, p.text_document_position.position))
         }
         "textDocument/hover" => {
             let p: lt::HoverParams = parse(params)?;

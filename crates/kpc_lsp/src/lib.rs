@@ -5,6 +5,7 @@
 
 pub mod analysis;
 pub mod builtin_docs;
+pub mod complete;
 pub mod index;
 pub mod line_index;
 pub mod nav;

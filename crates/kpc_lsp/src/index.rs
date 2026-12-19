@@ -81,6 +81,8 @@ pub struct Index {
     pub defs: BTreeMap<Target, Span>,
     /// メソッドの名前の位置（`Span.lo`）→ 受け手の式（本体の番号と NodeId）。
     pub method_recv: HashMap<u32, (u32, NodeId)>,
+    /// フィールドの名前の位置（`Span.lo`）→ 受け手の式（本体の番号と NodeId）。
+    pub field_base: HashMap<u32, (u32, NodeId)>,
     /// どの段階まで通った版から作ったか。
     pub reached: Reached,
 }
@@ -293,6 +295,7 @@ struct Builder<'a> {
     /// 値が入る式（`ref` の実引数・書き換えるメソッドの受け手）。
     written: HashSet<NodeId>,
     method_recv: HashMap<u32, (u32, NodeId)>,
+    field_base: HashMap<u32, (u32, NodeId)>,
 }
 
 impl<'a> Builder<'a> {
@@ -440,6 +443,7 @@ impl<'a> Builder<'a> {
                         name,
                         name_span,
                     } => {
+                        self.field_base.insert(name_span.lo, (body, base.id));
                         let ts = self.field_targets(body, base.id, *name);
                         self.push_many(*name_span, ts, Role::Write);
                     }
@@ -600,6 +604,7 @@ impl<'a> Builder<'a> {
                 name,
                 name_span,
             } => {
+                self.field_base.insert(name_span.lo, (body, base.id));
                 let ts = self.field_targets(body, base.id, *name);
                 self.push_many(*name_span, ts, Role::Read);
             }
@@ -840,6 +845,7 @@ pub fn build(snap: &Snapshot) -> Option<Index> {
         bodies: Vec::new(),
         written: HashSet::new(),
         method_recv: HashMap::new(),
+        field_base: HashMap::new(),
     };
     // 定義：シンボル・フィールド・列挙子
     for (i, s) in hir.symbols.iter().enumerate() {
@@ -1011,6 +1017,7 @@ pub fn build(snap: &Snapshot) -> Option<Index> {
     Some(Index {
         defs,
         method_recv: b.method_recv,
+        field_base: b.field_base,
         occs,
         nodes,
         bodies: b.bodies,

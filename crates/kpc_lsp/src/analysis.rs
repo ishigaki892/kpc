@@ -26,10 +26,20 @@ impl Snapshot {
 
 /// `kpc build` と同じ順で段階を通す（止める地点も同じ）。
 pub fn analyze(text: &[u8], version: i32, enc: Encoding) -> Snapshot {
+    analyze_probe(text, version, enc, None).0
+}
+
+/// 探り付きの解析（補完。LSP 7.9・8 章）。`probe` の位置の識別子で見えていた名前も返す。
+pub fn analyze_probe(
+    text: &[u8],
+    version: i32,
+    enc: Encoding,
+    probe: Option<u32>,
+) -> (Snapshot, Option<Vec<kpc_sema::resolve::Visible>>) {
     let mut interner = kpc_syntax::new_interner();
     let mut strs = StrTable::new();
     let mut sink = DiagnosticSink::new();
-    let front = kpc_sema::front(text, &mut interner, &mut strs, &mut sink);
+    let (front, visible) = kpc_sema::front_probe(text, &mut interner, &mut strs, &mut sink, probe);
     let mut snap = Snapshot {
         version,
         index: LineIndex::new(text, enc),
@@ -40,7 +50,7 @@ pub fn analyze(text: &[u8], version: i32, enc: Encoding) -> Snapshot {
         names: None,
     };
     snap.names = crate::index::build(&snap);
-    snap
+    (snap, visible)
 }
 
 /// 呼ばれない関数の警告（エディタで薄く見せる）。

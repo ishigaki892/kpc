@@ -20,6 +20,29 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub struct ResolveResult {
     pub hir: Hir,
+    /// 探り（LSP 8 章）：位置を渡したとき、その位置の識別子を解決する時点で見えていた名前。
+    pub probe: Option<Vec<Visible>>,
+}
+
+/// 探りで記録した、見えている名前 1 つ。
+#[derive(Clone, PartialEq, Debug)]
+pub struct Visible {
+    /// 綴り（組み込みの名前は本文に無ければ識別子の表に無いので、文字列で持つ）。
+    pub name: String,
+    pub what: VisibleKind,
+    /// 0：今の本体のスコープ、1：外側の本体のスコープ、2：最上位、3：プレリュード（組み込み）。
+    pub group: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum VisibleKind {
+    Var(SymbolId),
+    Fn(FnId),
+    Struct(StructId),
+    Enum(EnumId),
+    Const(ConstId),
+    Builtin(Builtin),
+    BuiltinConst(BuiltinConst),
 }
 
 /// 名前解決のエラー（docs/errors.md の R の表）。
@@ -55,7 +78,21 @@ pub fn resolve(
     strs: &StrTable,
     sink: &mut DiagnosticSink,
 ) -> ResolveResult {
+    resolve_probe(ast, interner, strs, sink, None)
+}
+
+/// 探り付きの名前解決（LSP 8 章）。`probe` の位置を含む識別子を解決するときに、そこで見える名前を
+/// 内側のスコープから順に記録する。結果の HIR と診断は `resolve` と同じ。
+pub fn resolve_probe(
+    ast: &Ast,
+    interner: &Interner,
+    strs: &StrTable,
+    sink: &mut DiagnosticSink,
+    probe: Option<u32>,
+) -> ResolveResult {
     let mut r = Resolver {
+        probe,
+        probed: None,
         ast,
         interner,
         strs,
@@ -138,6 +175,7 @@ pub fn resolve(
             spans: r.spans,
             ids: r.ids,
         },
+        probe: r.probed,
     }
 }
 
@@ -249,6 +287,9 @@ struct Resolver<'a> {
     memo_sizes: BTreeMap<FnId, Vec<HirExpr>>,
     /// ConstId → シンボル。
     const_syms: Vec<SymbolId>,
+    /// 探りの位置と、記録した見えている名前。
+    probe: Option<u32>,
+    probed: Option<Vec<Visible>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -377,6 +418,76 @@ impl<'a> Resolver<'a> {
             }
         }
         None
+    }
+
+    /// 探り（LSP 8 章）：識別子 `n` が探りの位置を含めば、見えている名前を内側から記録する。
+    /// 内側の名前が外側の同じ綴りを隠すので、綴りごとに最初の 1 つだけを残す。
+    fn probe_name(&mut self, n: &ast::Ident) {
+        let Some(pos) = self.probe else { return };
+        let sp = self.span(n.id);
+        if self.probed.is_some() || pos < sp.lo || pos > sp.hi {
+            return;
+        }
+        let mut out: Vec<Visible> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut push = |out: &mut Vec<Visible>, name: &str, what: VisibleKind, group: u8| {
+            if seen.insert(name.to_string()) {
+                out.push(Visible {
+                    name: name.to_string(),
+                    what,
+                    group,
+                });
+            }
+        };
+        let mut group = 0u8;
+        for sc in self.scopes.iter().rev() {
+            for &(name, b) in sc.names.iter().rev() {
+                let what = match b {
+                    Binding::Var(s) => VisibleKind::Var(s),
+                    Binding::Fn(f) => VisibleKind::Fn(f),
+                };
+                push(&mut out, self.interner.resolve(name), what, group);
+            }
+            if let ScopeKind::UnitRoot(_) = sc.kind {
+                group = 1;
+            }
+        }
+        let mut top: Vec<(Sym, VisibleKind)> = Vec::new();
+        if self.top_visible() {
+            top.extend(
+                self.top_vars
+                    .iter()
+                    .map(|(n, s)| (*n, VisibleKind::Var(*s))),
+            );
+        }
+        top.extend(self.items.iter().map(|(n, it)| {
+            let what = match it {
+                Item::Fn(f) => VisibleKind::Fn(*f),
+                Item::Struct(s) => VisibleKind::Struct(*s),
+                Item::Enum(e) => VisibleKind::Enum(*e),
+                Item::Const(c) => VisibleKind::Const(*c),
+            };
+            (*n, what)
+        }));
+        top.sort_by(|a, b| self.name(a.0).cmp(self.name(b.0)));
+        for (n, w) in top {
+            push(&mut out, self.interner.resolve(n), w, 2);
+        }
+        for (name, b) in Builtin::ALL {
+            push(&mut out, name, VisibleKind::Builtin(*b), 3);
+        }
+        for name in ["INF", "INT_MIN", "INT_MAX", "I128_MIN", "I128_MAX"] {
+            if let Some(c) = BuiltinConst::from_name(name) {
+                push(&mut out, name, VisibleKind::BuiltinConst(c), 3);
+            }
+        }
+        self.probed = Some(out);
+    }
+
+    /// 識別子の読み取りの探索（探りの位置なら見えている名前も記録する）。
+    fn lookup_ident(&mut self, n: &ast::Ident) -> Lookup {
+        self.probe_name(n);
+        self.lookup(n.sym)
     }
 
     /// 読み取りの探索：スコープ → 最上位の変数 → 最上位の定義 → プレリュード。
@@ -1843,7 +1954,7 @@ impl<'a> Resolver<'a> {
     /// 既にある場所を指す左辺（複合代入、要素・フィールドへの代入）。宣言しない。
     fn use_place(&mut self, p: &'a ast::Place) -> Option<HirPlace> {
         let kind = match &p.kind {
-            ast::PlaceKind::Name(n) => match self.lookup(n.sym) {
+            ast::PlaceKind::Name(n) => match self.lookup_ident(n) {
                 Lookup::Var(s) => HirPlaceKind::Name {
                     sym: s,
                     decl: false,
@@ -1941,7 +2052,7 @@ impl<'a> Resolver<'a> {
                     })
                     .collect(),
             ),
-            ast::ExprKind::Name(n) => match self.lookup(n.sym) {
+            ast::ExprKind::Name(n) => match self.lookup_ident(n) {
                 Lookup::Var(s) => HirExprKind::Var(s),
                 Lookup::Const(c) => HirExprKind::Var(self.const_sym(c)),
                 Lookup::BuiltinConst(c) => HirExprKind::Const {
@@ -2383,7 +2494,7 @@ impl<'a> Resolver<'a> {
         let sp = self.span(e.id);
         let mut adj = false;
         let callee = match &callee.kind {
-            ast::ExprKind::Name(n) => match self.lookup(n.sym) {
+            ast::ExprKind::Name(n) => match self.lookup_ident(n) {
                 Lookup::Fn(f) => {
                     self.note_call(Owner::Fn(f), sp);
                     Callee::User(f)

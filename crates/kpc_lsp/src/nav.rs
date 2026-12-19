@@ -141,7 +141,8 @@ impl<'a> Cx<'a> {
                     .get(&id)
                     .and_then(|v| v.first())
                     .map(|(_, t)| self.ty(t))
-                    .or_else(|| hc.ty.as_ref().map(|t| self.hir_ty(t)));
+                    .or_else(|| hc.ty.as_ref().map(|t| self.hir_ty(t)))
+                    .or_else(|| hc.int_value.map(|_| "int".to_string()));
                 let mut x = format!("const {name}");
                 if let Some(t) = t {
                     x.push_str(&format!(": {t}"));
@@ -691,4 +692,90 @@ pub fn name_kind(snap: &Snapshot, span: Span) -> Option<(u32, u32)> {
         // ラベルは字句のトークンで色を付ける（7.8）
         Target::Label(_) => return None,
     })
+}
+
+/// 補完の `detail` に使う 1 行（ホバーのコードの最初の行）。
+fn first_line(s: String) -> String {
+    s.lines().next().unwrap_or("").to_string()
+}
+
+/// シンボルの説明の 1 行（変数なら `x: int`、関数なら `fn f(a: int) -> int`）。
+pub fn sym_detail(snap: &Snapshot, s: SymbolId) -> Option<String> {
+    let cx = Cx::new(snap)?;
+    Some(first_line(cx.sym_hover(s).0))
+}
+
+/// 関数・メソッドの説明の 1 行。
+pub fn fn_detail(snap: &Snapshot, f: FnId) -> Option<String> {
+    let cx = Cx::new(snap)?;
+    Some(first_line(cx.fn_hover(f).0))
+}
+
+/// フィールドの型（型注釈の綴り）。
+pub fn field_type(snap: &Snapshot, s: StructId, i: u32) -> Option<String> {
+    let cx = Cx::new(snap)?;
+    let f = cx.hir.structs.get(s.index())?.fields.get(i as usize)?;
+    Some(cx.hir_ty(&f.ty))
+}
+
+/// 今の本文の範囲 `cur` にある名前の説明の 1 行（古い版なら位置を戻して引く）。
+pub fn detail_at(v: &View, cur: Span) -> Option<String> {
+    let old = if v.is_current() {
+        cur
+    } else {
+        v.cur_span_to_old(cur)?
+    };
+    let ix = v.snap.names.as_ref()?;
+    let o = ix.occs.iter().find(|o| o.span == old)?;
+    match o.targets.first()? {
+        Target::Sym(s) => sym_detail(v.snap, *s),
+        _ => None,
+    }
+}
+
+/// 古い版で、位置でなく綴りで名前を引く（7.9・7.10 の 2）。カーソルを古い版の位置に戻し
+/// （編集で入った本文の中なら、その手前の戻せる位置に寄せる）、そこを含む関数の仮引数・
+/// ローカルから同じ綴りのものを内側から探す。無ければ最上位の定義から探す。
+pub fn sym_by_spelling(v: &View, cur: u32, name: &str) -> Option<SymbolId> {
+    let hir = v.snap.front.hir.as_ref()?;
+    let pos = (0..=cur).rev().take(1 << 16).find_map(|k| v.to_old(k))?;
+    let mut chain: Vec<FnId> = (0..hir.fns.len())
+        .map(|i| FnId(i as u32))
+        .filter(|f| {
+            let s = hir.span(hir.func(*f).id);
+            s.lo <= pos && pos <= s.hi
+        })
+        .collect();
+    chain.sort_by_key(|f| {
+        let s = hir.span(hir.func(*f).id);
+        s.hi - s.lo
+    });
+    let named = |s: &Symbol| v.snap.interner.resolve(s.name) == name;
+    for f in &chain {
+        let found = hir
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.owner == Owner::Fn(*f) && named(s) && s.decl.lo <= pos)
+            .max_by_key(|(_, s)| s.decl.lo);
+        if let Some((i, _)) = found {
+            return Some(SymbolId(i as u32));
+        }
+    }
+    hir.symbols
+        .iter()
+        .position(|s| {
+            named(s)
+                && match &s.kind {
+                    SymbolKind::TopVar { .. }
+                    | SymbolKind::Const(_)
+                    | SymbolKind::Struct(_)
+                    | SymbolKind::Enum(_) => true,
+                    SymbolKind::Fn(f) => {
+                        hir.func(*f).parent.is_none() && hir.func(*f).method.is_none()
+                    }
+                    _ => false,
+                }
+        })
+        .map(|i| SymbolId(i as u32))
 }

@@ -442,6 +442,108 @@ pub fn method(recv: Option<&Ty>, name: &str) -> Option<Doc> {
     })
 }
 
+/// 型推論の呼び出し先の表に入るメソッドの名前（infer/builtins.rs の intern_method と同じ並び）。
+pub const METHOD_NAMES: &[&str] = &[
+    "push",
+    "pop",
+    "top",
+    "sort",
+    "rev",
+    "dedup",
+    "sort_by_key",
+    "map",
+    "push_front",
+    "push_back",
+    "pop_front",
+    "pop_back",
+    "insert",
+    "remove",
+    "remove_one",
+    "remove_all",
+    "ge",
+    "gt",
+    "le",
+    "lt",
+    "min",
+    "max",
+    "count",
+    "rank",
+    "kth",
+    "get",
+    "step",
+    "val",
+    "inv",
+    "set",
+    "prod",
+    "all_prod",
+    "apply",
+    "max_right",
+    "min_left",
+    "merge",
+    "same",
+    "leader",
+    "size",
+    "groups",
+    "add",
+    "sum",
+    "add_edge",
+    "scc",
+    "flow",
+    "add_clause",
+    "satisfiable",
+    "answer",
+];
+
+/// メソッドの形でも呼べる組み込み関数（型推論 9.1）。
+const METHOD_FORM: &[Builtin] = &[
+    Builtin::Len,
+    Builtin::Max,
+    Builtin::Min,
+    Builtin::Sum,
+    Builtin::Sorted,
+    Builtin::All,
+    Builtin::Any,
+    Builtin::Enumerate,
+    Builtin::Prefix,
+    Builtin::Compress,
+    Builtin::Rle,
+];
+
+/// 受け手の型 `t` で呼べる組み込みのメソッド（名前と説明。補完の `式.` の後。LSP 7.9）。
+/// 受け手の種類が分からない型（数など）には何も返さない。
+pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
+    let r = recv_of(t);
+    if r == Recv::Other && !matches!(t, Ty::Str) {
+        return Vec::new();
+    }
+    let mut out: Vec<(&'static str, Doc)> = Vec::new();
+    if r != Recv::Other {
+        for n in METHOD_NAMES {
+            if let Some(d) = method(Some(t), n)
+                && !out.iter().any(|(m, _)| m == n)
+            {
+                out.push((n, d));
+            }
+        }
+    }
+    let coll = matches!(
+        r,
+        Recv::Vec | Recv::Deque | Recv::Set(_) | Recv::MultiSet | Recv::Map(_) | Recv::Heap
+    );
+    for b in METHOD_FORM {
+        let ok = match t {
+            Ty::Str => matches!(b, Builtin::Len | Builtin::Sorted | Builtin::Rle),
+            Ty::Range => matches!(b, Builtin::Len | Builtin::Sum),
+            _ => coll,
+        };
+        let name = b.name();
+        if ok && !out.iter().any(|(m, _)| *m == name) {
+            out.push((name, builtin(*b)));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,7 +568,6 @@ mod tests {
 
     #[test]
     fn every_builtin_method_has_doc() {
-        // 型推論の呼び出し先の表に入るメソッドの名前（infer/builtins.rs の intern_method と同じ並び）。
         const NAMES: &[&str] = &[
             "push",
             "pop",
@@ -517,6 +618,7 @@ mod tests {
             "satisfiable",
             "answer",
         ];
+        assert_eq!(NAMES, METHOD_NAMES);
         for n in NAMES {
             assert!(method(None, n).is_some(), "{n} の説明が無い");
         }

@@ -547,3 +547,39 @@ fn edit_log_cap_drops_old_versions() {
     );
     c.finish().unwrap();
 }
+
+fn completion_labels(v: &Value) -> Vec<String> {
+    v["items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|i| i["label"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn completion_falls_back_to_old_version() {
+    let (mut c, r) = Client::start(fast(), json!({"capabilities": {}}));
+    assert_eq!(
+        r["capabilities"]["completionProvider"]["triggerCharacters"],
+        json!([".", ":", "@"])
+    );
+    c.open("struct P { x: int }\nfn f(a) { a }\np = P(1)\nprint(f(p.x))\n");
+    assert!(codes(&c.diags()).is_empty());
+    // 閉じ括弧を補っても直らない構文エラーを足し、最後の行で `p.` と打つ
+    c.change(2, edit(0, 0, 0, 0, "z = )\n"));
+    c.change(3, edit(5, 0, 5, 0, "print(p."));
+    c.diags();
+    let v = c.request("textDocument/completion", at(5, 8));
+    assert_eq!(completion_labels(&v), ["x"]);
+    // 名前の補完も古い版から（最上位の定義と組み込み）
+    c.change(4, edit(5, 0, 5, 8, "pr"));
+    c.diags();
+    let v = completion_labels(&c.request("textDocument/completion", at(5, 2)));
+    for l in ["p", "f", "P", "print"] {
+        assert!(v.contains(&l.to_string()), "{l}: {v:?}");
+    }
+    c.finish().unwrap();
+}

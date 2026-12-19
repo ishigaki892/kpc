@@ -55,10 +55,21 @@ pub fn front(
     strs: &mut StrTable,
     sink: &mut DiagnosticSink,
 ) -> Front {
+    front_probe(text, interner, strs, sink, None).0
+}
+
+/// 探り付きの `front`（LSP 8 章）。`probe` の位置の識別子を解決した時点で見えていた名前も返す。
+pub fn front_probe(
+    text: &[u8],
+    interner: &mut Interner,
+    strs: &mut StrTable,
+    sink: &mut DiagnosticSink,
+    probe: Option<u32>,
+) -> (Front, Option<Vec<resolve::Visible>>) {
     let (tokens, comments) = kpc_syntax::lex_with_comments(text, interner, strs, sink);
     let parsed = kpc_syntax::parse(text, tokens.clone(), interner, sink);
     if sink.has_errors() {
-        return Front {
+        let f = Front {
             tokens,
             comments,
             ast: parsed.ast,
@@ -67,14 +78,15 @@ pub fn front(
             typed: None,
             reached: Reached::Parsed,
         };
+        return (f, None);
     }
-    let a = analyze(&parsed.ast, interner, strs, sink);
+    let (a, visible) = analyze_probe(&parsed.ast, interner, strs, sink, probe);
     let reached = if a.typed.is_some() {
         Reached::Checked
     } else {
         Reached::Resolved
     };
-    Front {
+    let f = Front {
         tokens,
         comments,
         ast: parsed.ast,
@@ -82,7 +94,8 @@ pub fn front(
         hir: Some(a.hir),
         typed: a.typed,
         reached,
-    }
+    };
+    (f, visible)
 }
 
 /// 名前解決から意味検査までを通した結果。
@@ -100,17 +113,29 @@ pub fn analyze(
     strs: &StrTable,
     sink: &mut DiagnosticSink,
 ) -> Analysis {
-    let r = resolve::resolve(ast, interner, strs, sink);
+    analyze_probe(ast, interner, strs, sink, None).0
+}
+
+fn analyze_probe(
+    ast: &Ast,
+    interner: &Interner,
+    strs: &StrTable,
+    sink: &mut DiagnosticSink,
+    probe: Option<u32>,
+) -> (Analysis, Option<Vec<resolve::Visible>>) {
+    let r = resolve::resolve_probe(ast, interner, strs, sink, probe);
     if sink.has_errors() {
-        return Analysis {
+        let a = Analysis {
             hir: r.hir,
             typed: None,
         };
+        return (a, r.probe);
     }
     let typed = infer::infer(&r.hir, interner, sink);
     check::check(&r.hir, &typed, interner, sink);
-    Analysis {
+    let a = Analysis {
         hir: r.hir,
         typed: Some(typed),
-    }
+    };
+    (a, r.probe)
 }
