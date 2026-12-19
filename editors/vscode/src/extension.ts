@@ -37,17 +37,33 @@ class CppDocuments implements vscode.TextDocumentContentProvider {
   }
 }
 
-/** コマンドの先頭の引数（文書の URI）。パレットから呼ばれたときは今の文書。 */
+/**
+ * パレットから呼ばれたときの対象の文書。今の文書が kp ならそれ、C++ の表示ならその元の文書、
+ * どちらでもなければ見えている kp の文書が 1 つだけのときにそれ。
+ */
+function currentSource(): string | undefined {
+  const editor = vscode.window.activeTextEditor;
+  if (editor?.document.languageId === "kp") {
+    return editor.document.uri.toString();
+  }
+  if (editor?.document.uri.scheme === CPP_SCHEME && editor.document.uri.query) {
+    return editor.document.uri.query;
+  }
+  const kp = vscode.window.visibleTextEditors.filter((e) => e.document.languageId === "kp");
+  return kp.length === 1 ? kp[0].document.uri.toString() : undefined;
+}
+
+/** コマンドの先頭の引数（文書の URI）。パレットから呼ばれたときは currentSource。 */
 function withDocument(args: unknown[]): unknown[] | undefined {
   if (args.length > 0 && typeof args[0] === "string") {
     return args;
   }
-  const editor = vscode.window.activeTextEditor;
-  if (!editor || editor.document.languageId !== "kp") {
+  const source = currentSource();
+  if (!source) {
     vscode.window.showErrorMessage("kp の文書を開いてから実行してください");
     return undefined;
   }
-  return [editor.document.uri.toString(), ...args];
+  return [source, ...args];
 }
 
 interface Converted {

@@ -37,7 +37,7 @@
     "semanticTokenModifiers": [
       {
         "id": "mutable",
-        "description": "書き換えられる変数・mut の仮引数"
+        "description": "書き換えが呼び出し元や配列に効くもの（ref の仮引数・for mut の束縛）"
       },
       {
         "id": "global",
@@ -153,7 +153,8 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "node ./out/test/grammar.js"
+    "test": "node ./out/test/grammar.js",
+    "e2e": "node ./out/test/run-e2e.js"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

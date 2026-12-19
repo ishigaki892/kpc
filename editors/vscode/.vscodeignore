@@ -2,3 +2,5 @@ src/**
 out/test/**
 tsconfig.json
 **/*.map
+.vscode/**
+test-fixture/**

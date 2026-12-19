@@ -1,0 +1,25 @@
+// 動作確認用
+const M = 3
+
+struct P {
+    x: int
+    y: int
+}
+
+fn dist(p: P, q: P) {
+    return max(p.x, q.x) - min(p.x, q.x) + max(p.y, q.y) - min(p.y, q.y)
+}
+
+read n: int
+a = [1, 2, 3]
+s = 0
+for i in 0..n {
+    s += a[i] * M
+}
+w: float = s
+print(f"{w} {dist(P { x: 1, y: 2 }, P { x: n, y: 0 })}")
+print(a[n])
+
+sample "1\n" -> "3.000000000000000 2\n2\n"
+sample "2\n" -> "9.0 3\n3\n"
+sample "3\n" -> "0\n"

@@ -17,8 +17,15 @@ cd editors/vscode
 npm install
 npm run compile
 npm test                          # 文法定義のテスト
+KPC_SERVER=$PWD/../../target/release/kpc npm run e2e   # 本物の VS Code で通しの確認（下）
 npx @vscode/vsce package          # kpc-0.1.0.vsix ができる
 code --install-extension kpc-0.1.0.vsix
 ```
 
 `kpc` が PATH に無ければ、設定 `kpc.serverPath` に実行ファイルのパスを書く。g++ と ACL は `kpc.gxx`・`kpc.aclDir`（空なら環境変数 `KPC_GXX`・`KPC_ACL_DIR`）。
+
+## 通しの確認（`npm run e2e`）
+
+`src/test/e2e.ts` を、別のユーザーデータで起動した VS Code の拡張機能ホストで動かす。`test-fixture/main.kp` を開き、codeLens・診断・意味トークン・ホバー・補完・インレイヒント・名前の変更・C++ の表示（debug・submit）・提出用のコピー・sample の実行と実行時エラーの診断・サーバーの再起動を VS Code の API 越しに確かめる。環境変数 `KPC_SERVER`（kpc の実行ファイル）、`KPC_GXX`、`KPC_ACL_DIR`、`VSCODE_BIN`（VS Code の実行ファイル）で場所を渡す。クリップボードは確認の後で元に戻す。
+
+手で確かめるときは、このフォルダーを VS Code で開いて F5（`.vscode/launch.json` の「拡張機能を起動」）。

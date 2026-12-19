@@ -15,7 +15,7 @@
 | Q8 | 回答済み | 意味検査 | 実装で決めた細部（modint の大小、ハッシュにできない型、bool の match、ref に式を渡す、など） |
 | Q9 | 回答済み | 下げ・型推論 | 下げを広げる実装で決めた細部（空の map と複合代入の型推論、補助関数の型引数など） |
 | Q10 | 回答済み | ドライバ | `kpc test` / `kpc stress` の細部（gen のシード、既定の回数、照合、終了コードなど） |
-| Q11 | 未回答 | LSP | LSP の実装で決めた細部（診断の写し方、shutdown の扱い、測った解析時間など） |
+| Q11 | 回答済み | LSP | LSP の実装で決めた細部（診断の写し方、shutdown の扱い、測った解析時間など） |
 
 ## Q1. L0012 の後に続く L0002・P0003 を出すか（字句解析・構文解析）
 
@@ -206,4 +206,9 @@ LSP 詳細設計書（`docs/design/lsp.md`）に書いていない細部を、�
 28. **閉じる・shutdown（4.4）**：`didClose` で保留を `RequestCancelled` で片付けるようにした（これまでは `ContentModified` だった。4.4 の表に合わせた）。変換中の依頼・実行中の `kpc.runSamples` も同じ。`shutdown` も保留・変換中・実行中をすべて `RequestCancelled` にしてから答える
 29. **設定（7.13）**：`{"kpc": {...}}`・`kpc` の中身だけ・`"kpc.gxx"` のような点で区切った名前のどれでも受け付ける。空文字は「設定なし」に戻す。型の違う値・知らない名前は無視する。`analysisDelayMs` は 10 秒で頭打ち。LSP の経路では環境変数 `KPC_SANITIZE` は見ず `kpc.sanitize` に従う（その g++ でサニタイザが使えなければ黙って外す。`kpc` と同じ）。g++ ごとの確かめの結果はプロセスの中で覚えておく
 30. **作業ディレクトリ（7.12）**：`<OS の一時ディレクトリ>/kpc-lsp-<プロセス番号>/<開いた順の番号>/` に `main.kp`・`main.cpp`・`main` を書く。文書を閉じたときとサーバーが終わるときに消す。1 回の実行の時間の上限は `kpc test` と同じ 10 秒
-31. **VS Code 拡張（7.14）**：`editors/vscode/` に置く（TypeScript、`vscode-languageclient` 9）。7.12 のコマンドは、サーバーの `executeCommandProvider` からクライアントが自動で登録したものを使い、結果を開く処理はクライアントの middleware で行う（codeLens からもパレットからも同じ経路。パレットから呼んだときは今の文書の URI を先頭に足す）。7.13 に無いものとして、設定 `kpc.serverPath`（既定 `kpc`）と、コマンド `kpc.showCppSubmit`（submit の C++ を表示）・`kpc.restartServer` を足した。C++ は scheme `kpc-cpp` の読み取り専用の仮想文書として横に開き、言語は `cpp` にする。`vscode-languageclient` は `executeCommand` に `workDoneToken` を付けないので、sample の実行の進み具合は拡張の `withProgress`（状態バー）で出し、通らなかったら出力の `kpc` を開く。文法定義は `vscode-textmate` でトークンの scope を確かめるテスト（`npm test`）を置いた。**実際の VS Code の上ではまだ動かしていない**（コンパイルと文法のテスト、`kpc lsp` の実行ファイルでのコマンドの通しテストまで）
+31. **VS Code 拡張（7.14）**：`editors/vscode/` に置く（TypeScript、`vscode-languageclient` 9）。7.12 のコマンドは、サーバーの `executeCommandProvider` からクライアントが自動で登録したものを使い、結果を開く処理はクライアントの middleware で行う（codeLens からもパレットからも同じ経路。パレットから呼んだときは今の文書の URI を先頭に足す）。7.13 に無いものとして、設定 `kpc.serverPath`（既定 `kpc`）と、コマンド `kpc.showCppSubmit`（submit の C++ を表示）・`kpc.restartServer` を足した。C++ は scheme `kpc-cpp` の読み取り専用の仮想文書として横に開き、言語は `cpp` にする。`vscode-languageclient` は `executeCommand` に `workDoneToken` を付けないので、sample の実行の進み具合は拡張の `withProgress`（状態バー）で出し、通らなかったら出力の `kpc` を開く。文法定義は `vscode-textmate` でトークンの scope を確かめるテスト（`npm test`）を置いた。実際の VS Code での確かめは 32
+32. **実際の VS Code での確かめ（2026-12-20）と、そこで出た直し**：入っている VS Code を別のユーザーデータで起動し、拡張機能ホストの中から VS Code の API で確かめるテスト `src/test/e2e.ts` を置いた（`npm run e2e`。起動は `src/test/run-e2e.ts`、使う文書は `test-fixture/main.kp`）。確かめたのは codeLens（「▶ すべての sample」「C++ を表示」と sample ごとの「▶ 実行」。エラーのある文書には出ない）、診断（R0001 と `直し方:` の行）、意味トークン（`global`・`readonly`・`declaration`・`defaultLibrary`）、ホバー、補完（名前と `.` の後のメソッド）、インレイヒント（変数・`for` の束縛・戻り値の型と型変換）、名前の変更（prepareRename の範囲、3 か所の書き換え、予約語への変更を断ること）、C++ の表示（debug は横に `cpp` の読み取り専用の文書、submit は `#line` なし）、提出用のコピー、sample の実行（1 つ・すべて）と `kpc test` の実行時エラーの診断、編集でその診断が消えること、`kpc.restartServer` の後もホバーが返ること。F5 用に `.vscode/launch.json`・`tasks.json` を足した。**画面の見た目（色、ホバーや補完の表示、名前の変更の入力欄）は確かめていない**。この環境の画面操作では VS Code が「クリックだけ」の扱いで文字を打てず、窓の画面も撮れなかったため。出た直しは次の 2 つ
+    - パレットから `kpc.showCppSubmit` などを呼んだとき、手前が C++ の表示（kp の文書でない）だと「kp の文書を開いてから実行してください」で止まっていた。手前が kp の文書ならそれ、C++ の表示ならその元の文書、どちらでもなければ見えている kp の文書が 1 つだけのときにそれを対象にするよう直した
+    - `package.json` の修飾 `mutable` の説明が「書き換えられる変数・mut の仮引数」になっていて 7.8 と食い違っていたので、「書き換えが呼び出し元や配列に効くもの（ref の仮引数・for mut の束縛）」に直した
+
+- **回答**：1〜31 はすべて今の実装どおりでよい。lsp.md の該当する節に反映する。24 は本文から変換し直す形でよく、4.4 の記述をこの形に直して「速さが足りなければスナップショットの使い回しに直す」と書く。31 の `kpc.serverPath`・`kpc.showCppSubmit`・`kpc.restartServer` は足してよく、7.13・7.14 に足す。原本への反映の前に VS Code の拡張機能の開発ホストで一通り確かめ、直しが出たら Q11 に追記する（→ 32）
