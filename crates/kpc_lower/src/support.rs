@@ -27,12 +27,6 @@ pub fn unsupported(hir: &Hir, typed: &TypedHir) -> Option<(Span, String)> {
                 if func.memo.is_some() {
                     found.push((func.name_span, "memo fn".into()));
                 }
-                if func.method.is_some() {
-                    found.push((func.name_span, "impl のメソッド".into()));
-                }
-                if func.params.iter().any(|p| p.mode == PassMode::Ref) {
-                    found.push((func.name_span, "ref の引数".into()));
-                }
             }
         }
     }
@@ -91,6 +85,7 @@ fn ty_ok(t: &Ty) -> bool {
         Ty::Tuple(ts) => ts.iter().all(ty_ok),
         Ty::Vec(e) => ty_ok(e),
         Ty::Coll(_, ts) => ts.iter().all(ty_ok),
+        Ty::Struct(_) | Ty::Enum(_) => true,
         _ => false,
     }
 }
@@ -127,9 +122,7 @@ impl Walker<'_> {
                     self.place(q);
                 }
             }
-            HirPlaceKind::Field { .. } => self
-                .found
-                .push((self.hir.span(p.id), "フィールドへの代入".into())),
+            HirPlaceKind::Field { base, .. } => self.expr(base),
         }
     }
 
@@ -194,7 +187,7 @@ impl Walker<'_> {
             }
             HirExprKind::Call { callee, args } => {
                 let ok = match callee {
-                    Callee::User(_) | Callee::TypeConv(_) => true,
+                    Callee::User(_) | Callee::TypeConv(_) | Callee::Struct(_) => true,
                     Callee::Builtin(b) => !matches!(
                         b,
                         Builtin::Dbg
@@ -298,6 +291,22 @@ impl Walker<'_> {
                     for x in &c.conds {
                         self.expr(x);
                     }
+                }
+            }
+            HirExprKind::StructLit { fields, .. } => {
+                for (_, _, x) in fields {
+                    self.expr(x);
+                }
+            }
+            HirExprKind::Field { base, .. } => self.expr(base),
+            HirExprKind::Variant { .. } => {}
+            HirExprKind::Match { scrut, arms } => {
+                self.expr(scrut);
+                for a in arms {
+                    if let Some(g) = &a.guard {
+                        self.expr(g);
+                    }
+                    self.expr(&a.body);
                 }
             }
             _ => self.no(e, "この式"),

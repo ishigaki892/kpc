@@ -5,10 +5,11 @@
 //! 型の名前（5.3）から組み立てるので、型ごとに一意になる。read の補助関数はデバッグ用では
 //! `_c` 付きの名前で、最後に位置を受け取り、読み込みの検査付きの版を呼ぶ（3.4）。
 
-use crate::build::Builder;
+use crate::build::{Builder, user_name};
 use crate::ir::*;
-use kpc_sema::hir::{HirReadLen, HirReadType, HirReadTypeKind};
-use kpc_sema::ty::Ty;
+use kpc_sema::hir::{HirReadLen, HirReadType, HirReadTypeKind, OverloadOp, StructId};
+use kpc_sema::ty::{CollTy, Ty};
+use kpc_sema::typed::InstanceKind;
 
 impl Builder<'_> {
     fn add_helper(&mut self, name: &str, decl: String, def: String, functor: bool) {
@@ -403,6 +404,26 @@ impl Builder<'_> {
                     "    return std::lexicographical_compare({x}.begin(), {x}.end(), {y}.begin(), {y}.end(), {l}{{}});"
                 )
             }
+            Ty::Struct(sid) => {
+                if let Some(f) = self.struct_op(*sid, Some(OverloadOp::Lt)) {
+                    format!("    return {f}({x}, {y});")
+                } else {
+                    // フィールドの定義順の辞書順（仕様書の表）。
+                    let names = self.field_names(*sid);
+                    let tys = self.field_tys(*sid);
+                    let mut lines = Vec::new();
+                    for (n, ft) in names.iter().zip(&tys) {
+                        let l = self.less_ty(ft);
+                        let ga = format!("{x}.{n}");
+                        let gb = format!("{y}.{n}");
+                        lines.push(format!(
+                            "    if ({l}{{}}({ga}, {gb})) {{\n        return true;\n    }}\n    if ({l}{{}}({gb}, {ga})) {{\n        return false;\n    }}"
+                        ));
+                    }
+                    lines.push("    return false;".into());
+                    lines.join("\n")
+                }
+            }
             _ => panic!("変換器のバグ（未実装）: {t} の比較"),
         };
         self.add_helper(
@@ -414,6 +435,107 @@ impl Builder<'_> {
             true,
         );
         name
+    }
+
+    /// 構造体の利用者の演算子（`fn ==`・`fn <`）か `fn hash` のインスタンスの C++ の名前。
+    /// 仮引数がすべてその構造体の版を探す（型推論が必ず作る）。
+    pub(crate) fn struct_op(&self, sid: StructId, op: Option<OverloadOp>) -> Option<String> {
+        let st = &self.hir.structs[sid.index()];
+        let fid = st.methods.iter().copied().find(|&f| {
+            let func = self.hir.func(f);
+            match op {
+                Some(o) => func.method.is_some_and(|(_, x)| x == Some(o)),
+                None => {
+                    func.method.is_some_and(|(_, x)| x.is_none())
+                        && self.interner.resolve(func.name) == "hash"
+                }
+            }
+        })?;
+        let (i, _) = self.typed.instances.iter().enumerate().find(|(_, inst)| {
+            inst.kind == InstanceKind::Fn(fid) && inst.params.iter().all(|t| *t == Ty::Struct(sid))
+        })?;
+        self.plan.inst_names[i].clone()
+    }
+
+    /// 等しさの式（構造体を含む型は生成した関数オブジェクト）。`a`・`b` は C++ の式の文字列。
+    fn eq_str(&mut self, t: &Ty, a: &str, b: &str) -> String {
+        if Self::has_struct(t) {
+            let e = self.eq_ty(t);
+            format!("{e}{{}}({a}, {b})")
+        } else if *t == Ty::Char {
+            format!("(unsigned char){a} == (unsigned char){b}")
+        } else {
+            format!("{a} == {b}")
+        }
+    }
+
+    /// 等しさの関数オブジェクトの型名（4.3・8.2）。構造体を含まない型は `std::equal_to<T>`。
+    pub(crate) fn eq_ty(&mut self, t: &Ty) -> String {
+        let name = self.eq_name(t);
+        if !Self::has_struct(t) || !self.helper_names.insert(name.clone()) {
+            return name;
+        }
+        let ct = self.cty(t).cpp();
+        let sig = format!("bool {name}::operator()(const {ct}& a, const {ct}& b) const");
+        let body = match t {
+            Ty::Struct(sid) => {
+                if let Some(f) = self.struct_op(*sid, Some(OverloadOp::Eq)) {
+                    format!("    return {f}(a, b);")
+                } else if let Some(f) = self.struct_op(*sid, Some(OverloadOp::Lt)) {
+                    format!("    return !{f}(a, b) && !{f}(b, a);")
+                } else {
+                    let names = self.field_names(*sid);
+                    let tys = self.field_tys(*sid);
+                    let mut parts = Vec::new();
+                    for (n, ft) in names.iter().zip(&tys) {
+                        parts.push(self.eq_str(ft, &format!("a.{n}"), &format!("b.{n}")));
+                    }
+                    if parts.is_empty() {
+                        "    return true;".to_string()
+                    } else {
+                        format!("    return {};", parts.join(" && "))
+                    }
+                }
+            }
+            Ty::Tuple(ts) => {
+                let mut parts = Vec::new();
+                for (i, e) in ts.iter().enumerate() {
+                    let ga = tuple_get("a", i, ts.len());
+                    let gb = tuple_get("b", i, ts.len());
+                    parts.push(self.eq_str(e, &ga, &gb));
+                }
+                format!("    return {};", parts.join(" && "))
+            }
+            Ty::Vec(_)
+            | Ty::Coll(CollTy::Deque | CollTy::Set | CollTy::MultiSet | CollTy::OrdSet, _) => {
+                let inner = match t {
+                    Ty::Vec(e) => (**e).clone(),
+                    Ty::Coll(_, ts) => ts[0].clone(),
+                    _ => unreachable!(),
+                };
+                let e = self.eq_ty(&inner);
+                format!("    return std::ranges::equal(a, b, {e}{{}});")
+            }
+            _ => panic!("変換器のバグ（未実装）: {t} の等しさ"),
+        };
+        self.add_helper(
+            &name,
+            format!(
+                "struct {name} {{\n    bool operator()(const {ct}& a, const {ct}& b) const;\n}};"
+            ),
+            format!("{sig} {{\n{body}\n}}"),
+            true,
+        );
+        name
+    }
+
+    /// 構造体のフィールドの C++ の名前（定義順）。
+    pub(crate) fn field_names(&self, sid: StructId) -> Vec<String> {
+        self.hir.structs[sid.index()]
+            .fields
+            .iter()
+            .map(|f| user_name(self.interner.resolve(f.name)))
+            .collect()
     }
 
     /// ハッシュの関数オブジェクトの型名（4.3）。
@@ -446,6 +568,24 @@ impl Builder<'_> {
                 lines.push(format!(
                     "    for (const {st}& y : x) {{\n        h = kp_hash_mix(h, (u64){h}{{}}({el}));\n    }}"
                 ));
+            }
+            Ty::Struct(sid) => {
+                if let Some(f) = self.struct_op(*sid, None) {
+                    // 利用者の `fn hash` も splitmix64 に通す（4.3）。
+                    lines.push(format!(
+                        "    h = kp_splitmix64((u64){f}(x) ^ kp_hash_seed);"
+                    ));
+                } else {
+                    let names = self.field_names(*sid);
+                    let tys = self.field_tys(*sid);
+                    for (n, ft) in names.iter().zip(&tys) {
+                        let h = self.hash_ty(ft);
+                        lines.push(format!("    h = kp_hash_mix(h, (u64){h}{{}}(x.{n}));"));
+                    }
+                }
+            }
+            Ty::Enum(_) => {
+                lines.push("    h = kp_hash_mix(h, (u64)(i64)x);".into());
             }
             _ => panic!("変換器のバグ（未実装）: {t} のハッシュ"),
         }

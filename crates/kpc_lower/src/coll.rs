@@ -195,7 +195,7 @@ impl Builder<'_> {
         index: &HirExpr,
         write: bool,
     ) -> Lowered {
-        let pos = self.pos(self.hir.span(id));
+        let pos = self.pos(self.span(id));
         let bt = self.ty(cx, base.id);
         if self.ty(cx, index.id) == Ty::Range && !matches!(index.kind, HirExprKind::FromEnd(_)) {
             // 範囲の値でのスライス `a[r]`。
@@ -334,7 +334,7 @@ impl Builder<'_> {
         hi: Option<&HirExpr>,
         inclusive: bool,
     ) -> Lowered {
-        let pos = self.pos(self.hir.span(id));
+        let pos = self.pos(self.span(id));
         let bt = self.ty(cx, base.id);
         let mut pre = Vec::new();
         let Some(b) = self.coll_operand(cx, base, &mut pre) else {
@@ -398,7 +398,7 @@ impl Builder<'_> {
         elem: &HirExpr,
         count: &HirExpr,
     ) -> Lowered {
-        let pos = self.pos(self.hir.span(id));
+        let pos = self.pos(self.span(id));
         let mut pre = Vec::new();
         let parts = vec![self.part(cx, elem), self.part(cx, count)];
         let Some(mut vs) = self.sequence(cx, parts, &mut pre, false) else {
@@ -556,8 +556,19 @@ impl Builder<'_> {
                     _ => None,
                 }
             }
-            HirPlaceKind::Field { .. } | HirPlaceKind::Tuple(_) | HirPlaceKind::Wild => {
-                panic!("変換器のバグ（未実装）: この左辺")
+            HirPlaceKind::Field { base, name, .. } => {
+                let l = self.lvalue_expr(cx, base);
+                pre.extend(l.pre);
+                match l.val {
+                    Val::Expr(v) => Some(CExpr::Member(
+                        Box::new(v),
+                        crate::build::user_name(self.interner.resolve(*name)),
+                    )),
+                    _ => None,
+                }
+            }
+            HirPlaceKind::Tuple(_) | HirPlaceKind::Wild => {
+                panic!("変換器のバグ: 分割代入と _ は assign が扱う")
             }
         }
     }
@@ -578,6 +589,19 @@ impl Builder<'_> {
                 let l = self.lvalue_expr(cx, base);
                 match l.val {
                     Val::Expr(v) => value(l.pre, tuple_member(v, *index as usize, n)),
+                    _ => l,
+                }
+            }
+            HirExprKind::Field { base, name, .. } => {
+                let l = self.lvalue_expr(cx, base);
+                match l.val {
+                    Val::Expr(v) => value(
+                        l.pre,
+                        CExpr::Member(
+                            Box::new(v),
+                            crate::build::user_name(self.interner.resolve(*name)),
+                        ),
+                    ),
                     _ => l,
                 }
             }

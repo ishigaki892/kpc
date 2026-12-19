@@ -244,6 +244,31 @@ impl Ty {
     }
 
     /// 型の名前（C++出力 5.3）。キーと補助関数の名前に使う。
+    /// 型注釈（構造体のフィールドなど）を型にする。
+    pub fn from_hir(hir: &Hir, t: &crate::hir::HirType) -> Ty {
+        use crate::hir::HirTypeKind as K;
+        match &t.kind {
+            K::Int => Ty::Int,
+            K::I128 => Ty::I128,
+            K::Float => Ty::Float,
+            K::F80 => Ty::F80,
+            K::Bool => Ty::Bool,
+            K::Char => Ty::Char,
+            K::Str => Ty::Str,
+            K::Range => Ty::Range,
+            K::Mint(p) => Ty::Mint(p.or(hir.settings.modulus).unwrap_or(0) as u32),
+            K::Dmint(k) => Ty::Dmint(k.unwrap_or(0) as i32),
+            K::Vec(e) => Ty::Vec(Box::new(Ty::from_hir(hir, e))),
+            K::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| Ty::from_hir(hir, x)).collect()),
+            K::Coll { kind, args } => Ty::Coll(
+                CollTy::from_kw(*kind),
+                args.iter().map(|x| Ty::from_hir(hir, x)).collect(),
+            ),
+            K::Struct(s) => Ty::Struct(*s),
+            K::Enum(e) => Ty::Enum(*e),
+        }
+    }
+
     pub fn mangle(&self, hir: &Hir, interner: &Interner) -> String {
         let mut s = String::new();
         self.mangle_into(&mut s, hir, interner);

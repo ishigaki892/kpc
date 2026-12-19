@@ -483,7 +483,7 @@ impl Infer<'_> {
     }
 
     /// キーに入る仮引数の番号。
-    fn key_params(&self, f: FnId) -> Vec<usize> {
+    pub(super) fn key_params(&self, f: FnId) -> Vec<usize> {
         let func = self.hir.func(f);
         if matches!(func.memo, Some(HirMemo::Array(_))) {
             return Vec::new();

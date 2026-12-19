@@ -66,6 +66,10 @@ pub struct Plan {
     pub globals: HashMap<SymbolId, String>,
     /// 最上位の名前の集合（関数の中の名前はこれを避ける）。
     pub top_names: BTreeSet<String>,
+    /// StructId → C++ の構造体名。
+    pub struct_names: Vec<String>,
+    /// EnumId → C++ の列挙型名。
+    pub enum_names: Vec<String>,
 }
 
 pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
@@ -84,12 +88,38 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
             k += 1;
         }
     };
+    // 構造体・列挙型の名前を先に取る（関数と同じ名前の構造体を C++ で隠さないため）。
+    let struct_names: Vec<String> = hir
+        .structs
+        .iter()
+        .map(|st| take(user_name(interner.resolve(st.name)), &mut top_names))
+        .collect();
+    let enum_names: Vec<String> = hir
+        .enums
+        .iter()
+        .map(|en| take(user_name(interner.resolve(en.name)), &mut top_names))
+        .collect();
     let mut inst_names = Vec::new();
     for inst in &typed.instances {
         match inst.kind {
             InstanceKind::Root(_) | InstanceKind::Testcases(_) => inst_names.push(None),
             InstanceKind::Fn(f) => {
-                let mut base = user_name(interner.resolve(hir.func(f).name));
+                let func = hir.func(f);
+                // メソッドと演算子は `u_P__名前`・`u_P__op_add`（5.3）。
+                let mut base = match &func.method {
+                    Some((of, op)) => {
+                        let owner = match of {
+                            MethodOf::Struct(s) => interner.resolve(hir.structs[s.index()].name),
+                            MethodOf::Enum(e) => interner.resolve(hir.enums[e.index()].name),
+                        };
+                        let m = match op {
+                            Some(o) => format!("op_{}", op_name(*o)),
+                            None => interner.resolve(func.name).to_string(),
+                        };
+                        format!("u_{owner}__{m}")
+                    }
+                    None => user_name(interner.resolve(func.name)),
+                };
                 for k in &inst.key {
                     base.push('_');
                     base.push_str(&k.mangle(hir, interner));
@@ -114,6 +144,8 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
         inst_names,
         globals,
         top_names,
+        struct_names,
+        enum_names,
     }
 }
 
@@ -131,6 +163,8 @@ pub struct Builder<'a> {
     pub helper_names: BTreeSet<String>,
     /// `ordset` を使ったか（pb_ds の include）。
     pub pbds: bool,
+    /// 下げる前の確かめで見た構造体（再帰を止める）。
+    pub prepared: Vec<Ty>,
 }
 
 /// 下げた式の値（6.1）。
@@ -219,6 +253,11 @@ impl<'a> Builder<'a> {
         out
     }
 
+    /// ノードの位置。型推論が足したノード（既定値の写し）も引ける（型推論 2.2）。
+    pub(crate) fn span(&self, id: NodeId) -> Span {
+        self.typed.span(self.hir, id)
+    }
+
     pub(crate) fn sym_ty(&self, cx: &FnCx, s: SymbolId) -> Ty {
         self.typed.sym_ty(cx.inst, s).clone()
     }
@@ -280,7 +319,7 @@ impl<'a> Builder<'a> {
         self.stmts(&mut cx, &f.body.stmts, &mut body);
         match &f.body.tail {
             Some(t) => {
-                body.push(CStmt::Line(self.hir.span(t.id)));
+                body.push(CStmt::Line(self.span(t.id)));
                 let l = self.expr(&mut cx, t);
                 body.extend(l.pre);
                 match l.val {
@@ -290,12 +329,12 @@ impl<'a> Builder<'a> {
                     Val::Never => {}
                 }
                 if ret_ty != Ty::Unit && matches!(self.ty(&cx, t.id), Ty::Never) {
-                    body.push(CStmt::Unreachable(self.pos(self.hir.span(f.body.id))));
+                    body.push(CStmt::Unreachable(self.pos(self.span(f.body.id))));
                 }
             }
             None => {
                 if ret_ty != Ty::Unit {
-                    body.push(CStmt::Unreachable(self.pos(self.hir.span(f.body.id))));
+                    body.push(CStmt::Unreachable(self.pos(self.span(f.body.id))));
                 }
             }
         }
@@ -304,7 +343,7 @@ impl<'a> Builder<'a> {
             ret: self.cty(&ret_ty),
             params,
             body,
-            span: self.hir.span(f.id),
+            span: self.span(f.id),
         }
     }
 
@@ -341,7 +380,7 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn stmts(&mut self, cx: &mut FnCx, ss: &[HirStmt], out: &mut Vec<CStmt>) {
         for s in ss {
-            out.push(CStmt::Line(self.hir.span(s.id)));
+            out.push(CStmt::Line(self.span(s.id)));
             self.stmt(cx, s, out);
         }
     }
@@ -378,7 +417,7 @@ impl<'a> Builder<'a> {
             HirStmtKind::Read(items) => {
                 for it in items {
                     self.use_rt(RuntimeId::In);
-                    let pos = Some(self.pos(self.hir.span(it.id)));
+                    let pos = Some(self.pos(self.span(it.id)));
                     let scalar = match it.ty.kind {
                         HirReadTypeKind::Int => Some("kp_read_int"),
                         HirReadTypeKind::Int1 => Some("kp_read_int1"),
@@ -679,8 +718,17 @@ impl<'a> Builder<'a> {
                 f: "kp_to_char".into(),
                 inner: Box::new(CExpr::Cast(CType::Char, Box::new(sum.clone()))),
                 args: vec![sum],
-                pos: self.pos(self.hir.span(s.id)),
+                pos: self.pos(self.span(s.id)),
             };
+            out.push(assign(lv, v));
+            return;
+        }
+        if matches!(place_ty, Ty::Struct(_)) {
+            // 構造体の `p += q` は `p = u_P__op_add(p, q)`（6.4）。
+            let inst = self
+                .user_op(cx, s.id)
+                .expect("変換器のバグ: 構造体の複合代入の呼び出し先が無い");
+            let v = self.op_call_expr(inst, vec![lv.clone(), rv]);
             out.push(assign(lv, v));
             return;
         }
@@ -707,9 +755,9 @@ impl<'a> Builder<'a> {
         };
         let rt = self.ty_of(cx, rhs);
         let v = if bop == BinOp::Pow {
-            self.pow(&out_ty, &rt, read, rv, self.hir.span(s.id))
+            self.pow(&out_ty, &rt, read, rv, self.span(s.id))
         } else {
-            self.arith(cx, bop, s.id, &out_ty, read, rv, self.hir.span(s.id))
+            self.arith(cx, bop, s.id, &out_ty, read, rv, self.span(s.id))
         };
         let v = self.coerce(cx, s.id, v, &out_ty);
         out.push(assign(lv, v));
@@ -829,7 +877,7 @@ impl<'a> Builder<'a> {
             let needs_temp = matches!(last_impure, Some(k) if i < k) && !self.is_stable(&v, cx);
             if needs_temp {
                 let t = self.fresh(cx, "t");
-                let ty = self.cty(&self.ty(cx, es[i].id));
+                let ty = self.cty(&self.ty_of(cx, es[i]));
                 pre.push(CStmt::Decl {
                     ty,
                     name: t.clone(),
@@ -880,7 +928,7 @@ impl<'a> Builder<'a> {
         self.expr_inner(cx, e, &ty)
     }
 
-    fn int_lit(&mut self, mag: u128, neg: bool, ty: &Ty) -> CExpr {
+    pub(crate) fn int_lit(&mut self, mag: u128, neg: bool, ty: &Ty) -> CExpr {
         match ty {
             Ty::Int => {
                 if neg && mag == 1u128 << 63 {
@@ -918,7 +966,7 @@ impl<'a> Builder<'a> {
     }
 
     fn expr_inner(&mut self, cx: &mut FnCx, e: &HirExpr, ty: &Ty) -> Lowered {
-        let span = self.hir.span(e.id);
+        let span = self.span(e.id);
         match &e.kind {
             HirExprKind::Int { mag, neg } => Self::val(self.int_lit(*mag, *neg, ty)),
             HirExprKind::Float { spelling, neg } => {
@@ -986,6 +1034,12 @@ impl<'a> Builder<'a> {
                     }
                     UnOp::Not => CExpr::Unary("!", Box::new(v)),
                     UnOp::BitNot => CExpr::Unary("~", Box::new(v)),
+                    UnOp::Neg if matches!(ty, Ty::Struct(_)) => {
+                        let inst = self
+                            .user_op(cx, e.id)
+                            .expect("変換器のバグ: neg の呼び出し先が無い");
+                        self.op_call_expr(inst, vec![v])
+                    }
                     UnOp::Neg => match ty {
                         Ty::Int | Ty::I128 => {
                             let v = self.pure_or_temp(cx, v, ty, &mut pre);
@@ -1169,6 +1223,10 @@ impl<'a> Builder<'a> {
             HirExprKind::MethodCall { recv, args, .. } => self.method_call(cx, e, recv, args),
             HirExprKind::Collection { elems, .. } => self.coll_lit(cx, ty, elems),
             HirExprKind::MapLit { entries, .. } => self.map_lit(cx, ty, entries),
+            HirExprKind::StructLit { struct_id, fields } => self.struct_lit(cx, *struct_id, fields),
+            HirExprKind::Field { base, name, .. } => self.field(cx, base, *name),
+            HirExprKind::Variant { enum_id, index } => Self::val(self.variant(*enum_id, *index)),
+            HirExprKind::Match { scrut, arms } => self.match_expr(cx, e, scrut, arms),
             HirExprKind::Continue { target } => {
                 let s = self.jump(cx, *target, false);
                 Lowered {
@@ -1280,7 +1338,7 @@ impl<'a> Builder<'a> {
         rhs: &HirExpr,
         ty: &Ty,
     ) -> Lowered {
-        let span = self.hir.span(e.id);
+        let span = self.span(e.id);
         if matches!(op, BinOp::And | BinOp::Or) {
             return self.short_circuit(cx, op, lhs, rhs);
         }
@@ -1296,6 +1354,19 @@ impl<'a> Builder<'a> {
         };
         let b = vs.pop().unwrap();
         let a = vs.pop().unwrap();
+        let lt0 = self.ty(cx, lhs.id);
+        if matches!(lt0, Ty::Struct(_))
+            && !matches!(
+                op,
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+            )
+        {
+            // 構造体の演算子は `u_P__op_add(a, b)`（6.4）。
+            let inst = self
+                .user_op(cx, e.id)
+                .expect("変換器のバグ: 構造体の演算子の呼び出し先が無い");
+            return value(pre, self.op_call_expr(inst, vec![a, b]));
+        }
         let v = match op {
             BinOp::Pow => {
                 let rt = self.ty_of(cx, rhs);
@@ -1386,6 +1457,16 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn compare(&mut self, op: CmpOp, lt: &Ty, a: CExpr, b: CExpr) -> CExpr {
+        if Self::has_struct(lt) && matches!(op, CmpOp::Eq | CmpOp::Ne) {
+            // 構造体を含む型の等しさは生成した `kp_eq_<型>`（4.3）。
+            let e = self.eq_ty(lt);
+            let c = crate::coll::functor_call(&e, vec![a, b]);
+            return if op == CmpOp::Eq {
+                c
+            } else {
+                CExpr::Unary("!", Box::new(c))
+            };
+        }
         if *lt != Ty::Char
             && Self::has_char(lt)
             && matches!(op, CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge)
@@ -1624,36 +1705,14 @@ impl<'a> Builder<'a> {
                 self.builtin_call(cx, e, *b, &vals)
             }
             Callee::TypeConv(_) => self.conv_call(cx, e, args),
-            Callee::User(f) => {
+            Callee::User(_) => {
                 let target = match self.typed.callees.get(&(cx.inst, e.id)) {
                     Some(CallTarget::User { inst, .. }) => *inst,
                     _ => panic!("変換器のバグ: 呼び出し先が無い"),
                 };
-                let name = self.plan.inst_names[target.index()].clone().unwrap();
-                let mut pre = Vec::new();
-                let refs: Vec<&HirExpr> = args.iter().map(|a| &a.value).collect();
-                let Some(vs) = self.operands(cx, &refs, &mut pre) else {
-                    return Lowered {
-                        pre,
-                        val: Val::Never,
-                    };
-                };
-                let _ = f;
-                let call = CExpr::call(name, vs);
-                let ret = &self.typed.instance(target).ret;
-                if *ret == Ty::Unit {
-                    pre.push(CStmt::Expr(call));
-                    Lowered {
-                        pre,
-                        val: Val::Unit,
-                    }
-                } else {
-                    Lowered {
-                        pre,
-                        val: Val::Expr(call),
-                    }
-                }
+                self.user_call(cx, e, target, None, args)
             }
+            Callee::Struct(sid) => self.struct_new(cx, *sid, args),
             _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
@@ -1737,7 +1796,7 @@ impl<'a> Builder<'a> {
         let mut out = Vec::new();
         self.stmts(cx, &b.stmts, &mut out);
         if let Some(t) = &b.tail {
-            out.push(CStmt::Line(self.hir.span(t.id)));
+            out.push(CStmt::Line(self.span(t.id)));
             let l = self.expr(cx, t);
             out.extend(l.pre);
             if let Val::Expr(v) = l.val {
@@ -1752,7 +1811,7 @@ impl<'a> Builder<'a> {
         let mut out = Vec::new();
         self.stmts(cx, &b.stmts, &mut out);
         if let Some(t) = &b.tail {
-            out.push(CStmt::Line(self.hir.span(t.id)));
+            out.push(CStmt::Line(self.span(t.id)));
             let l = self.expr(cx, t);
             out.extend(l.pre);
             if let Val::Expr(v) = l.val {
@@ -2032,6 +2091,20 @@ impl<'a> Builder<'a> {
         self.for_each(cx, Some(id), pat, iter, out, &mut |b, cx| {
             b.block_stmts(cx, body)
         });
+    }
+}
+
+/// 演算子の名前（5.3）。
+pub fn op_name(o: OverloadOp) -> &'static str {
+    match o {
+        OverloadOp::Add => "add",
+        OverloadOp::Sub => "sub",
+        OverloadOp::Mul => "mul",
+        OverloadOp::Div => "div",
+        OverloadOp::Rem => "rem",
+        OverloadOp::Eq => "eq",
+        OverloadOp::Lt => "lt",
+        OverloadOp::Neg => "neg",
     }
 }
 

@@ -446,6 +446,23 @@ impl<'a> Infer<'a> {
                 self.instance_for(FnId(i as u32), None, Vec::new(), None, false, None);
             }
         }
+        // 構造体の `fn ==` / `fn <` は、生成する比較の関数オブジェクト（C++出力 4.3・8.2）から
+        // 呼ぶので、直接の比較が無くても `(P, P)` の版を作る（比較の両辺は同じ型。5.2）。
+        for (i, f) in hir.fns.iter().enumerate() {
+            if f.parent.is_none()
+                && let Some((MethodOf::Struct(sid), Some(OverloadOp::Eq | OverloadOp::Lt))) =
+                    f.method
+                && self.has_key_params(f)
+            {
+                self.cur = top;
+                let key: Vec<KeyTy> = self
+                    .key_params(FnId(i as u32))
+                    .into_iter()
+                    .map(|_| KeyTy::Known(Shape::Struct(sid), Vec::new()))
+                    .collect();
+                self.instance_for(FnId(i as u32), None, key, None, false, None);
+            }
+        }
         loop {
             self.solve();
             if self.resolve_settled_call() {

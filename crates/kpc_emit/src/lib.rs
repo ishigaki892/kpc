@@ -92,6 +92,16 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         }
     }
     w.blank();
+    // 4 段目：構造体と列挙型の前方宣言
+    if !prog.enums.is_empty() || !prog.structs.is_empty() {
+        for e in &prog.enums {
+            w.line(format!("enum class {} : int;", e.name));
+        }
+        for st in &prog.structs {
+            w.line(format!("struct {};", st.name));
+        }
+        w.blank();
+    }
     // 5 段目：比較・ハッシュの関数オブジェクト
     let functors: Vec<&GenHelper> = prog.helpers.iter().filter(|h| h.functor).collect();
     if !functors.is_empty() {
@@ -100,6 +110,23 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
                 w.line(l.to_string());
             }
         }
+        w.blank();
+    }
+    // 6 段目：列挙型と構造体の定義（フィールドだけ）
+    for e in &prog.enums {
+        w.line(format!("enum class {} : int {{", e.name));
+        for v in &e.variants {
+            w.line(format!("    {v},"));
+        }
+        w.line("};".to_string());
+        w.blank();
+    }
+    for st in &prog.structs {
+        w.line(format!("struct {} {{", st.name));
+        for (t, n) in &st.fields {
+            w.line(format!("    {} {n}{{}};", ctype(t)));
+        }
+        w.line("};".to_string());
         w.blank();
     }
     // 9 段目：グローバル変数

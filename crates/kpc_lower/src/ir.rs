@@ -284,6 +284,20 @@ pub struct CFunc {
     pub span: Span,
 }
 
+/// 構造体の定義（フィールドだけ。3.1 の A.2）。
+#[derive(Clone, PartialEq, Debug)]
+pub struct CStruct {
+    pub name: String,
+    pub fields: Vec<(CType, String)>,
+}
+
+/// 列挙型の定義（`enum class … : int`）。
+#[derive(Clone, PartialEq, Debug)]
+pub struct CEnum {
+    pub name: String,
+    pub variants: Vec<String>,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct CGlobal {
     pub ty: CType,
@@ -387,6 +401,10 @@ pub struct GenHelper {
 pub struct CppProgram {
     pub mode: Mode,
     pub settings: CSettings,
+    /// 列挙型（定義順）。
+    pub enums: Vec<CEnum>,
+    /// 構造体（トポロジカル順。9.1 の 6 段目）。
+    pub structs: Vec<CStruct>,
     /// 出力する断片（D で依存を閉じたもの。並びは出力の順）。
     pub runtime: Vec<RuntimeId>,
     pub globals: Vec<CGlobal>,

@@ -222,3 +222,13 @@ inline bool kp_chmax_map(M& m, const typename M::key_type& k, const typename M::
     }
     return false;
 }
+// 構造体を含む要素の `x in a`（配列・deque）。等しさは生成した関数オブジェクト E（C++出力 6.4）。
+template <class C, class E>
+bool kp_contains_eq(const C& c, const typename C::value_type& x) {
+    for (const typename C::value_type& y : c) {
+        if (E{}(y, x)) {
+            return true;
+        }
+    }
+    return false;
+}

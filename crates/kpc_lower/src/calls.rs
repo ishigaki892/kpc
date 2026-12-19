@@ -44,7 +44,7 @@ impl Builder<'_> {
         b: Builtin,
         args: &[&HirExpr],
     ) -> Lowered {
-        let pos = Some(self.pos(self.hir.span(e.id)));
+        let pos = Some(self.pos(self.span(e.id)));
         let ty = self.ty(cx, e.id);
         let mut pre = Vec::new();
         let atys: Vec<Ty> = args.iter().map(|a| self.ty_of(cx, a)).collect();
@@ -223,7 +223,13 @@ impl Builder<'_> {
                     t => panic!("変換器のバグ: {t} の rle"),
                 };
                 self.use_rt(RuntimeId::Builtin);
-                call("kp_rle", vec![self.cty(&el), self.cty(&atys[0])], vs, None)
+                let eq = CType::Named(self.eq_ty(&el));
+                call(
+                    "kp_rle",
+                    vec![self.cty(&el), self.cty(&atys[0]), eq],
+                    vs,
+                    None,
+                )
             }
             Builtin::Popcount => {
                 self.use_rt(RuntimeId::Num);
@@ -347,7 +353,7 @@ impl Builder<'_> {
                 let x = vs.pop().unwrap();
                 let r = call(f, vec![], vec![x], None);
                 let r = self.pure_or_temp(cx, r, &atys[0], &mut pre);
-                let p = self.pos(self.hir.span(e.id));
+                let p = self.pos(self.span(e.id));
                 self.int_checked(r, &atys[0], p)
             }
             other => panic!("変換器のバグ（未実装）: 組み込み関数 {other:?}"),
@@ -416,7 +422,7 @@ impl Builder<'_> {
 
     /// 型名の呼び出し `int(x)` など（6.3）。
     pub(crate) fn conv_call(&mut self, cx: &mut FnCx, e: &HirExpr, args: &[HirArg]) -> Lowered {
-        let pos = self.pos(self.hir.span(e.id));
+        let pos = self.pos(self.span(e.id));
         let to = match self.typed.callees.get(&(cx.inst, e.id)) {
             Some(CallTarget::TypeConv(t)) => t.clone(),
             _ => panic!("変換器のバグ: 型の変換の先が無い"),
@@ -478,9 +484,14 @@ impl Builder<'_> {
         args: &[HirArg],
     ) -> Lowered {
         use kpc_sema::ty::CollTy as K;
-        let pos = Some(self.pos(self.hir.span(e.id)));
+        let pos = Some(self.pos(self.span(e.id)));
         let (name, mutates) = match self.typed.callees.get(&(cx.inst, e.id)) {
             Some(CallTarget::Method { name, mutates }) => (*name, *mutates),
+            Some(CallTarget::User { inst, .. }) => {
+                // 利用者のメソッド `p.f(a)` は `u_P__f(p, a)`（6.7）。
+                let inst = *inst;
+                return self.user_call(cx, e, inst, Some(recv), args);
+            }
             Some(CallTarget::Builtin(b)) => {
                 // 組み込み関数のメソッドの形 `s.min()`（型推論 9 章）。
                 let b = *b;
@@ -567,8 +578,17 @@ impl Builder<'_> {
                 unit_stmt(pre, CExpr::call("std::sort", a))
             }
             (Ty::Vec(_), "rev") => unit_stmt(pre, CExpr::call("std::reverse", begin_end(&r))),
-            (Ty::Vec(_), "dedup") => {
-                let uniq = CExpr::call("std::unique", begin_end(&r));
+            (Ty::Vec(el), "dedup") => {
+                // 構造体を含む要素は生成した等しさで比べる（4.3）。
+                let mut a = begin_end(&r);
+                if Self::has_struct(el) {
+                    let e = self.eq_ty(el);
+                    a.push(CExpr::Init {
+                        ty: CType::Named(e),
+                        elems: vec![],
+                    });
+                }
+                let uniq = CExpr::call("std::unique", a);
                 let end = begin_end(&r).pop().unwrap();
                 unit_stmt(pre, mcall(r, "erase", vec![uniq, end]))
             }
@@ -644,6 +664,11 @@ impl Builder<'_> {
     pub(crate) fn contains(&mut self, st: &Ty, x: CExpr, s: CExpr) -> CExpr {
         use kpc_sema::ty::CollTy as K;
         match st {
+            Ty::Vec(e) if Self::has_struct(e) => self.contains_eq(st, e, x, s),
+            Ty::Coll(K::Deque, ts) if Self::has_struct(&ts[0]) => {
+                let e = ts[0].clone();
+                self.contains_eq(st, &e, x, s)
+            }
             Ty::Vec(_) | Ty::Coll(K::Deque, _) => CExpr::call("std::ranges::contains", vec![s, x]),
             Ty::Str | Ty::Coll(K::Set | K::MultiSet | K::Map | K::HashSet | K::HashMap, _) => {
                 CExpr::MethodCall {
@@ -666,6 +691,18 @@ impl Builder<'_> {
                 CExpr::call("kp_range_contains", vec![s, x])
             }
             _ => panic!("変換器のバグ（未実装）: {st} の in"),
+        }
+    }
+
+    /// `kp_contains_eq<C, E>(s, x)`（構造体を含む要素。6.4）。
+    fn contains_eq(&mut self, st: &Ty, elem: &Ty, x: CExpr, s: CExpr) -> CExpr {
+        self.use_rt(RuntimeId::Coll);
+        let e = self.eq_ty(elem);
+        CExpr::Call {
+            f: "kp_contains_eq".into(),
+            targs: vec![self.cty(st), CType::Named(e)],
+            args: vec![s, x],
+            pos: None,
         }
     }
 

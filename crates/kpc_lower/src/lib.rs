@@ -10,6 +10,7 @@ mod coll;
 pub mod helpers;
 pub mod ir;
 pub mod strip;
+mod structs;
 pub mod support;
 mod types;
 pub mod validate;
@@ -43,6 +44,7 @@ pub fn lower(
         helpers: Vec::new(),
         helper_names: BTreeSet::new(),
         pbds: false,
+        prepared: Vec::new(),
     };
     b.prepare_types();
     let mut funcs = Vec::new();
@@ -52,6 +54,31 @@ pub fn lower(
         }
     }
     let main = b.build_main(typed.root.expect("根のインスタンス"));
+    let enums = hir
+        .enums
+        .iter()
+        .enumerate()
+        .map(|(i, en)| CEnum {
+            name: plan.enum_names[i].clone(),
+            variants: en
+                .variants
+                .iter()
+                .map(|(v, _)| build::user_name(interner.resolve(*v)))
+                .collect(),
+        })
+        .collect();
+    let structs = struct_order(hir)
+        .into_iter()
+        .map(|sid| CStruct {
+            name: plan.struct_names[sid.index()].clone(),
+            fields: b
+                .field_tys(sid)
+                .iter()
+                .zip(b.field_names(sid))
+                .map(|(t, n)| (b.cty(t), n))
+                .collect(),
+        })
+        .collect();
     // 9 段目は定義順に置く（シンボルの番号の順）。
     let mut gs: Vec<_> = plan.globals.iter().collect();
     gs.sort_by_key(|(s, _)| **s);
@@ -74,6 +101,8 @@ pub fn lower(
     let mut prog = CppProgram {
         mode,
         settings,
+        enums,
+        structs,
         runtime: Vec::new(),
         globals: globals_ordered,
         helpers,
@@ -91,6 +120,42 @@ pub fn lower(
         validate::validate(&prog);
     }
     prog
+}
+
+/// 構造体のトポロジカル順（9.1 の 6 段目）。フィールドの型に値として含む構造体を先に置く。
+/// `[T]`（`std::vector`）の中は未完成の型でよいので数えない（意味検査が循環を `[T]` 経由だけに
+/// 限っている）。同じ順位なら定義順。
+fn struct_order(hir: &Hir) -> Vec<kpc_sema::hir::StructId> {
+    use kpc_sema::hir::StructId;
+    use kpc_sema::ty::Ty;
+    fn deps(t: &Ty, out: &mut Vec<StructId>) {
+        match t {
+            Ty::Struct(s) => out.push(*s),
+            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().for_each(|x| deps(x, out)),
+            _ => {}
+        }
+    }
+    fn visit(hir: &Hir, s: StructId, state: &mut [u8], out: &mut Vec<StructId>) {
+        if state[s.index()] != 0 {
+            return;
+        }
+        state[s.index()] = 1;
+        let mut ds = Vec::new();
+        for f in &hir.structs[s.index()].fields {
+            deps(&Ty::from_hir(hir, &f.ty), &mut ds);
+        }
+        for d in ds {
+            visit(hir, d, state, out);
+        }
+        state[s.index()] = 2;
+        out.push(s);
+    }
+    let mut state = vec![0u8; hir.structs.len()];
+    let mut out = Vec::new();
+    for i in 0..hir.structs.len() {
+        visit(hir, StructId(i as u32), &mut state, &mut out);
+    }
+    out
 }
 
 fn close_runtime(used: &BTreeSet<RuntimeId>, mode: Mode, prog: &CppProgram) -> Vec<RuntimeId> {

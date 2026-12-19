@@ -1,0 +1,82 @@
+// 利用者の関数の呼び出し：ref・mut・既定値・名前付き引数・構造体の入れ子（C++出力 6.9）
+struct V { a: int, b: char }
+struct Node { val: int, kids: [Node], tag: (int, str) }
+struct Box2 { lo: V, hi: V }
+
+fn fill(ref a, n) {
+    for i in 0..n {
+        a.push(i * i)
+    }
+}
+
+fn bump(ref x, by = 1) {
+    x += by
+}
+
+fn total(mut xs) {
+    xs.push(100)
+    sum(xs)
+}
+
+fn fmt(x, sep = ",", width = 3) {
+    s = ""
+    for i in 0..width {
+        if i > 0 {
+            s += sep
+        }
+        s += x
+    }
+    s
+}
+
+fn count(n: Node) -> int {
+    c = 1
+    for k in n.kids {
+        c += count(k)
+    }
+    c
+}
+
+a = []
+fill(a, 4)
+print(a)
+x = 5
+bump(x)
+bump(x, 10)
+bump(x, by = 100)
+print(x)
+arr = [1, 2]
+bump(arr[1], 5)
+print(arr)
+print(total(arr), len(arr))
+print(fmt("ab"), fmt("ab", "-"), fmt("ab", width = 2), fmt(width = 1, x = "z"))
+vs = [V(2, 'b'), V(1, 'z'), V(1, 'a'), V(2, 'a')]
+vs = sorted(vs)
+for v in vs {
+    print(v.a, v.b, end = " ")
+}
+print("")
+print(V(1, 'a') == V(1, 'a'), V(1, 'a') < V(1, 'b'), V(1, 'z') < V(2, 'a'))
+hv = hashset[V(1, 'a'), V(1, 'a'), V(1, 'b')]
+print(len(hv), V(1, 'b') in hv)
+t = Node(1, [Node(2, [], (0, "")), Node(3, [Node(4, [], (1, "x"))], (2, "y"))], (3, "z"))
+print(count(t), t.kids[1].kids[0].val, t.kids[1].tag.1)
+t.kids[0].val = 20
+t.kids[1].kids[0].tag.0 += 7
+print(t.kids[0].val, t.kids[1].kids[0].tag)
+bx = Box2(V(0, 'a'), V(5, 'e'))
+bx.hi.a -= 2
+bump(bx.lo.a, 3)
+print(bx.lo.a, bx.hi.a, bx.hi.b)
+mv = map[]
+mv[1] = V(0, 'x')
+mv[1].a += 4
+mv[2].b = 'q'
+print(mv[1].a, mv[2].a, mv[2].b, len(mv))
+pairs = [(V(1, 'b'), 2), (V(1, 'a'), 3)]
+print(max(pairs).1, min(pairs).1, (V(1, 'a'), 3) in pairs)
+mm: map<V, int> = map[]
+mm[V(1, 'a')] <?= 5
+mm[V(1, 'a')] <?= 3
+mm[V(1, 'a')] <?= 4
+print(mm[V(1, 'a')])

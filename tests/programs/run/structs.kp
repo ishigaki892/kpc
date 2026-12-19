@@ -1,0 +1,121 @@
+// 構造体・列挙型・impl・演算子・match（C++出力 4.3・6.4・6.6・6.7）
+struct P { x: int, y: int }
+
+impl P {
+    fn norm2(self) { self.x ** 2 + self.y ** 2 }
+    fn shift(ref self, d) {
+        self.x += d
+        self.y += d
+    }
+    fn +(self, o) { P(self.x + o.x, self.y + o.y) }
+    fn neg(self) { P(-self.x, -self.y) }
+}
+
+struct Item { name: str, w: int, tag: char }
+
+impl Item {
+    fn <(self, o) { self.w < o.w || (self.w == o.w && self.name < o.name) }
+}
+
+struct Key { a: int, b: char }
+
+impl Key {
+    fn ==(self, o) { self.a == o.a }
+    fn hash(self) -> int { self.a }
+}
+
+enum Dir { U, D, L, R }
+
+impl Dir {
+    fn opposite(self) {
+        match self {
+            Dir::U => Dir::D,
+            Dir::D => Dir::U,
+            Dir::L => Dir::R,
+            Dir::R => Dir::L,
+        }
+    }
+}
+
+fn describe(n) {
+    match n {
+        0 => "zero",
+        1 | 2 | 3 => "small",
+        4..=9 => "medium",
+        _ if n < 0 => "negative",
+        _ => "large",
+    }
+}
+
+fn classify(c) {
+    match c {
+        'a'..='z' => 1,
+        'A'..='Z' => 2,
+        _ => 0,
+    }
+}
+
+p = P(1, 2)
+q = P { y: 4, x: 3 }
+r = p + q
+print(r.x, r.y, r.norm2())
+r.shift(10)
+print(r.x, r.y)
+s = -r
+print(s.x, s.y)
+r += P(1, 1)
+print(r.x, r.y)
+r.x = 100
+pts = [P(3, 1), P(1, 2), P(1, 1)]
+pts[0].y += 5
+print(pts[0].y, p == P(1, 2), p != q, p < q, P(1, 2) <= P(1, 1))
+ps = sorted(pts)
+for t in ps {
+    print(t.x, t.y)
+}
+print(max(pts).x, min(pts).y, P(1, 1) in pts, P(9, 9) in pts)
+items = set[Item("b", 2, 'x'), Item("a", 2, 'y'), Item("c", 1, 'z')]
+for it in items {
+    print(it.name, it.w, it.tag)
+}
+h = hashset[Key(1, 'a'), Key(1, 'b'), Key(2, 'c')]
+print(len(h), Key(2, 'z') in h)
+pm = map[]
+pm[P(0, 0)] = 1
+pm[P(0, 1)] += 2
+pm[P(0, 0)] += 3
+print(pm[P(0, 0)], pm[P(0, 1)], len(pm))
+d = Dir::L
+print(int(d), int(d.opposite()), d == Dir::L, d < Dir::R, Dir::U < Dir::D)
+ds = set[Dir::R, Dir::U]
+print(len(ds), Dir::U in ds)
+for n in [0, 2, 7, -5, 100] {
+    print(describe(n), end = " ")
+}
+print("")
+print(classify('q'), classify('Q'), classify('3'))
+t = (1, 'b')
+match t {
+    (0, _) => print("first zero"),
+    (1, 'a') => print("one a"),
+    (1, c) => print("one", c),
+    _ => print("other"),
+}
+v = match d {
+    Dir::U | Dir::D => "vertical",
+    Dir::L | Dir::R => "horizontal",
+}
+print(v)
+w = match (0, 5) {
+    (a, 0) | (0, a) if a > 1 => a,
+    (a, b) => a * 10 + b,
+}
+print(w)
+for k in 0..4 {
+    match k {
+        0 => continue,
+        3 => break,
+        _ => {},
+    }
+    print("k", k)
+}

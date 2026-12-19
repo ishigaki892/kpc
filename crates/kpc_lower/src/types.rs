@@ -30,9 +30,20 @@ impl Builder<'_> {
                         self.cty(&ts[1]).cpp(),
                         self.less_name(&ts[0])
                     ),
+                    CollTy::HashSet if Self::has_struct(&ts[0]) => format!(
+                        "std::unordered_set<{e}, {}, {}>",
+                        self.hash_name(&ts[0]),
+                        self.eq_name(&ts[0])
+                    ),
                     CollTy::HashSet => {
                         format!("std::unordered_set<{e}, {}>", self.hash_name(&ts[0]))
                     }
+                    CollTy::HashMap if Self::has_struct(&ts[0]) => format!(
+                        "std::unordered_map<{e}, {}, {}, {}>",
+                        self.cty(&ts[1]).cpp(),
+                        self.hash_name(&ts[0]),
+                        self.eq_name(&ts[0])
+                    ),
                     CollTy::HashMap => format!(
                         "std::unordered_map<{e}, {}, {}>",
                         self.cty(&ts[1]).cpp(),
@@ -48,7 +59,37 @@ impl Builder<'_> {
                     ),
                 })
             }
+            Ty::Struct(sid) => CType::Named(self.plan.struct_names[sid.index()].clone()),
+            Ty::Enum(eid) => CType::Named(self.plan.enum_names[eid.index()].clone()),
             _ => ctype_basic(t),
+        }
+    }
+
+    /// 構造体のフィールドの型（定義順）。
+    pub(crate) fn field_tys(&self, sid: kpc_sema::hir::StructId) -> Vec<Ty> {
+        self.hir.structs[sid.index()]
+            .fields
+            .iter()
+            .map(|f| Ty::from_hir(self.hir, &f.ty))
+            .collect()
+    }
+
+    /// 構造体を含む型か（等しさにも生成した関数オブジェクトを使う。4.3）。
+    pub(crate) fn has_struct(t: &Ty) -> bool {
+        match t {
+            Ty::Struct(_) => true,
+            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(Self::has_struct),
+            Ty::Vec(e) => Self::has_struct(e),
+            _ => false,
+        }
+    }
+
+    /// 等しさの関数オブジェクトの名前（構造体を含む型だけ生成する）。
+    pub(crate) fn eq_name(&self, t: &Ty) -> String {
+        if Self::has_struct(t) {
+            format!("kp_eq_{}", self.mangle(t))
+        } else {
+            format!("std::equal_to<{}>", self.cty(t).cpp())
         }
     }
 
@@ -132,6 +173,10 @@ impl Builder<'_> {
             }
             add(&i.ret, &mut all);
         }
+        for sid in 0..self.hir.structs.len() {
+            let t = Ty::Struct(kpc_sema::hir::StructId(sid as u32));
+            all.entry(format!("{t:?}")).or_insert(t);
+        }
         for t in all.into_values() {
             self.prepare_ty(&t);
         }
@@ -145,6 +190,16 @@ impl Builder<'_> {
                 }
             }
             Ty::Vec(e) => self.prepare_ty(e),
+            Ty::Struct(sid) => {
+                // 構造体のフィールドの型（使われていなくても定義に出る）。
+                let key = Ty::Struct(*sid);
+                if !self.prepared.contains(&key) {
+                    self.prepared.push(key);
+                    for f in self.field_tys(*sid) {
+                        self.prepare_ty(&f);
+                    }
+                }
+            }
             Ty::Coll(k, ts) => {
                 for x in ts {
                     self.prepare_ty(x);
@@ -175,6 +230,9 @@ impl Builder<'_> {
                     }
                     CollTy::HashSet | CollTy::HashMap => {
                         self.hash_ty(key);
+                        if Self::has_struct(key) {
+                            self.eq_ty(key);
+                        }
                     }
                     CollTy::Deque | CollTy::Vec => {}
                 }

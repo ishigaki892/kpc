@@ -30,26 +30,7 @@ pub(super) fn user_ops(hir: &Hir, interner: &kpc_base::Interner, sid: StructId) 
 
 /// 構造体のフィールドの型注釈を型にする。
 pub(super) fn hir_ty(hir: &Hir, t: &HirType) -> Ty {
-    match &t.kind {
-        HirTypeKind::Int => Ty::Int,
-        HirTypeKind::I128 => Ty::I128,
-        HirTypeKind::Float => Ty::Float,
-        HirTypeKind::F80 => Ty::F80,
-        HirTypeKind::Bool => Ty::Bool,
-        HirTypeKind::Char => Ty::Char,
-        HirTypeKind::Str => Ty::Str,
-        HirTypeKind::Range => Ty::Range,
-        HirTypeKind::Mint(p) => Ty::Mint(p.or(hir.settings.modulus).unwrap_or(0) as u32),
-        HirTypeKind::Dmint(k) => Ty::Dmint(k.unwrap_or(0) as i32),
-        HirTypeKind::Vec(e) => Ty::Vec(Box::new(hir_ty(hir, e))),
-        HirTypeKind::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| hir_ty(hir, x)).collect()),
-        HirTypeKind::Coll { kind, args } => Ty::Coll(
-            CollTy::from_kw(*kind),
-            args.iter().map(|x| hir_ty(hir, x)).collect(),
-        ),
-        HirTypeKind::Struct(s) => Ty::Struct(*s),
-        HirTypeKind::Enum(e) => Ty::Enum(*e),
-    }
+    Ty::from_hir(hir, t)
 }
 
 /// 比較が使えない理由。

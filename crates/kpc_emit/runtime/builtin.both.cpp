@@ -86,11 +86,11 @@ inline std::pair<std::vector<i64>, std::vector<T>> kp_compress(const std::vector
     }
     return {idx, v};
 }
-template <class T, class C>
+template <class T, class C, class E>
 inline std::vector<std::pair<T, i64>> kp_rle(const C& a) {
     std::vector<std::pair<T, i64>> r;
     for (std::size_t i = 0; i < a.size(); i++) {
-        if (i > 0 && a[i] == a[i - 1]) {
+        if (i > 0 && E{}((T)a[i], (T)a[i - 1])) {
             r.back().second++;
         } else {
             r.push_back(std::pair<T, i64>{(T)a[i], 1});

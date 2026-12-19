@@ -682,8 +682,11 @@ impl<'a> Resolver<'a> {
                 self.fn_body(FnId(i as u32), f);
             }
         }
+        // 上のループで読んだメソッドは読み直さない（シンボルが二重にできるため）。
         for (fid, f) in methods {
-            self.fn_body(fid, f);
+            if self.fns[fid.index()].is_none() {
+                self.fn_body(fid, f);
+            }
         }
         top
     }
