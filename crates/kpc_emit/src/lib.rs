@@ -59,6 +59,21 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         "constexpr const char* kp_src_name = {};",
         c_string_literal(opts.src_name.as_bytes())
     ));
+    w.line(format!(
+        "constexpr const char* kp_yes_str = {};",
+        c_string_literal(&prog.settings.yes)
+    ));
+    w.line(format!(
+        "constexpr const char* kp_no_str = {};",
+        c_string_literal(&prog.settings.no)
+    ));
+    w.line(format!(
+        "constexpr long long kp_seed = {};",
+        match prog.settings.seed {
+            Some(v) => format!("{}LL", v as i64 & i64::MAX),
+            None => "-1LL".into(),
+        }
+    ));
     w.blank();
     // 3 段目：ランタイム断片
     for r in &prog.runtime {
@@ -73,6 +88,16 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         }
     }
     w.blank();
+    // 5 段目：比較・ハッシュの関数オブジェクト
+    let functors: Vec<&GenHelper> = prog.helpers.iter().filter(|h| h.functor).collect();
+    if !functors.is_empty() {
+        for h in &functors {
+            for l in h.decl.lines() {
+                w.line(l.to_string());
+            }
+        }
+        w.blank();
+    }
     // 9 段目：グローバル変数
     if !prog.globals.is_empty() {
         for g in &prog.globals {
@@ -80,10 +105,21 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         }
         w.blank();
     }
-    // 10 段目：関数の前方宣言
-    if !prog.funcs.is_empty() {
+    // 10 段目：関数の前方宣言（型ごとの補助関数を含む）
+    let fns: Vec<&GenHelper> = prog.helpers.iter().filter(|h| !h.functor).collect();
+    if !prog.funcs.is_empty() || !fns.is_empty() {
+        for h in &fns {
+            w.line(h.decl.clone());
+        }
         for f in &prog.funcs {
             w.line(format!("{};", signature(f)));
+        }
+        w.blank();
+    }
+    // 11 段目：型ごとの補助関数の本体
+    for h in &prog.helpers {
+        for l in h.def.lines() {
+            w.line(l.to_string());
         }
         w.blank();
     }
@@ -300,6 +336,25 @@ impl Writer<'_> {
                 self.indent -= 1;
                 self.line("}".into());
             }
+            CStmt::RangeFor {
+                ty,
+                kind,
+                var,
+                iter,
+                body,
+            } => {
+                let it = self.expr(iter, 0);
+                let t = match kind {
+                    RefKind::Value => ctype(ty),
+                    RefKind::ConstRef => format!("const {}&", ctype(ty)),
+                    RefKind::Ref => format!("{}&", ctype(ty)),
+                };
+                self.line(format!("for ({t} {var} : {it}) {{"));
+                self.indent += 1;
+                self.stmts(body);
+                self.indent -= 1;
+                self.line("}".into());
+            }
             CStmt::Block(b) => {
                 self.line("{".into());
                 self.indent += 1;
@@ -388,7 +443,7 @@ impl Writer<'_> {
             }
             CExpr::Binary(op, a, b) => {
                 let p = binop_prec(op);
-                let (lmin, rmin) = if *op == "=" { (p + 1, p) } else { (p, p + 1) };
+                let (lmin, rmin) = if p == 1 { (p + 1, p) } else { (p, p + 1) };
                 let la = self.child(op, a, lmin);
                 let rb = self.child(op, b, rmin);
                 (format!("{la} {op} {rb}"), p)
@@ -425,6 +480,18 @@ impl Writer<'_> {
                 let r = self.expr(recv, PRIMARY);
                 let a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
                 (format!("{r}.{name}({})", a.join(", ")), PRIMARY)
+            }
+            CExpr::Init { ty, elems } => {
+                let a: Vec<String> = elems.iter().map(|x| self.expr(x, 1)).collect();
+                (format!("{}{{{}}}", ctype(ty), a.join(", ")), PRIMARY)
+            }
+            CExpr::Construct { ty, args } => {
+                let a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
+                (format!("{}({})", ctype(ty), a.join(", ")), PRIMARY)
+            }
+            CExpr::Member(a, m) => {
+                let s = self.expr(a, PRIMARY);
+                (format!("{s}.{m}"), PRIMARY)
             }
             CExpr::Check {
                 f,
@@ -480,7 +547,7 @@ fn binop_prec(op: &str) -> u8 {
         "|" => 5,
         "&&" => 4,
         "||" => 3,
-        "=" => 1,
+        "=" | "+=" | "-=" | "*=" | "|=" | "&=" | "^=" => 1,
         _ => panic!("変換器のバグ: 知らない演算子 {op}"),
     }
 }
@@ -520,24 +587,7 @@ fn c_string_literal(bytes: &[u8]) -> String {
 }
 
 pub fn ctype(t: &CType) -> String {
-    match t {
-        CType::I64 => "i64".into(),
-        CType::I128 => "i128".into(),
-        CType::F64 => "double".into(),
-        CType::F80 => "long double".into(),
-        CType::Bool => "bool".into(),
-        CType::Char => "char".into(),
-        CType::UChar => "unsigned char".into(),
-        CType::Str => "std::string".into(),
-        CType::Range => "kp_range".into(),
-        CType::Pair(a, b) => format!("std::pair<{}, {}>", ctype(a), ctype(b)),
-        CType::Tuple(ts) => {
-            let v: Vec<String> = ts.iter().map(ctype).collect();
-            format!("std::tuple<{}>", v.join(", "))
-        }
-        CType::Vec(e) => format!("std::vector<{}>", ctype(e)),
-        CType::Void => "void".into(),
-    }
+    t.cpp()
 }
 
 fn signature(f: &CFunc) -> String {

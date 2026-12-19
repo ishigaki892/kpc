@@ -3,12 +3,13 @@
 //! 式は「前置きの文の列＋値の式」に下げる（6.1）。評価の順番は Rust と同じ（被演算子・
 //! 実引数は左から右、代入は右辺が先）で、C++ で順番が決まっていない所は一時変数で守る。
 
+use crate::coll::{never, tuple_member, value};
 use crate::ir::*;
 use kpc_base::{Interner, SourceFile, Span, StrTable};
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
 use kpc_sema::typed::{CallTarget, InstanceId, InstanceKind, OpMark, TypedHir};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// `<sys/types.h>` が定義していて衝突する名前（C++出力 5.1）。
 const AVOID: &[&str] = &[
@@ -124,6 +125,10 @@ pub struct Builder<'a> {
     pub src: &'a SourceFile,
     pub plan: &'a Plan,
     pub runtime: BTreeSet<RuntimeId>,
+    pub mode: Mode,
+    /// 型ごとに生成した補助関数（C++出力 8.2）と、その名前。
+    pub helpers: Vec<GenHelper>,
+    pub helper_names: BTreeSet<String>,
 }
 
 /// 下げた式の値（6.1）。
@@ -139,23 +144,28 @@ pub struct Lowered {
 }
 
 #[derive(Clone)]
-struct LoopCx {
-    id: NodeId,
+pub(crate) struct LoopCx {
+    pub id: NodeId,
     /// このループの本体を囲む C++ のループの深さ。
-    depth: usize,
-    brk: Option<String>,
-    cont: Option<String>,
+    pub depth: usize,
+    pub brk: Option<String>,
+    pub cont: Option<String>,
+    /// `break 値` の行き先の一時変数（式としての `loop`）。
+    pub value: Option<String>,
 }
 
 /// C++ の関数 1 つを下げる間の状態。
-struct FnCx {
-    inst: InstanceId,
-    names: HashMap<SymbolId, String>,
-    temp: u32,
-    label: u32,
-    loops: Vec<LoopCx>,
+#[derive(Clone)]
+pub(crate) struct FnCx {
+    pub inst: InstanceId,
+    pub names: HashMap<SymbolId, String>,
+    pub temp: u32,
+    pub label: u32,
+    pub loops: Vec<LoopCx>,
     /// 今いる C++ のループの深さ。
-    depth: usize,
+    pub depth: usize,
+    /// `for mut x in seen`（`[bool]`）の `x`：C++ では `char&` なので読むときに `(bool)` を挟む。
+    pub bool_refs: HashSet<SymbolId>,
 }
 
 impl<'a> Builder<'a> {
@@ -167,7 +177,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn use_rt(&mut self, id: RuntimeId) {
+    pub(crate) fn use_rt(&mut self, id: RuntimeId) {
         self.runtime.insert(id);
     }
 
@@ -207,15 +217,15 @@ impl<'a> Builder<'a> {
         out
     }
 
-    fn sym_ty(&self, cx: &FnCx, s: SymbolId) -> Ty {
+    pub(crate) fn sym_ty(&self, cx: &FnCx, s: SymbolId) -> Ty {
         self.typed.sym_ty(cx.inst, s).clone()
     }
 
-    fn ty(&self, cx: &FnCx, id: NodeId) -> Ty {
+    pub(crate) fn ty(&self, cx: &FnCx, id: NodeId) -> Ty {
         self.typed.expr_ty(cx.inst, id).clone()
     }
 
-    fn var_name(&self, cx: &FnCx, s: SymbolId) -> String {
+    pub(crate) fn var_name(&self, cx: &FnCx, s: SymbolId) -> String {
         if let Some(n) = self.plan.globals.get(&s) {
             return n.clone();
         }
@@ -225,7 +235,7 @@ impl<'a> Builder<'a> {
             .unwrap_or_else(|| panic!("変換器のバグ: 名前の無いシンボル {s:?}"))
     }
 
-    fn fresh(&self, cx: &mut FnCx, kind: &str) -> String {
+    pub(crate) fn fresh(&self, cx: &mut FnCx, kind: &str) -> String {
         cx.temp += 1;
         format!("kp_{kind}{}", cx.temp)
     }
@@ -247,6 +257,7 @@ impl<'a> Builder<'a> {
             label: 0,
             loops: Vec::new(),
             depth: 0,
+            bool_refs: HashSet::new(),
         };
         let params = f
             .params
@@ -303,6 +314,7 @@ impl<'a> Builder<'a> {
             label: 0,
             loops: Vec::new(),
             depth: 0,
+            bool_refs: HashSet::new(),
         };
         let mut out = Vec::new();
         self.stmts(&mut cx, &self.hir.top, &mut out);
@@ -325,7 +337,7 @@ impl<'a> Builder<'a> {
     // 文
     // ================================================================
 
-    fn stmts(&mut self, cx: &mut FnCx, ss: &[HirStmt], out: &mut Vec<CStmt>) {
+    pub(crate) fn stmts(&mut self, cx: &mut FnCx, ss: &[HirStmt], out: &mut Vec<CStmt>) {
         for s in ss {
             out.push(CStmt::Line(self.hir.span(s.id)));
             self.stmt(cx, s, out);
@@ -333,7 +345,7 @@ impl<'a> Builder<'a> {
     }
 
     /// 値を捨てる。呼び出しはそのまま文に、それ以外の純粋でない式は `(void)` で文にする。
-    fn discard(&self, e: CExpr, out: &mut Vec<CStmt>) {
+    pub(crate) fn discard(&self, e: CExpr, out: &mut Vec<CStmt>) {
         match e {
             CExpr::Call { .. } => out.push(CStmt::Expr(e)),
             e if e.is_pure() && !matches!(e, CExpr::Check { .. }) => {}
@@ -363,34 +375,53 @@ impl<'a> Builder<'a> {
             HirStmtKind::Compound { op, lhs, rhs } => self.compound(cx, s, *op, lhs, rhs, out),
             HirStmtKind::Read(items) => {
                 for it in items {
-                    let (f, rt) = match it.ty.kind {
-                        HirReadTypeKind::Int => ("kp_read_int", Ty::Int),
-                        HirReadTypeKind::Int1 => ("kp_read_int1", Ty::Int),
-                        HirReadTypeKind::I128 => ("kp_read_i128", Ty::I128),
-                        HirReadTypeKind::Float => ("kp_read_float", Ty::Float),
-                        HirReadTypeKind::F80 => ("kp_read_f80", Ty::F80),
-                        HirReadTypeKind::Str => ("kp_read_str", Ty::Str),
-                        HirReadTypeKind::Char => ("kp_read_char", Ty::Char),
-                        HirReadTypeKind::Line => ("kp_read_line", Ty::Str),
-                        _ => unreachable!("型推論が未実装として止める"),
-                    };
                     self.use_rt(RuntimeId::In);
-                    let call = CExpr::Call {
-                        f: f.into(),
-                        targs: vec![],
-                        args: vec![],
-                        pos: Some(self.pos(self.hir.span(it.id))),
+                    let pos = Some(self.pos(self.hir.span(it.id)));
+                    let scalar = match it.ty.kind {
+                        HirReadTypeKind::Int => Some("kp_read_int"),
+                        HirReadTypeKind::Int1 => Some("kp_read_int1"),
+                        HirReadTypeKind::I128 => Some("kp_read_i128"),
+                        HirReadTypeKind::Float => Some("kp_read_float"),
+                        HirReadTypeKind::F80 => Some("kp_read_f80"),
+                        HirReadTypeKind::Str => Some("kp_read_str"),
+                        HirReadTypeKind::Char => Some("kp_read_char"),
+                        HirReadTypeKind::Line => Some("kp_read_line"),
+                        _ => None,
+                    };
+                    let rt = Self::read_ty(&it.ty);
+                    let call = match scalar {
+                        Some(f) => CExpr::Call {
+                            f: f.into(),
+                            targs: vec![],
+                            args: vec![],
+                            pos,
+                        },
+                        None => {
+                            let f = self.read_fn(&it.ty);
+                            let mut lens = Vec::new();
+                            collect_lens(&it.ty, &mut lens);
+                            let Some(vs) = self.operands(cx, &lens, out) else {
+                                return;
+                            };
+                            CExpr::Call {
+                                f,
+                                targs: vec![],
+                                args: vs,
+                                pos,
+                            }
+                        }
                     };
                     let v = self.coerce(cx, it.ty.id, call, &rt);
                     self.assign(cx, &it.place, v, out);
                 }
             }
+            HirStmtKind::Const(_) | HirStmtKind::Fn(_) => {}
             _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
         }
     }
 
     /// 値 `v` を左辺へ入れる。新しい変数なら宣言する。
-    fn assign(&mut self, cx: &mut FnCx, p: &HirPlace, v: CExpr, out: &mut Vec<CStmt>) {
+    pub(crate) fn assign(&mut self, cx: &mut FnCx, p: &HirPlace, v: CExpr, out: &mut Vec<CStmt>) {
         match &p.kind {
             HirPlaceKind::Name { sym, decl } => {
                 let name = self.var_name(cx, *sym);
@@ -412,7 +443,44 @@ impl<'a> Builder<'a> {
                 }
             }
             HirPlaceKind::Wild => self.discard(v, out),
-            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
+            HirPlaceKind::Tuple(ps) => {
+                // 分割代入 `(i, j) = e`（6.4 の 3）：1 つの一時変数に受けて要素ごとに代入する。
+                let ty = self.ty(cx, p.id);
+                let Ty::Tuple(ts) = &ty else {
+                    panic!("変換器のバグ: タプルでない分割代入 {ty}")
+                };
+                let t = self.fresh(cx, "t");
+                out.push(CStmt::Decl {
+                    ty: ctype(&ty),
+                    name: t.clone(),
+                    init: Some(v),
+                    konst: false,
+                });
+                for (k, sub) in ps.iter().enumerate() {
+                    let m = tuple_member(CExpr::var(&t), k, ts.len());
+                    let m = if ctype(&ts[k]).is_small() {
+                        m
+                    } else {
+                        CExpr::call("std::move", vec![m])
+                    };
+                    self.assign(cx, sub, m, out);
+                }
+            }
+            _ => {
+                let mut ppre = Vec::new();
+                let Some(lv) = self.place_lvalue(cx, p, &mut ppre) else {
+                    out.extend(ppre);
+                    return;
+                };
+                let v = if !ppre.is_empty() && !self.is_stable(&v, cx) {
+                    let ty = self.place_ty(cx, p);
+                    self.pure_or_temp_force(cx, v, &ty, out)
+                } else {
+                    v
+                };
+                out.extend(ppre);
+                out.push(CStmt::Expr(CExpr::Binary("=", Box::new(lv), Box::new(v))));
+            }
         }
     }
 
@@ -500,9 +568,8 @@ impl<'a> Builder<'a> {
 
         fn ctype_of_place(b: &Builder, cx: &FnCx, p: &HirPlace) -> Option<CType> {
             match p.kind {
-                HirPlaceKind::Name { sym, .. } => Some(ctype(&b.sym_ty(cx, sym))),
                 HirPlaceKind::Wild => None,
-                _ => unreachable!("型推論が未実装として止める"),
+                _ => Some(ctype(&b.place_ty(cx, p))),
             }
         }
     }
@@ -517,27 +584,83 @@ impl<'a> Builder<'a> {
         out: &mut Vec<CStmt>,
     ) {
         use kpc_syntax::ast::CompoundOp as C;
-        let HirPlaceKind::Name { sym, .. } = lhs.kind else {
-            unreachable!("複合代入の左辺は名前")
-        };
+        // 右辺を先に評価する（6.4）。
         let l = self.expr(cx, rhs);
         out.extend(l.pre);
         let Val::Expr(mut rv) = l.val else { return };
-        // 右辺が純粋でなければ、場所より先に一時変数へ評価する（6.4）。
-        if !rv.is_pure() {
+        let mut ppre = Vec::new();
+        let place_ty = self.place_ty(cx, lhs);
+        let Some(lv) = self.place_lvalue(cx, lhs, &mut ppre) else {
+            out.extend(ppre);
+            return;
+        };
+        let place_impure = !ppre.is_empty() || !lv.is_pure();
+        if !matches!(rv, CExpr::Lit(_)) && (!rv.is_pure() || place_impure) {
             let t = self.fresh(cx, "t");
             out.push(CStmt::Decl {
-                ty: ctype(&self.ty(cx, rhs.id)),
+                ty: ctype(&self.ty_of(cx, rhs)),
                 name: t.clone(),
                 init: Some(rv),
                 konst: false,
             });
             rv = CExpr::Var(t);
         }
-        let name = self.var_name(cx, sym);
-        let place_ty = self.sym_ty(cx, sym);
+        out.extend(ppre);
+        let assign =
+            |lv: CExpr, v: CExpr| CStmt::Expr(CExpr::Binary("=", Box::new(lv), Box::new(v)));
+        if let C::Min | C::Max = op {
+            self.use_rt(RuntimeId::Coll);
+            let n = if op == C::Min { "kp_chmin" } else { "kp_chmax" };
+            let call = if Self::has_char(&place_ty) {
+                let l = self.less_ty(&place_ty);
+                CExpr::Call {
+                    f: format!("{n}_by"),
+                    targs: vec![ctype(&place_ty), CType::Named(l)],
+                    args: vec![lv, rv],
+                    pos: None,
+                }
+            } else {
+                CExpr::Call {
+                    f: n.into(),
+                    targs: vec![ctype(&place_ty)],
+                    args: vec![lv, rv],
+                    pos: None,
+                }
+            };
+            out.push(CStmt::Expr(call));
+            return;
+        }
         let out_ty = self.ty(cx, s.id);
-        let lv = self.coerce(cx, lhs.id, CExpr::Var(name.clone()), &place_ty);
+        if place_ty == Ty::Str {
+            out.push(CStmt::Expr(CExpr::Binary("+=", Box::new(lv), Box::new(rv))));
+            return;
+        }
+        if place_ty == Ty::Char {
+            // `c += k` は `c = char(c + k)`（仕様書「文字列と char」）。
+            let sum = CExpr::Binary(
+                if op == C::Add { "+" } else { "-" },
+                Box::new(CExpr::Cast(
+                    CType::I64,
+                    Box::new(CExpr::Cast(CType::UChar, Box::new(lv.clone()))),
+                )),
+                Box::new(rv),
+            );
+            self.use_rt(RuntimeId::Conv);
+            let v = CExpr::Check {
+                f: "kp_to_char".into(),
+                inner: Box::new(CExpr::Cast(CType::Char, Box::new(sum.clone()))),
+                args: vec![sum],
+                pos: self.pos(self.hir.span(s.id)),
+            };
+            out.push(assign(lv, v));
+            return;
+        }
+        let read = if self.place_is_bool_elem(cx, lhs) {
+            CExpr::Cast(CType::Bool, Box::new(lv.clone()))
+        } else {
+            lv.clone()
+        };
+        let read = self.coerce(cx, lhs.id, read, &place_ty);
         let bop = match op {
             C::Add => BinOp::Add,
             C::Sub => BinOp::Sub,
@@ -553,13 +676,14 @@ impl<'a> Builder<'a> {
             C::Shr => BinOp::Shr,
             C::Min | C::Max => unreachable!(),
         };
-        let v = self.arith(cx, bop, s.id, &out_ty, lv, rv, self.hir.span(s.id));
+        let rt = self.ty_of(cx, rhs);
+        let v = if bop == BinOp::Pow {
+            self.pow(&out_ty, &rt, read, rv, self.hir.span(s.id))
+        } else {
+            self.arith(cx, bop, s.id, &out_ty, read, rv, self.hir.span(s.id))
+        };
         let v = self.coerce(cx, s.id, v, &out_ty);
-        out.push(CStmt::Expr(CExpr::Binary(
-            "=",
-            Box::new(CExpr::Var(name)),
-            Box::new(v),
-        )));
+        out.push(assign(lv, v));
     }
 
     // ================================================================
@@ -567,14 +691,17 @@ impl<'a> Builder<'a> {
     // ================================================================
 
     /// 型推論が付けた型変換を入れる（6.3）。
-    fn coerce(&self, cx: &FnCx, id: NodeId, e: CExpr, _from: &Ty) -> CExpr {
+    pub(crate) fn coerce(&self, cx: &FnCx, id: NodeId, e: CExpr, _from: &Ty) -> CExpr {
         match self.typed.coercion(cx.inst, id) {
+            Some((Ty::Char, to)) => {
+                CExpr::Cast(ctype(to), Box::new(CExpr::Cast(CType::UChar, Box::new(e))))
+            }
             Some((_, to)) => CExpr::Cast(ctype(to), Box::new(e)),
             None => e,
         }
     }
 
-    fn val(e: CExpr) -> Lowered {
+    pub(crate) fn val(e: CExpr) -> Lowered {
         Lowered {
             pre: Vec::new(),
             val: Val::Expr(e),
@@ -582,7 +709,7 @@ impl<'a> Builder<'a> {
     }
 
     /// 一時変数にしなくてよい純粋な式か（リテラル・読み取り専用の引数・`for` の変数だけを読む）。
-    fn is_stable(&self, e: &CExpr, cx: &FnCx) -> bool {
+    pub(crate) fn is_stable(&self, e: &CExpr, cx: &FnCx) -> bool {
         match e {
             CExpr::Lit(_) | CExpr::Raw(_) => true,
             CExpr::Var(n) => {
@@ -597,7 +724,12 @@ impl<'a> Builder<'a> {
                         )
                 }) || n.starts_with("kp_t")
             }
-            CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Get(a, _) => self.is_stable(a, cx),
+            CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Get(a, _) | CExpr::Member(a, _) => {
+                self.is_stable(a, cx)
+            }
+            CExpr::Init { elems: xs, .. } | CExpr::Construct { args: xs, .. } => {
+                xs.iter().all(|x| self.is_stable(x, cx))
+            }
             CExpr::Binary(_, a, b) | CExpr::Index(a, b) => {
                 self.is_stable(a, cx) && self.is_stable(b, cx)
             }
@@ -617,7 +749,7 @@ impl<'a> Builder<'a> {
     }
 
     /// 被演算子・実引数を左から右に下げる（6.1 の規則 1）。`Never` なら None。
-    fn operands(
+    pub(crate) fn operands(
         &mut self,
         cx: &mut FnCx,
         es: &[&HirExpr],
@@ -627,7 +759,7 @@ impl<'a> Builder<'a> {
     }
 
     /// `raw` なら型変換を入れずに下げる（連鎖比較の項。[`Self::chain`]）。
-    fn operands_with(
+    pub(crate) fn operands_with(
         &mut self,
         cx: &mut FnCx,
         es: &[&HirExpr],
@@ -683,7 +815,13 @@ impl<'a> Builder<'a> {
     }
 
     /// 検査ノードの引数にするため、純粋でない値を一時変数に取る（3.4）。
-    fn pure_or_temp(&self, cx: &mut FnCx, v: CExpr, ty: &Ty, pre: &mut Vec<CStmt>) -> CExpr {
+    pub(crate) fn pure_or_temp(
+        &self,
+        cx: &mut FnCx,
+        v: CExpr,
+        ty: &Ty,
+        pre: &mut Vec<CStmt>,
+    ) -> CExpr {
         if v.is_pure() {
             return v;
         }
@@ -697,7 +835,7 @@ impl<'a> Builder<'a> {
         CExpr::Var(t)
     }
 
-    fn expr(&mut self, cx: &mut FnCx, e: &HirExpr) -> Lowered {
+    pub(crate) fn expr(&mut self, cx: &mut FnCx, e: &HirExpr) -> Lowered {
         let ty = self.ty(cx, e.id);
         let mut l = self.expr_inner(cx, e, &ty);
         if let Val::Expr(v) = l.val {
@@ -707,7 +845,7 @@ impl<'a> Builder<'a> {
     }
 
     /// 型推論が付けた型変換を入れずに下げる。
-    fn expr_raw(&mut self, cx: &mut FnCx, e: &HirExpr) -> Lowered {
+    pub(crate) fn expr_raw(&mut self, cx: &mut FnCx, e: &HirExpr) -> Lowered {
         let ty = self.ty(cx, e.id);
         self.expr_inner(cx, e, &ty)
     }
@@ -765,7 +903,14 @@ impl<'a> Builder<'a> {
             }
             HirExprKind::Bool(b) => Self::val(CExpr::Lit(CLit::Bool(*b))),
             HirExprKind::Str(s) => Self::val(CExpr::Lit(CLit::Str(self.strs.get(*s).to_vec()))),
-            HirExprKind::Var(s) => Self::val(CExpr::Var(self.var_name(cx, *s))),
+            HirExprKind::Var(s) => {
+                let v = CExpr::Var(self.var_name(cx, *s));
+                Self::val(if cx.bool_refs.contains(s) {
+                    CExpr::Cast(CType::Bool, Box::new(v))
+                } else {
+                    v
+                })
+            }
             HirExprKind::Const { which, neg } => {
                 let base = match (which, ty) {
                     (BuiltinConst::Inf, Ty::Int) => {
@@ -800,6 +945,13 @@ impl<'a> Builder<'a> {
                     return Lowered { pre, val: l.val };
                 };
                 let r = match op {
+                    UnOp::Not if matches!(self.ty(cx, expr.id), Ty::Vec(_) | Ty::Str) => {
+                        CExpr::MethodCall {
+                            recv: Box::new(v),
+                            name: "empty".into(),
+                            args: vec![],
+                        }
+                    }
                     UnOp::Not => CExpr::Unary("!", Box::new(v)),
                     UnOp::BitNot => CExpr::Unary("~", Box::new(v)),
                     UnOp::Neg => match ty {
@@ -880,25 +1032,109 @@ impl<'a> Builder<'a> {
                 }
             }
             HirExprKind::For { pat, iter, body } => {
-                let var = match &pat.kind {
-                    HirForPatKind::Bind(s) => Some(*s),
-                    HirForPatKind::Wild => None,
-                    HirForPatKind::Tuple(_) => unreachable!("型推論が未実装として止める"),
-                };
                 let mut out = Vec::new();
-                self.for_loop(cx, e.id, var, iter, body, &mut out);
+                self.for_loop(cx, e.id, pat, iter, body, &mut out);
                 Lowered {
                     pre: out,
                     val: Val::Unit,
                 }
             }
-            HirExprKind::Break { target, .. } => {
-                let s = self.jump(cx, *target, true);
-                Lowered {
-                    pre: vec![s],
-                    val: Val::Never,
+            HirExprKind::Break { target, value: bv } => {
+                let mut pre = Vec::new();
+                if let Some(x) = bv {
+                    let l = self.expr(cx, x);
+                    pre.extend(l.pre);
+                    let Val::Expr(v) = l.val else {
+                        return never(pre);
+                    };
+                    let slot = cx
+                        .loops
+                        .iter()
+                        .rev()
+                        .find(|l| l.id == *target)
+                        .and_then(|l| l.value.clone());
+                    match slot {
+                        Some(t) => pre.push(CStmt::Expr(CExpr::Binary(
+                            "=",
+                            Box::new(CExpr::Var(t)),
+                            Box::new(v),
+                        ))),
+                        None => self.discard(v, &mut pre),
+                    }
+                }
+                pre.push(self.jump(cx, *target, true));
+                never(pre)
+            }
+            HirExprKind::Loop { body } => {
+                let mut pre = Vec::new();
+                let slot = if e.value && !matches!(ty, Ty::Unit | Ty::Never) {
+                    let t = self.fresh(cx, "v");
+                    pre.push(CStmt::Decl {
+                        ty: ctype(ty),
+                        name: t.clone(),
+                        init: None,
+                        konst: false,
+                    });
+                    Some(t)
+                } else {
+                    None
+                };
+                let (b, brk) =
+                    self.loop_body_with(cx, Some(e.id), Vec::new(), slot.clone(), &mut |b, cx| {
+                        b.block_stmts(cx, body)
+                    });
+                pre.push(CStmt::While {
+                    cond: CExpr::Lit(CLit::Bool(true)),
+                    body: b,
+                });
+                if let Some(l) = brk {
+                    pre.push(CStmt::Label(l));
+                }
+                match slot {
+                    Some(t) => value(pre, CExpr::Var(t)),
+                    None if *ty == Ty::Never => never(pre),
+                    None => Lowered {
+                        pre,
+                        val: Val::Unit,
+                    },
                 }
             }
+            HirExprKind::Char(c) => Self::val(CExpr::Lit(CLit::Char(*c))),
+            HirExprKind::FStr(parts) => self.fstr(cx, parts),
+            HirExprKind::Index { base, index } => {
+                let l = self.index(cx, e.id, base, index);
+                let bool_elem = matches!(self.ty(cx, base.id), Ty::Vec(ref t) if **t == Ty::Bool)
+                    && self.ty(cx, index.id) != Ty::Range;
+                match l.val {
+                    Val::Expr(v) if bool_elem => {
+                        value(l.pre, CExpr::Cast(CType::Bool, Box::new(v)))
+                    }
+                    _ => l,
+                }
+            }
+            HirExprKind::Slice {
+                base,
+                lo,
+                hi,
+                inclusive,
+            } => self.slice(cx, e.id, base, lo.as_deref(), hi.as_deref(), *inclusive),
+            HirExprKind::TupleIndex { base, index } => {
+                let n = match self.ty(cx, base.id) {
+                    Ty::Tuple(ts) => ts.len(),
+                    t => panic!("変換器のバグ: タプルでない {t} の添字"),
+                };
+                let l = self.expr(cx, base);
+                match l.val {
+                    Val::Expr(v) => value(l.pre, tuple_member(v, *index as usize, n)),
+                    _ => l,
+                }
+            }
+            HirExprKind::Tuple(elems) | HirExprKind::Array(elems) => self.braced(cx, ty, elems),
+            HirExprKind::Repeat { elem, count } => self.repeat(cx, e.id, ty, elem, count),
+            HirExprKind::Comprehension { elem, clauses } => {
+                self.comprehension(cx, ty, elem, clauses)
+            }
+            HirExprKind::MethodCall { recv, args, .. } => self.method_call(cx, e, recv, args),
             HirExprKind::Continue { target } => {
                 let s = self.jump(cx, *target, false);
                 Lowered {
@@ -930,7 +1166,7 @@ impl<'a> Builder<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn arith(
+    pub(crate) fn arith(
         &mut self,
         cx: &mut FnCx,
         op: BinOp,
@@ -1014,6 +1250,9 @@ impl<'a> Builder<'a> {
         if matches!(op, BinOp::And | BinOp::Or) {
             return self.short_circuit(cx, op, lhs, rhs);
         }
+        if matches!(op, BinOp::In | BinOp::NotIn) {
+            return self.in_expr(cx, op == BinOp::NotIn, lhs, rhs);
+        }
         let mut pre = Vec::new();
         let Some(mut vs) = self.operands(cx, &[lhs, rhs], &mut pre) else {
             return Lowered {
@@ -1024,6 +1263,12 @@ impl<'a> Builder<'a> {
         let b = vs.pop().unwrap();
         let a = vs.pop().unwrap();
         let v = match op {
+            BinOp::Pow => {
+                let rt = self.ty_of(cx, rhs);
+                let a = self.pure_or_temp(cx, a, ty, &mut pre);
+                let b = self.pure_or_temp(cx, b, &rt, &mut pre);
+                self.pow(ty, &rt, a, b, span)
+            }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let lt = self.ty(cx, lhs.id);
                 self.compare(op_cmp(op), &lt, a, b)
@@ -1050,7 +1295,69 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn compare(&mut self, op: CmpOp, lt: &Ty, a: CExpr, b: CExpr) -> CExpr {
+    /// `a ** b`（6.4）。`a`・`b` は純粋。
+    fn pow(&mut self, ty: &Ty, _rt: &Ty, a: CExpr, b: CExpr, span: Span) -> CExpr {
+        match ty {
+            Ty::Int | Ty::I128 => {
+                self.use_rt(RuntimeId::Pow);
+                CExpr::Call {
+                    f: format!("kp_ipow_{}", int_suffix(ty)),
+                    targs: vec![],
+                    args: vec![a, b],
+                    pos: Some(self.pos(span)),
+                }
+            }
+            Ty::Float | Ty::F80 => CExpr::call("std::pow", vec![a, b]),
+            _ => panic!("変換器のバグ（未実装）: {ty} の **"),
+        }
+    }
+
+    /// `x in s` / `x not in s`（6.4）。
+    fn in_expr(&mut self, cx: &mut FnCx, negate: bool, lhs: &HirExpr, rhs: &HirExpr) -> Lowered {
+        let mut pre = Vec::new();
+        let v = if let HirExprKind::Range { lo, hi, inclusive } = &rhs.kind
+            && self.typed.coercion(cx.inst, rhs.id).is_none()
+        {
+            // 直接書いた範囲は `(l <= x && x < r)`。
+            let Some(mut vs) = self.operands(cx, &[lhs, lo, hi], &mut pre) else {
+                return never(pre);
+            };
+            let h = vs.pop().unwrap();
+            let l = vs.pop().unwrap();
+            let x = vs.pop().unwrap();
+            let x = self.pure_or_temp(cx, x, &Ty::Int, &mut pre);
+            let upper = if *inclusive { "<=" } else { "<" };
+            CExpr::Binary(
+                "&&",
+                Box::new(CExpr::Binary("<=", Box::new(l), Box::new(x.clone()))),
+                Box::new(CExpr::Binary(upper, Box::new(x), Box::new(h))),
+            )
+        } else {
+            let Some(mut vs) = self.operands(cx, &[lhs, rhs], &mut pre) else {
+                return never(pre);
+            };
+            let s = vs.pop().unwrap();
+            let x = vs.pop().unwrap();
+            let st = self.ty(cx, rhs.id);
+            self.contains(&st, x, s)
+        };
+        value(
+            pre,
+            if negate {
+                CExpr::Unary("!", Box::new(v))
+            } else {
+                v
+            },
+        )
+    }
+
+    pub(crate) fn compare(&mut self, op: CmpOp, lt: &Ty, a: CExpr, b: CExpr) -> CExpr {
+        if *lt != Ty::Char
+            && Self::has_char(lt)
+            && matches!(op, CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge)
+        {
+            return self.ordered_cmp(op, lt, a, b);
+        }
         let sym = match op {
             CmpOp::Eq => "==",
             CmpOp::Ne => "!=",
@@ -1249,7 +1556,13 @@ impl<'a> Builder<'a> {
         let (a, b) = (cast(lt, a), cast(rt, b));
         self.compare(op, &to, a, b)
     }
-    fn pure_or_temp_force(&self, cx: &mut FnCx, v: CExpr, ty: &Ty, pre: &mut Vec<CStmt>) -> CExpr {
+    pub(crate) fn pure_or_temp_force(
+        &self,
+        cx: &mut FnCx,
+        v: CExpr,
+        ty: &Ty,
+        pre: &mut Vec<CStmt>,
+    ) -> CExpr {
         if let CExpr::Lit(_) | CExpr::Raw(_) = v {
             return v;
         }
@@ -1263,9 +1576,17 @@ impl<'a> Builder<'a> {
         CExpr::Var(t)
     }
 
-    fn call(&mut self, cx: &mut FnCx, e: &HirExpr, callee: &Callee, args: &[HirArg]) -> Lowered {
+    pub(crate) fn call(
+        &mut self,
+        cx: &mut FnCx,
+        e: &HirExpr,
+        callee: &Callee,
+        args: &[HirArg],
+    ) -> Lowered {
         match callee {
             Callee::Builtin(Builtin::Print) => self.print(cx, args),
+            Callee::Builtin(b) => self.builtin_call(cx, e, *b, args),
+            Callee::TypeConv(_) => self.conv_call(cx, e, args),
             Callee::User(f) => {
                 let target = match self.typed.callees.get(&(cx.inst, e.id)) {
                     Some(CallTarget::User { inst, .. }) => *inst,
@@ -1301,7 +1622,7 @@ impl<'a> Builder<'a> {
     }
 
     /// `print`（6.8）。実引数をすべて評価してから出力を始める。
-    fn print(&mut self, cx: &mut FnCx, args: &[HirArg]) -> Lowered {
+    pub(crate) fn print(&mut self, cx: &mut FnCx, args: &[HirArg]) -> Lowered {
         let mut pre = Vec::new();
         let refs: Vec<&HirExpr> = args.iter().map(|a| &a.value).collect();
         let Some(mut vs) = self.operands(cx, &refs, &mut pre) else {
@@ -1333,7 +1654,7 @@ impl<'a> Builder<'a> {
             match a.name.map(|(n, _)| self.interner.resolve(n)) {
                 Some("sep") => sep = Some(v),
                 Some("end") => end = Some(v),
-                _ => items.push((self.ty(cx, a.value.id), v)),
+                _ => items.push((self.ty_of(cx, &a.value), v)),
             }
         }
         let sep_stmt = |sep: &Option<CExpr>| match sep {
@@ -1344,17 +1665,15 @@ impl<'a> Builder<'a> {
             if i > 0 {
                 pre.push(CStmt::Expr(sep_stmt(&sep)));
             }
-            let f = match t {
-                Ty::Int => "kp_print_int",
-                Ty::I128 => "kp_print_i128",
-                Ty::Float => "kp_print_float",
-                Ty::F80 => "kp_print_f80",
-                Ty::Bool => "kp_print_bool",
-                Ty::Char => "kp_print_char",
-                Ty::Str => "kp_print_str",
-                other => panic!("変換器のバグ（未実装）: {other} の print"),
-            };
-            pre.push(CStmt::Expr(CExpr::call(f, vec![v])));
+            let (f, takes_sep) = self.print_fn(&t);
+            let mut a = vec![v];
+            if takes_sep {
+                a.push(
+                    sep.clone()
+                        .unwrap_or_else(|| CExpr::Lit(CLit::Str(b" ".to_vec()))),
+                );
+            }
+            pre.push(CStmt::Expr(CExpr::call(f, a)));
         }
         pre.push(CStmt::Expr(match end {
             None => CExpr::call("kp_out_char", vec![CExpr::Lit(CLit::Char(b'\n'))]),
@@ -1377,7 +1696,7 @@ impl<'a> Builder<'a> {
     // 制御（6.6）
     // ================================================================
 
-    fn block_stmts(&mut self, cx: &mut FnCx, b: &HirBlock) -> Vec<CStmt> {
+    pub(crate) fn block_stmts(&mut self, cx: &mut FnCx, b: &HirBlock) -> Vec<CStmt> {
         let mut out = Vec::new();
         self.stmts(cx, &b.stmts, &mut out);
         if let Some(t) = &b.tail {
@@ -1392,7 +1711,7 @@ impl<'a> Builder<'a> {
     }
 
     /// ブロックを下げ、末尾の値を `target` に代入する。
-    fn block_assign(&mut self, cx: &mut FnCx, b: &HirBlock, target: &str) -> Vec<CStmt> {
+    pub(crate) fn block_assign(&mut self, cx: &mut FnCx, b: &HirBlock, target: &str) -> Vec<CStmt> {
         let mut out = Vec::new();
         self.stmts(cx, &b.stmts, &mut out);
         if let Some(t) = &b.tail {
@@ -1411,7 +1730,7 @@ impl<'a> Builder<'a> {
     }
 
     /// 分岐の値を `target` に入れる（`else` の式は `If` か `Block`）。
-    fn branch_assign(&mut self, cx: &mut FnCx, e: &HirExpr, target: &str) -> Vec<CStmt> {
+    pub(crate) fn branch_assign(&mut self, cx: &mut FnCx, e: &HirExpr, target: &str) -> Vec<CStmt> {
         match &e.kind {
             HirExprKind::Block(b) => self.block_assign(cx, b, target),
             _ => {
@@ -1429,7 +1748,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn cond(&mut self, cx: &mut FnCx, c: &HirExpr) -> (Vec<CStmt>, Option<CExpr>) {
+    pub(crate) fn cond(&mut self, cx: &mut FnCx, c: &HirExpr) -> (Vec<CStmt>, Option<CExpr>) {
         let l = self.expr(cx, c);
         match l.val {
             Val::Expr(v) => {
@@ -1473,14 +1792,7 @@ impl<'a> Builder<'a> {
             if then.stmts.is_empty()
                 && let Some(t) = &then.tail
             {
-                let mut probe = FnCx {
-                    inst: cx.inst,
-                    names: cx.names.clone(),
-                    temp: cx.temp,
-                    label: cx.label,
-                    loops: cx.loops.clone(),
-                    depth: cx.depth,
-                };
+                let mut probe = cx.clone();
                 let lt = self.expr(&mut probe, t);
                 let le = match &els.kind {
                     HirExprKind::Block(b) if b.stmts.is_empty() && b.tail.is_some() => {
@@ -1558,7 +1870,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn jump(&mut self, cx: &mut FnCx, target: NodeId, is_break: bool) -> CStmt {
+    pub(crate) fn jump(&mut self, cx: &mut FnCx, target: NodeId, is_break: bool) -> CStmt {
         let depth = cx.depth;
         let idx = cx
             .loops
@@ -1590,24 +1902,43 @@ impl<'a> Builder<'a> {
     }
 
     /// ループの本体を下げ、`continue` のラベルが要れば `{ { 本体 } kp_cont:; }` にする。
-    fn loop_body(
+    pub(crate) fn loop_body(
         &mut self,
         cx: &mut FnCx,
         id: NodeId,
         body: &HirBlock,
         head: Vec<CStmt>,
     ) -> (Vec<CStmt>, Option<String>) {
+        self.loop_body_with(cx, Some(id), head, None, &mut |b, cx| {
+            b.block_stmts(cx, body)
+        })
+    }
+
+    /// ループの本体を `body` で作る。`id` が None なら下げが作ったループ（内包表記）で、
+    /// C++ のループの深さだけを数える。`value` は `break 値` の行き先の一時変数。
+    pub(crate) fn loop_body_with(
+        &mut self,
+        cx: &mut FnCx,
+        id: Option<NodeId>,
+        head: Vec<CStmt>,
+        value: Option<String>,
+        body: &mut dyn FnMut(&mut Self, &mut FnCx) -> Vec<CStmt>,
+    ) -> (Vec<CStmt>, Option<String>) {
         cx.depth += 1;
-        cx.loops.push(LoopCx {
-            id,
-            depth: cx.depth,
-            brk: None,
-            cont: None,
-        });
+        if let Some(id) = id {
+            cx.loops.push(LoopCx {
+                id,
+                depth: cx.depth,
+                brk: None,
+                cont: None,
+                value,
+            });
+        }
         let mut b = head;
-        b.extend(self.block_stmts(cx, body));
-        let lp = cx.loops.pop().unwrap();
+        b.extend(body(self, cx));
+        let lp = id.map(|_| cx.loops.pop().unwrap());
         cx.depth -= 1;
+        let Some(lp) = lp else { return (b, None) };
         if let Some(c) = lp.cont {
             b = vec![CStmt::Block(b), CStmt::Label(c)];
         }
@@ -1656,152 +1987,32 @@ impl<'a> Builder<'a> {
         &mut self,
         cx: &mut FnCx,
         id: NodeId,
-        var: Option<SymbolId>,
+        pat: &HirForPat,
         iter: &HirExpr,
         body: &HirBlock,
         out: &mut Vec<CStmt>,
     ) {
-        let var_name = match var {
-            Some(s) => self.var_name(cx, s),
-            None => self.fresh(cx, "u"),
-        };
-        // `for i in l..r`（6.6 の表の 1 行目）
-        if let HirExprKind::Range {
-            lo,
-            hi,
-            inclusive: false,
-        } = &iter.kind
-            && self.typed.coercion(cx.inst, iter.id).is_none()
-        {
-            let mut pre = Vec::new();
-            let Some(mut vs) = self.operands(cx, &[lo, hi], &mut pre) else {
-                out.extend(pre);
-                return;
-            };
-            let h = vs.pop().unwrap();
-            let mut l = vs.pop().unwrap();
-            // l を先に評価する：l が安定でなければ一時変数に取る。
-            if !self.is_stable(&l, cx) && !h.is_pure() {
-                l = self.pure_or_temp_force(cx, l, &Ty::Int, &mut pre);
+        self.for_each(cx, Some(id), pat, iter, out, &mut |b, cx| {
+            b.block_stmts(cx, body)
+        });
+    }
+}
+
+/// read の型の中の長さの式（外側から順。生成する read の補助関数の引数の順）。
+fn collect_lens<'h>(rt: &'h HirReadType, out: &mut Vec<&'h HirExpr>) {
+    match &rt.kind {
+        HirReadTypeKind::Tuple(ts) => {
+            for t in ts {
+                collect_lens(t, out);
             }
-            out.extend(pre);
-            let e = self.fresh(cx, "e");
-            let wrap = !matches!(h, CExpr::Lit(_));
-            let bound = if wrap {
-                out.push(CStmt::Decl {
-                    ty: CType::I64,
-                    name: e.clone(),
-                    init: Some(h),
-                    konst: true,
-                });
-                CExpr::var(&e)
-            } else {
-                h
-            };
-            let (b, brk) = self.loop_body(cx, id, body, Vec::new());
-            out.push(CStmt::For {
-                init: Box::new(CStmt::Decl {
-                    ty: CType::I64,
-                    name: var_name.clone(),
-                    init: Some(l),
-                    konst: false,
-                }),
-                cond: CExpr::Binary("<", Box::new(CExpr::var(&var_name)), Box::new(bound)),
-                step: CExpr::Unary("++", Box::new(CExpr::var(&var_name))),
-                body: b,
-            });
-            if let Some(lb) = brk {
-                out.push(CStmt::Label(lb));
-            }
-            return;
         }
-        match self.ty(cx, iter.id) {
-            Ty::Range => {
-                // 一般の範囲のループ（仕様書「一般の範囲のループ」、10.1 の例）。
-                let l = self.expr(cx, iter);
-                out.extend(l.pre);
-                let Val::Expr(r) = l.val else { return };
-                self.use_rt(RuntimeId::Range);
-                let n = {
-                    cx.temp += 1;
-                    cx.temp
-                };
-                let (rn, cnt, step, cur) = (
-                    format!("kp_r{n}"),
-                    format!("kp_cnt{n}"),
-                    format!("kp_step{n}"),
-                    format!("kp_cur{n}"),
-                );
-                let mut blk = vec![
-                    CStmt::Decl {
-                        ty: CType::Range,
-                        name: rn.clone(),
-                        init: Some(r),
-                        konst: false,
-                    },
-                    CStmt::Decl {
-                        ty: CType::I128,
-                        name: cnt.clone(),
-                        init: Some(CExpr::Raw(format!("{rn}.count"))),
-                        konst: false,
-                    },
-                    CStmt::Decl {
-                        ty: CType::I128,
-                        name: step.clone(),
-                        init: Some(CExpr::Raw(format!("{rn}.step"))),
-                        konst: false,
-                    },
-                    CStmt::Decl {
-                        ty: CType::I64,
-                        name: cur.clone(),
-                        init: Some(CExpr::Raw(format!("{rn}.first"))),
-                        konst: false,
-                    },
-                ];
-                let head = vec![
-                    CStmt::Decl {
-                        ty: CType::I64,
-                        name: var_name,
-                        init: Some(CExpr::var(&cur)),
-                        konst: true,
-                    },
-                    CStmt::If {
-                        cond: CExpr::Binary(
-                            ">",
-                            Box::new(CExpr::Unary("--", Box::new(CExpr::var(&cnt)))),
-                            Box::new(CExpr::Lit(CLit::Int(0))),
-                        ),
-                        then: vec![CStmt::Expr(CExpr::Binary(
-                            "=",
-                            Box::new(CExpr::var(&cur)),
-                            Box::new(CExpr::Cast(
-                                CType::I64,
-                                Box::new(CExpr::Binary(
-                                    "+",
-                                    Box::new(CExpr::Cast(CType::I128, Box::new(CExpr::var(&cur)))),
-                                    Box::new(CExpr::var(&step)),
-                                )),
-                            )),
-                        ))],
-                        els: vec![],
-                    },
-                ];
-                let (b, brk) = self.loop_body(cx, id, body, head);
-                blk.push(CStmt::While {
-                    cond: CExpr::Binary(
-                        ">",
-                        Box::new(CExpr::var(&cnt)),
-                        Box::new(CExpr::Lit(CLit::Int(0))),
-                    ),
-                    body: b,
-                });
-                out.push(CStmt::Block(blk));
-                if let Some(lb) = brk {
-                    out.push(CStmt::Label(lb));
-                }
+        HirReadTypeKind::Array { elem, len } => {
+            if let HirReadLen::Expr(e) = len {
+                out.push(e);
             }
-            other => panic!("変換器のバグ（未実装）: {other} の for"),
+            collect_lens(elem, out);
         }
+        _ => {}
     }
 }
 

@@ -12,11 +12,39 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/div.debug.cpp"),
         ),
         RuntimeId::Ovf => ("", include_str!("../runtime/ovf.debug.cpp")),
-        RuntimeId::Range => (include_str!("../runtime/range.both.cpp"), ""),
+        RuntimeId::Range => (
+            include_str!("../runtime/range.both.cpp"),
+            include_str!("../runtime/range.debug.cpp"),
+        ),
         RuntimeId::In => (
             include_str!("../runtime/in.both.cpp"),
             include_str!("../runtime/in.debug.cpp"),
         ),
         RuntimeId::Out => (include_str!("../runtime/out.both.cpp"), ""),
+        RuntimeId::Pow => (
+            include_str!("../runtime/pow.both.cpp"),
+            include_str!("../runtime/pow.debug.cpp"),
+        ),
+        RuntimeId::Conv => ("", include_str!("../runtime/conv.debug.cpp")),
+        RuntimeId::Num => (
+            include_str!("../runtime/num.both.cpp"),
+            include_str!("../runtime/num.debug.cpp"),
+        ),
+        RuntimeId::Idx => (
+            include_str!("../runtime/idx.both.cpp"),
+            include_str!("../runtime/idx.debug.cpp"),
+        ),
+        RuntimeId::Coll => (
+            include_str!("../runtime/coll.both.cpp"),
+            include_str!("../runtime/coll.debug.cpp"),
+        ),
+        RuntimeId::Builtin => (
+            include_str!("../runtime/builtin.both.cpp"),
+            include_str!("../runtime/builtin.debug.cpp"),
+        ),
+        RuntimeId::Rng => (
+            include_str!("../runtime/rng.both.cpp"),
+            include_str!("../runtime/rng.debug.cpp"),
+        ),
     }
 }

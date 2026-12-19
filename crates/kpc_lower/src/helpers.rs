@@ -1,0 +1,415 @@
+//! 型ごとに生成する補助関数（C++出力 8.2）。print・tostr・read・比較（less・eq）。
+//!
+//! 要求された型の補助関数の宣言と本体を C++ の文字列で作り、名前を返す。本体が別の補助関数を
+//! 要求したら（タプルの print が要素の print を要求するなど）その場で作る。名前は `kp_` と
+//! 型の名前（5.3）から組み立てるので、型ごとに一意になる。read の補助関数はデバッグ用では
+//! `_c` 付きの名前で、最後に位置を受け取り、読み込みの検査付きの版を呼ぶ（3.4）。
+
+use crate::build::{Builder, ctype};
+use crate::ir::*;
+use kpc_sema::hir::{HirReadLen, HirReadType, HirReadTypeKind};
+use kpc_sema::ty::Ty;
+
+impl Builder<'_> {
+    fn add_helper(&mut self, name: &str, decl: String, def: String, functor: bool) {
+        self.helpers.push(GenHelper {
+            name: name.to_string(),
+            decl,
+            def,
+            functor,
+        });
+    }
+
+    fn mangle(&self, t: &Ty) -> String {
+        t.mangle(self.hir, self.interner)
+    }
+
+    // ================================================================
+    // print
+    // ================================================================
+
+    /// `print` で 1 つの値を出す関数の名前と、区切りの引数を取るか（配列）。
+    pub(crate) fn print_fn(&mut self, t: &Ty) -> (String, bool) {
+        self.use_rt(RuntimeId::Out);
+        let scalar = match t {
+            Ty::Int => Some("kp_print_int"),
+            Ty::I128 => Some("kp_print_i128"),
+            Ty::Float => Some("kp_print_float"),
+            Ty::F80 => Some("kp_print_f80"),
+            Ty::Bool => Some("kp_print_bool"),
+            Ty::Char => Some("kp_print_char"),
+            Ty::Str => Some("kp_print_str"),
+            _ => None,
+        };
+        if let Some(s) = scalar {
+            return (s.to_string(), false);
+        }
+        let name = format!("kp_print_{}", self.mangle(t));
+        let is_vec = matches!(t, Ty::Vec(_));
+        if self.helper_names.insert(name.clone()) {
+            let ct = ctype(t).cpp();
+            let (decl, def) = match t {
+                Ty::Tuple(ts) => {
+                    let mut body = Vec::new();
+                    for (i, e) in ts.iter().enumerate() {
+                        if i > 0 {
+                            body.push("    kp_out_char(' ');".to_string());
+                        }
+                        let get = tuple_get("x", i, ts.len());
+                        body.push(format!("    {};", self.print_call(e, &get, "\" \"")));
+                    }
+                    let sig = format!("void {name}(const {ct}& x)");
+                    (
+                        format!("{sig};"),
+                        format!("{sig} {{\n{}\n}}", body.join("\n")),
+                    )
+                }
+                Ty::Vec(e) => {
+                    let elem = if **e == Ty::Bool {
+                        "(bool)v[i]".to_string()
+                    } else {
+                        "v[i]".to_string()
+                    };
+                    let (between, call, uses_sep) = match &**e {
+                        Ty::Vec(_) => (
+                            "kp_out_char('\\n');",
+                            self.print_call(e, &elem, "\" \""),
+                            false,
+                        ),
+                        Ty::Tuple(_) => (
+                            "kp_out_char('\\n');",
+                            self.print_call(e, &elem, "\" \""),
+                            false,
+                        ),
+                        _ => ("kp_out_str(sep);", self.print_call(e, &elem, "sep"), true),
+                    };
+                    let sep = if uses_sep { " sep" } else { "" };
+                    let sig = format!("void {name}(const {ct}& v, const std::string&{sep})");
+                    (
+                        format!("{sig};"),
+                        format!(
+                            "{sig} {{\n    for (std::size_t i = 0; i < v.size(); i++) {{\n        if (i > 0) {{\n            {between}\n        }}\n        {call};\n    }}\n}}"
+                        ),
+                    )
+                }
+                _ => panic!("変換器のバグ: print できない型 {t}"),
+            };
+            self.add_helper(&name, decl, def, false);
+        }
+        (name, is_vec)
+    }
+
+    /// 値 `x`（C++ の式の文字列）を出す呼び出し。
+    fn print_call(&mut self, t: &Ty, x: &str, sep: &str) -> String {
+        let (f, takes_sep) = self.print_fn(t);
+        if takes_sep {
+            format!("{f}({x}, {sep})")
+        } else {
+            format!("{f}({x})")
+        }
+    }
+
+    // ================================================================
+    // tostr（f 文字列・str(x)）
+    // ================================================================
+
+    pub(crate) fn tostr_fn(&mut self, t: &Ty) -> String {
+        self.use_rt(RuntimeId::Out);
+        let scalar = match t {
+            Ty::Int => Some("kp_tostr_int"),
+            Ty::I128 => Some("kp_tostr_i128"),
+            Ty::Float => Some("kp_tostr_float"),
+            Ty::F80 => Some("kp_tostr_f80"),
+            Ty::Bool => Some("kp_tostr_bool"),
+            Ty::Char => Some("kp_tostr_char"),
+            Ty::Str => Some("kp_tostr_str"),
+            _ => None,
+        };
+        if let Some(s) = scalar {
+            return s.to_string();
+        }
+        let name = format!("kp_tostr_{}", self.mangle(t));
+        if self.helper_names.insert(name.clone()) {
+            let ct = ctype(t).cpp();
+            let mut body = vec!["    std::string s;".to_string()];
+            match t {
+                Ty::Tuple(ts) => {
+                    for (i, e) in ts.iter().enumerate() {
+                        if i > 0 {
+                            body.push("    s += ' ';".into());
+                        }
+                        let f = self.tostr_fn(e);
+                        body.push(format!("    s += {f}({});", tuple_get("x", i, ts.len())));
+                    }
+                }
+                Ty::Vec(e) => {
+                    let f = self.tostr_fn(e);
+                    let between = match &**e {
+                        Ty::Vec(_) | Ty::Tuple(_) => "'\\n'",
+                        _ => "' '",
+                    };
+                    let elem = if **e == Ty::Bool {
+                        "(bool)x[i]"
+                    } else {
+                        "x[i]"
+                    };
+                    body.push(format!(
+                        "    for (std::size_t i = 0; i < x.size(); i++) {{\n        if (i > 0) {{\n            s += {between};\n        }}\n        s += {f}({elem});\n    }}"
+                    ));
+                }
+                _ => panic!("変換器のバグ: 文字列にできない型 {t}"),
+            }
+            body.push("    return s;".into());
+            let sig = format!("std::string {name}(const {ct}& x)");
+            self.add_helper(
+                &name,
+                format!("{sig};"),
+                format!("{sig} {{\n{}\n}}", body.join("\n")),
+                false,
+            );
+        }
+        name
+    }
+
+    // ================================================================
+    // read
+    // ================================================================
+
+    /// read の型の名前（5.3）。
+    fn read_name(rt: &HirReadType) -> String {
+        match &rt.kind {
+            HirReadTypeKind::Int => "int".into(),
+            HirReadTypeKind::Int1 => "int1".into(),
+            HirReadTypeKind::I128 => "i128".into(),
+            HirReadTypeKind::Float => "float".into(),
+            HirReadTypeKind::F80 => "f80".into(),
+            HirReadTypeKind::Str => "str".into(),
+            HirReadTypeKind::Char => "char".into(),
+            HirReadTypeKind::Line => "line".into(),
+            HirReadTypeKind::Mint(p) => format!("mint{}", p.unwrap_or(0)),
+            HirReadTypeKind::Dmint(k) => format!("dmint{}", k.unwrap_or(0)),
+            HirReadTypeKind::Tuple(ts) => {
+                let mut s = "tup".to_string();
+                for t in ts {
+                    s.push('_');
+                    s.push_str(&Self::read_name(t));
+                }
+                s + "_end"
+            }
+            HirReadTypeKind::Array { elem, len } => {
+                let head = match len {
+                    HirReadLen::Expr(_) => "vec",
+                    HirReadLen::Prefixed => "pvec",
+                    HirReadLen::ToEof => "evec",
+                };
+                format!("{head}_{}", Self::read_name(elem))
+            }
+        }
+    }
+
+    /// 読み込んだ値の型（`int1` は `int`、`line` は `str`）。
+    pub(crate) fn read_ty(rt: &HirReadType) -> Ty {
+        match &rt.kind {
+            HirReadTypeKind::Int | HirReadTypeKind::Int1 => Ty::Int,
+            HirReadTypeKind::I128 => Ty::I128,
+            HirReadTypeKind::Float => Ty::Float,
+            HirReadTypeKind::F80 => Ty::F80,
+            HirReadTypeKind::Str | HirReadTypeKind::Line => Ty::Str,
+            HirReadTypeKind::Char => Ty::Char,
+            HirReadTypeKind::Mint(_) | HirReadTypeKind::Dmint(_) => {
+                panic!("変換器のバグ（未実装）: modint の read")
+            }
+            HirReadTypeKind::Tuple(ts) => Ty::Tuple(ts.iter().map(Self::read_ty).collect()),
+            HirReadTypeKind::Array { elem, .. } => Ty::Vec(Box::new(Self::read_ty(elem))),
+        }
+    }
+
+    /// 型の中の長さの式の数（外側から順に引数で渡す）。
+    pub(crate) fn read_len_count(rt: &HirReadType) -> usize {
+        match &rt.kind {
+            HirReadTypeKind::Tuple(ts) => ts.iter().map(Self::read_len_count).sum(),
+            HirReadTypeKind::Array { elem, len } => {
+                usize::from(matches!(len, HirReadLen::Expr(_))) + Self::read_len_count(elem)
+            }
+            _ => 0,
+        }
+    }
+
+    /// 1 つの値を読む C++ の式。`lens` は残りの長さの引数の名前（先頭から使う）。
+    fn read_expr(&mut self, rt: &HirReadType, lens: &mut std::slice::Iter<String>) -> String {
+        let dbg = self.mode == Mode::Debug;
+        let scalar = match &rt.kind {
+            HirReadTypeKind::Int => Some("kp_read_int"),
+            HirReadTypeKind::Int1 => Some("kp_read_int1"),
+            HirReadTypeKind::I128 => Some("kp_read_i128"),
+            HirReadTypeKind::Float => Some("kp_read_float"),
+            HirReadTypeKind::F80 => Some("kp_read_f80"),
+            HirReadTypeKind::Str => Some("kp_read_str"),
+            HirReadTypeKind::Char => Some("kp_read_char"),
+            HirReadTypeKind::Line => Some("kp_read_line"),
+            _ => None,
+        };
+        if let Some(f) = scalar {
+            return if dbg {
+                format!("{f}_c(sp)")
+            } else {
+                format!("{f}()")
+            };
+        }
+        let name = self.read_fn(rt);
+        let n = Self::read_len_count(rt);
+        let mut args: Vec<String> = lens.by_ref().take(n).cloned().collect();
+        if dbg {
+            args.push("sp".into());
+            format!("{name}_c({})", args.join(", "))
+        } else {
+            format!("{name}({})", args.join(", "))
+        }
+    }
+
+    /// タプル・配列を読む補助関数の名前（素の名前。デバッグ用の定義は `_c` 付き）。
+    pub(crate) fn read_fn(&mut self, rt: &HirReadType) -> String {
+        self.use_rt(RuntimeId::In);
+        let name = format!("kp_read_{}", Self::read_name(rt));
+        if !self.helper_names.insert(name.clone()) {
+            return name;
+        }
+        let dbg = self.mode == Mode::Debug;
+        if dbg {
+            self.use_rt(RuntimeId::Conv);
+        }
+        let t = Self::read_ty(rt);
+        let ct = ctype(&t).cpp();
+        let n = Self::read_len_count(rt);
+        let lens: Vec<String> = (0..n).map(|i| format!("n{i}")).collect();
+        let mut params: Vec<String> = lens.iter().map(|l| format!("i64 {l}")).collect();
+        if dbg {
+            params.push("kp_span sp".into());
+        }
+        let body = match &rt.kind {
+            HirReadTypeKind::Tuple(ts) => {
+                let mut it = lens.iter();
+                let elems: Vec<String> = ts.iter().map(|x| self.read_expr(x, &mut it)).collect();
+                format!("    return {ct}{{{}}};", elems.join(", "))
+            }
+            HirReadTypeKind::Array { elem, len } => {
+                let mut it = lens.iter();
+                let count = match len {
+                    HirReadLen::Expr(_) => Some(it.next().unwrap().clone()),
+                    HirReadLen::Prefixed => Some(if dbg {
+                        "kp_read_int_c(sp)".to_string()
+                    } else {
+                        "kp_read_int()".to_string()
+                    }),
+                    HirReadLen::ToEof => None,
+                };
+                let rest: Vec<String> = it.cloned().collect();
+                let ex = self.read_expr(elem, &mut rest.iter());
+                match count {
+                    Some(c) => {
+                        let len = if dbg {
+                            "kp_len(k, sp)".to_string()
+                        } else {
+                            "(std::size_t)k".to_string()
+                        };
+                        format!(
+                            "    i64 k = {c};\n    {ct} v;\n    v.reserve({len});\n    for (i64 i = 0; i < k; i++) {{\n        v.push_back({ex});\n    }}\n    return v;"
+                        )
+                    }
+                    None => {
+                        let more = if matches!(elem.kind, HirReadTypeKind::Line) {
+                            "kp_in_has_line()"
+                        } else {
+                            "kp_in_has_token()"
+                        };
+                        format!(
+                            "    {ct} v;\n    while ({more}) {{\n        v.push_back({ex});\n    }}\n    return v;"
+                        )
+                    }
+                }
+            }
+            _ => unreachable!(),
+        };
+        let fname = if dbg {
+            format!("{name}_c")
+        } else {
+            name.clone()
+        };
+        let sig = format!("{ct} {fname}({})", params.join(", "));
+        self.add_helper(
+            &fname,
+            format!("{sig};"),
+            format!("{sig} {{\n{body}\n}}"),
+            false,
+        );
+        name
+    }
+
+    // ================================================================
+    // 比較（4.3）
+    // ================================================================
+
+    /// 型が `char` を含むか（含めば生成した比較を使う）。
+    pub(crate) fn has_char(t: &Ty) -> bool {
+        match t {
+            Ty::Char => true,
+            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(Self::has_char),
+            Ty::Vec(e) => Self::has_char(e),
+            _ => false,
+        }
+    }
+
+    /// 順序の比較の関数オブジェクトの型名（`std::less<T>` か生成した `kp_less_<型>`）。
+    pub(crate) fn less_ty(&mut self, t: &Ty) -> String {
+        let ct = ctype(t).cpp();
+        if *t == Ty::Char {
+            self.use_rt(RuntimeId::Builtin);
+            return "kp_less_char".into();
+        }
+        if !Self::has_char(t) {
+            return format!("std::less<{ct}>");
+        }
+        let name = format!("kp_less_{}", self.mangle(t));
+        if self.helper_names.insert(name.clone()) {
+            let sig = format!("bool {name}::operator()(const {ct}& a, const {ct}& b) const");
+            let body = match t {
+                Ty::Tuple(ts) => {
+                    let mut lines = Vec::new();
+                    for (i, e) in ts.iter().enumerate() {
+                        let l = self.less_ty(e);
+                        let ga = tuple_get("a", i, ts.len());
+                        let gb = tuple_get("b", i, ts.len());
+                        lines.push(format!(
+                            "    if ({l}{{}}({ga}, {gb})) {{\n        return true;\n    }}\n    if ({l}{{}}({gb}, {ga})) {{\n        return false;\n    }}"
+                        ));
+                    }
+                    lines.push("    return false;".into());
+                    lines.join("\n")
+                }
+                Ty::Vec(e) => {
+                    let l = self.less_ty(e);
+                    format!(
+                        "    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), {l}{{}});"
+                    )
+                }
+                _ => panic!("変換器のバグ（未実装）: {t} の比較"),
+            };
+            self.add_helper(
+                &name,
+                format!("struct {name} {{\n    bool operator()(const {ct}& a, const {ct}& b) const;\n}};"),
+                format!("{sig} {{\n{body}\n}}"),
+                true,
+            );
+        }
+        name
+    }
+}
+
+/// タプルの i 番目の要素（`std::pair` は `.first` / `.second`）。
+pub(crate) fn tuple_get(x: &str, i: usize, n: usize) -> String {
+    if n == 2 {
+        format!("{x}.{}", if i == 0 { "first" } else { "second" })
+    } else {
+        format!("std::get<{i}>({x})")
+    }
+}

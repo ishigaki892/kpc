@@ -107,3 +107,12 @@ inline std::string kp_read_line() {
     kp_read_line_into(s);
     return s;
 }
+inline bool kp_in_has_token() {
+    while (kp_in_peek() != EOF && kp_in_space(kp_in_peek())) {
+        kp_in_get();
+    }
+    return kp_in_peek() != EOF;
+}
+inline bool kp_in_has_line() {
+    return kp_in_peek() != EOF;
+}

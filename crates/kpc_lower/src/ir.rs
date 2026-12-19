@@ -26,9 +26,34 @@ pub enum CType {
     Tuple(Vec<CType>),
     Vec(Box<CType>),
     Void,
+    /// 名前で書く型（構造体・クロージャ・生成した比較の関数オブジェクトなど）。
+    Named(String),
 }
 
 impl CType {
+    /// C++ の型名（C++出力 4.1）。
+    pub fn cpp(&self) -> String {
+        match self {
+            CType::I64 => "i64".into(),
+            CType::I128 => "i128".into(),
+            CType::F64 => "double".into(),
+            CType::F80 => "long double".into(),
+            CType::Bool => "bool".into(),
+            CType::Char => "char".into(),
+            CType::UChar => "unsigned char".into(),
+            CType::Str => "std::string".into(),
+            CType::Range => "kp_range".into(),
+            CType::Pair(a, b) => format!("std::pair<{}, {}>", a.cpp(), b.cpp()),
+            CType::Tuple(ts) => {
+                let v: Vec<String> = ts.iter().map(CType::cpp).collect();
+                format!("std::tuple<{}>", v.join(", "))
+            }
+            CType::Vec(e) => format!("std::vector<{}>", e.cpp()),
+            CType::Void => "void".into(),
+            CType::Named(n) => n.clone(),
+        }
+    }
+
     /// 値でコピーしてよい小さな型か（C++出力 6.1 の一時変数の型）。
     pub fn is_small(&self) -> bool {
         match self {
@@ -105,6 +130,18 @@ pub enum CExpr {
     },
     /// `std::numeric_limits<double>::infinity()` のような名前をそのまま書く式。
     Raw(String),
+    /// 波括弧の初期化 `T{a, b}`（要素は左から右に評価される）。
+    Init {
+        ty: CType,
+        elems: Vec<CExpr>,
+    },
+    /// 丸括弧の構築 `T(a, b)`（`std::vector<T>(n, x)` など）。
+    Construct {
+        ty: CType,
+        args: Vec<CExpr>,
+    },
+    /// メンバー `e.first`・`e.u_x`。
+    Member(Box<CExpr>, String),
 }
 
 impl CExpr {
@@ -126,7 +163,11 @@ impl CExpr {
     pub fn is_pure(&self) -> bool {
         match self {
             CExpr::Lit(_) | CExpr::Var(_) | CExpr::Raw(_) => true,
-            CExpr::Get(e, _) | CExpr::Unary(_, e) | CExpr::Cast(_, e) => e.is_pure(),
+            CExpr::Get(e, _) | CExpr::Unary(_, e) | CExpr::Cast(_, e) | CExpr::Member(e, _) => {
+                e.is_pure()
+            }
+            CExpr::Init { elems, .. } => elems.iter().all(CExpr::is_pure),
+            CExpr::Construct { args, .. } => args.iter().all(CExpr::is_pure),
             CExpr::Index(a, b) | CExpr::Binary(_, a, b) => a.is_pure() && b.is_pure(),
             CExpr::Cond(a, b, c) => a.is_pure() && b.is_pure() && c.is_pure(),
             CExpr::Check { args, inner, .. } => args.iter().all(CExpr::is_pure) && inner.is_pure(),
@@ -144,16 +185,31 @@ impl CExpr {
 
 /// 純粋な補助関数（数値の計算だけをするもの）の名前の接頭辞。
 const PURE_HELPERS: &[&str] = &[
+    "kp_idx",
+    "kp_len",
+    "kp_to_",
+    "kp_ipow_",
     "kp_floor_div_",
     "kp_ceil_div_",
     "kp_mod_floor_",
     "kp_range_excl",
     "kp_range_incl",
+    "kp_range_rev",
+    "kp_range_step",
+    "kp_range_contains",
+    "kp_range_len",
+    "kp_range_at",
+    "kp_range_sum",
+    "kp_is_inf_",
+    "kp_gcd_",
+    "kp_lcm_",
+    "kp_popcount_",
+    "kp_isqrt_",
     "kp_i128",
 ];
 
 /// 純粋なメソッド。
-const PURE_METHODS: &[&str] = &["empty", "size"];
+const PURE_METHODS: &[&str] = &["empty", "size", "back", "front"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RefKind {
@@ -179,6 +235,14 @@ pub enum CStmt {
     },
     While {
         cond: CExpr,
+        body: Vec<CStmt>,
+    },
+    /// 範囲 for `for (const T& x : iter) { body }`（型は明示する）。
+    RangeFor {
+        ty: CType,
+        kind: RefKind,
+        var: String,
+        iter: CExpr,
         body: Vec<CStmt>,
     },
     /// `for (init; cond; step) { body }`
@@ -233,19 +297,33 @@ pub enum RuntimeId {
     Inf,
     Div,
     Ovf,
+    Pow,
+    Conv,
+    Num,
     Range,
+    Idx,
+    Coll,
+    Builtin,
+    Rng,
     In,
     Out,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 8] = [
+    pub const ALL: [RuntimeId; 15] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
         RuntimeId::Div,
         RuntimeId::Ovf,
+        RuntimeId::Pow,
+        RuntimeId::Conv,
+        RuntimeId::Num,
         RuntimeId::Range,
+        RuntimeId::Idx,
+        RuntimeId::Coll,
+        RuntimeId::Builtin,
+        RuntimeId::Rng,
         RuntimeId::In,
         RuntimeId::Out,
     ];
@@ -259,7 +337,14 @@ impl RuntimeId {
             Inf => (&[Core], &[]),
             Div => (&[Core], &[Fail]),
             Ovf => (&[Fail], &[]),
+            Pow => (&[Core], &[Fail]),
+            Conv => (&[Fail], &[]),
+            Num => (&[Core], &[Fail]),
             Range => (&[Core], &[Fail]),
+            Idx => (&[Range], &[Fail]),
+            Coll => (&[Core], &[Fail]),
+            Builtin => (&[Coll], &[Fail]),
+            Rng => (&[Core], &[Fail]),
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
         }
@@ -267,7 +352,7 @@ impl RuntimeId {
 
     /// デバッグ用だけの断片か（提出用では呼ばれないので出さない）。
     pub fn debug_only(self) -> bool {
-        matches!(self, RuntimeId::Ovf)
+        matches!(self, RuntimeId::Ovf | RuntimeId::Conv)
     }
 }
 
@@ -278,6 +363,20 @@ pub struct CSettings {
     pub yes: Vec<u8>,
     pub no: Vec<u8>,
     pub interactive: bool,
+    /// `@seed` の値（無ければ None で実行時刻から）。
+    pub seed: Option<u64>,
+}
+
+/// 型ごとに生成した補助関数（C++出力 8.2）。宣言と本体の C++ を持つ。
+#[derive(Clone, PartialEq, Debug)]
+pub struct GenHelper {
+    pub name: String,
+    /// 10 段目の宣言（関数オブジェクトなら 5 段目の構造体の定義）。
+    pub decl: String,
+    /// 11 段目の本体。
+    pub def: String,
+    /// 関数オブジェクト（5 段目）か。
+    pub functor: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -287,6 +386,8 @@ pub struct CppProgram {
     /// 出力する断片（D で依存を閉じたもの。並びは出力の順）。
     pub runtime: Vec<RuntimeId>,
     pub globals: Vec<CGlobal>,
+    /// 型ごとに生成した補助関数（要求された順）。
+    pub helpers: Vec<GenHelper>,
     pub funcs: Vec<CFunc>,
     /// `main()` の最上位の文（前置きは文字列化が足す）。
     pub main: Vec<CStmt>,

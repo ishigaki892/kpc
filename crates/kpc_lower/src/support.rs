@@ -1,6 +1,6 @@
 //! 下げが扱える範囲の確かめ（暫定）。
 //!
-//! 型推論は全文法を扱うが、下げは縦の一本道（CLAUDE.md 7 章の 4）の範囲しかまだ作っていない。
+//! 型推論は全文法を扱うが、下げはまだ全部を作っていない（CLAUDE.md 7 章の 8 を層ごとに進めている）。
 //! 下げを広げる（実装の順番 8）までは、範囲の外の構文・型があれば下げる前に見つけて
 //! 「開発中」の診断にし、下げの中で内部エラーにしない。下げを広げたら消す。
 
@@ -114,9 +114,21 @@ impl Walker<'_> {
     }
 
     fn place(&mut self, p: &HirPlace) {
-        if !matches!(p.kind, HirPlaceKind::Name { .. } | HirPlaceKind::Wild) {
-            self.found
-                .push((self.hir.span(p.id), "添字・フィールドへの代入".into()));
+        match &p.kind {
+            HirPlaceKind::Name { .. } | HirPlaceKind::Wild => {}
+            HirPlaceKind::Index { base, index } => {
+                self.expr(base);
+                self.expr(index);
+            }
+            HirPlaceKind::TupleIndex { base, .. } => self.expr(base),
+            HirPlaceKind::Tuple(ps) => {
+                for q in ps {
+                    self.place(q);
+                }
+            }
+            HirPlaceKind::Field { .. } => self
+                .found
+                .push((self.hir.span(p.id), "フィールドへの代入".into())),
         }
     }
 
@@ -137,14 +149,6 @@ impl Walker<'_> {
             HirStmtKind::Read(items) => {
                 for it in items {
                     self.place(&it.place);
-                    use HirReadTypeKind as K;
-                    if !matches!(
-                        it.ty.kind,
-                        K::Int | K::Int1 | K::I128 | K::Float | K::F80 | K::Str | K::Char | K::Line
-                    ) {
-                        self.found
-                            .push((self.hir.span(it.id), "この形の read".into()));
-                    }
                 }
             }
             HirStmtKind::Expr(e) => self.expr(e),
@@ -157,16 +161,21 @@ impl Walker<'_> {
             HirExprKind::Int { .. }
             | HirExprKind::Float { .. }
             | HirExprKind::Bool(_)
+            | HirExprKind::Char(_)
             | HirExprKind::Str(_)
             | HirExprKind::Var(_)
             | HirExprKind::Const { .. }
             | HirExprKind::Continue { .. } => {}
-            HirExprKind::Paren(x) => self.expr(x),
-            HirExprKind::Unary { expr, .. } => self.expr(expr),
-            HirExprKind::Binary { op, lhs, rhs } => {
-                if matches!(op, BinOp::In | BinOp::NotIn | BinOp::Pow) {
-                    self.no(e, "この演算子");
+            HirExprKind::FStr(parts) => {
+                for p in parts {
+                    if let HirFStrPart::Expr(x) = p {
+                        self.expr(x);
+                    }
                 }
+            }
+            HirExprKind::Paren(x) | HirExprKind::FromEnd(x) => self.expr(x),
+            HirExprKind::Unary { expr, .. } => self.expr(expr),
+            HirExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
             }
@@ -183,9 +192,43 @@ impl Walker<'_> {
                 self.expr(hi);
             }
             HirExprKind::Call { callee, args } => {
-                if !matches!(callee, Callee::User(_) | Callee::Builtin(Builtin::Print)) {
+                let ok = match callee {
+                    Callee::User(_) | Callee::TypeConv(_) => true,
+                    Callee::Builtin(b) => !matches!(
+                        b,
+                        Builtin::Dbg
+                            | Builtin::Adj
+                            | Builtin::Bfs
+                            | Builtin::Toposort
+                            | Builtin::Dijkstra
+                            | Builtin::Segtree
+                            | Builtin::LazySegtree
+                            | Builtin::Dsu
+                            | Builtin::Fenwick
+                            | Builtin::SccGraph
+                            | Builtin::MaxFlow
+                            | Builtin::McfGraph
+                            | Builtin::TwoSat
+                            | Builtin::Convolution
+                            | Builtin::SuffixArray
+                            | Builtin::LcpArray
+                            | Builtin::ZAlgorithm
+                            | Builtin::PowMod
+                            | Builtin::InvMod
+                            | Builtin::FloorSum
+                            | Builtin::Crt
+                    ),
+                    _ => false,
+                };
+                if !ok {
                     self.no(e, "この呼び出し");
                 }
+                for a in args {
+                    self.expr(&a.value);
+                }
+            }
+            HirExprKind::MethodCall { recv, args, .. } => {
+                self.expr(recv);
                 for a in args {
                     self.expr(&a.value);
                 }
@@ -197,28 +240,52 @@ impl Walker<'_> {
                     self.expr(x);
                 }
             }
-            HirExprKind::Block(b) => self.block(b),
+            HirExprKind::Block(b) | HirExprKind::Loop { body: b } => self.block(b),
             HirExprKind::While { cond, body } => {
                 self.expr(cond);
                 self.block(body);
             }
-            HirExprKind::For { iter, body, pat } => {
-                if !matches!(iter.kind, HirExprKind::Range { .. })
-                    || !matches!(pat.kind, HirForPatKind::Bind(_) | HirForPatKind::Wild)
-                {
-                    self.no(e, "範囲以外の for");
-                }
+            HirExprKind::For { iter, body, .. } => {
                 self.expr(iter);
                 self.block(body);
             }
             HirExprKind::Break { value, .. } => {
-                if value.is_some() {
-                    self.no(e, "値付きの break");
+                if let Some(v) = value {
+                    self.expr(v);
                 }
             }
             HirExprKind::Return(v) => {
                 if let Some(v) = v {
                     self.expr(v);
+                }
+            }
+            HirExprKind::Index { base, index } => {
+                self.expr(base);
+                self.expr(index);
+            }
+            HirExprKind::Slice { base, lo, hi, .. } => {
+                self.expr(base);
+                for x in [lo, hi].into_iter().flatten() {
+                    self.expr(x);
+                }
+            }
+            HirExprKind::TupleIndex { base, .. } => self.expr(base),
+            HirExprKind::Tuple(xs) | HirExprKind::Array(xs) => {
+                for x in xs {
+                    self.expr(x);
+                }
+            }
+            HirExprKind::Repeat { elem, count } => {
+                self.expr(elem);
+                self.expr(count);
+            }
+            HirExprKind::Comprehension { elem, clauses } => {
+                self.expr(elem);
+                for c in clauses {
+                    self.expr(&c.iter);
+                    for x in &c.conds {
+                        self.expr(x);
+                    }
                 }
             }
             _ => self.no(e, "この式"),

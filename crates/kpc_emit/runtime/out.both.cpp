@@ -42,3 +42,25 @@ inline void kp_print_char(char c) {
 inline void kp_print_str(const std::string& s) {
     kp_out_str(s);
 }
+inline std::string kp_tostr_int(i64 x) {
+    return std::to_string(x);
+}
+inline std::string kp_tostr_float(double x) {
+    std::ostringstream o;
+    o << std::fixed << std::setprecision(kp_prec) << x;
+    return o.str();
+}
+inline std::string kp_tostr_f80(long double x) {
+    std::ostringstream o;
+    o << std::fixed << std::setprecision(kp_prec) << x;
+    return o.str();
+}
+inline std::string kp_tostr_bool(bool x) {
+    return x ? "true" : "false";
+}
+inline std::string kp_tostr_char(char c) {
+    return std::string(1, c);
+}
+inline std::string kp_tostr_str(const std::string& s) {
+    return s;
+}

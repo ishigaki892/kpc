@@ -5,6 +5,9 @@
 //! 内部エラー（変換器のバグ）で止まる（CLAUDE.md 4 章の 2）。
 
 pub mod build;
+mod calls;
+mod coll;
+pub mod helpers;
 pub mod ir;
 pub mod strip;
 pub mod support;
@@ -35,6 +38,9 @@ pub fn lower(
         src,
         plan: &plan,
         runtime: BTreeSet::new(),
+        mode,
+        helpers: Vec::new(),
+        helper_names: BTreeSet::new(),
     };
     let mut funcs = Vec::new();
     for (i, inst) in typed.instances.iter().enumerate() {
@@ -53,18 +59,21 @@ pub fn lower(
             name: n.clone(),
         })
         .collect();
-    let used = b.runtime;
+    let used = std::mem::take(&mut b.runtime);
+    let helpers = std::mem::take(&mut b.helpers);
     let settings = CSettings {
         precision: hir.settings.precision.unwrap_or(15),
         yes: hir.settings.yes.clone().unwrap_or_else(|| b"Yes".to_vec()),
         no: hir.settings.no.clone().unwrap_or_else(|| b"No".to_vec()),
         interactive: hir.settings.interactive,
+        seed: hir.settings.seed,
     };
     let mut prog = CppProgram {
         mode,
         settings,
         runtime: Vec::new(),
         globals: globals_ordered,
+        helpers,
         funcs,
         main,
     };
@@ -114,7 +123,10 @@ fn has_unreachable(prog: &CppProgram) -> bool {
         ss.iter().any(|s| match s {
             CStmt::Unreachable(_) => true,
             CStmt::If { then, els, .. } => walk(then) || walk(els),
-            CStmt::While { body, .. } | CStmt::For { body, .. } | CStmt::Block(body) => walk(body),
+            CStmt::While { body, .. }
+            | CStmt::For { body, .. }
+            | CStmt::RangeFor { body, .. }
+            | CStmt::Block(body) => walk(body),
             _ => false,
         })
     }

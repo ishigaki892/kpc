@@ -44,6 +44,10 @@ fn stmt(s: &mut CStmt) {
             expr(step);
             stmts(body);
         }
+        CStmt::RangeFor { iter, body, .. } => {
+            expr(iter);
+            stmts(body);
+        }
         CStmt::Block(b) => stmts(b),
         CStmt::Return(Some(e)) => expr(e),
         CStmt::Return(None)
@@ -59,7 +63,12 @@ fn stmt(s: &mut CStmt) {
 fn expr(e: &mut CExpr) {
     match e {
         CExpr::Lit(_) | CExpr::Var(_) | CExpr::Raw(_) => {}
-        CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) => expr(a),
+        CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Member(a, _) => expr(a),
+        CExpr::Init { elems: args, .. } | CExpr::Construct { args, .. } => {
+            for a in args {
+                expr(a);
+            }
+        }
         CExpr::Index(a, b) | CExpr::Binary(_, a, b) => {
             expr(a);
             expr(b);

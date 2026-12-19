@@ -1,0 +1,4 @@
+read N: int, K: int, A: [int; N]
+A.sort()
+pages = N /^ K           // N 個を K 個ずつに分けたときの組数
+print(pages, A[^1] - A[0])

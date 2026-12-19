@@ -1,0 +1,59 @@
+// 配列・添字・スライス・タプル・内包表記（C++出力 6.5・6.7）
+read N: int, A: [int; N]
+print(A)
+print(len(A), A[0], A[^1], A[N - 2])
+print(A[1..3], A[..^1], A[^2..], A[1..=2])
+print(A[2..2], A[0..=-1])
+B = [0; 3]
+B[1] = 5
+B[2] += 7
+B[0] -= 1
+print(B)
+G = [[0; 3]; 2]
+G[1][2] = 9
+G[0][0] += 4
+print(G)
+C = [x * x for x in A if x % 2 == 1]
+print(C)
+P = [(i, j) for i in 0..3 for j in 0..i]
+print(P)
+t = (1, "ab", 'c')
+print(t.0, t.1, t.2)
+p = (3, 4)
+p.0 += 10
+print(p)
+(u, v) = p
+print(u + v)
+seen = [false; 4]
+seen[2] = true
+print(seen)
+for mut s in seen {
+    s = !s
+}
+print(seen, seen[0])
+s = "hello"
+print(s[1], s[1..^1], len(s))
+for c in s {
+    print(c, end = "")
+}
+print("")
+cnt = 0
+for x in A {
+    cnt += x
+}
+print(cnt)
+for (i, x) in A.enumerate() {
+    if i == 1 { continue }
+    print(i, x)
+}
+for (x, y) in zip(A, [10, 20]) {
+    print(x + y)
+}
+for (a, b) in P {
+    print(a * 10 + b, end = " ")
+}
+print("")
+print(A, sep = ",")
+print([[1, 2], [3]])
+print([(1, 'x'), (2, 'y')])
+print(f"A={A} t={t} {1 + 2}")

@@ -1,0 +1,13 @@
+// read のいろいろな形（C++出力 6.8）
+read N: int, rows: [[int]; N]
+print(len(rows), rows[0], len(rows[1]), rows[2])
+read M: int, edges: [(int1, int1, int); M]
+print(edges)
+read H: int, W: int, grid: [str; H]
+print(grid[1][2], grid, W)
+read title: line
+print(title)
+read K: int, mat: [[int; 2]; K]
+print(mat)
+read rest: [int; *]
+print(rest, len(rest))

@@ -44,9 +44,10 @@ fn collect_labels(ss: &[CStmt], out: &mut BTreeSet<String>) {
                 collect_labels(then, out);
                 collect_labels(els, out);
             }
-            CStmt::While { body, .. } | CStmt::For { body, .. } | CStmt::Block(body) => {
-                collect_labels(body, out)
-            }
+            CStmt::While { body, .. }
+            | CStmt::For { body, .. }
+            | CStmt::RangeFor { body, .. }
+            | CStmt::Block(body) => collect_labels(body, out),
             _ => {}
         }
     }
@@ -91,6 +92,14 @@ fn stmt(s: &CStmt, scope: &mut Vec<BTreeSet<String>>, labels: &BTreeSet<String>,
             block(body, scope, labels, f);
             scope.pop();
         }
+        CStmt::RangeFor {
+            var, iter, body, ..
+        } => {
+            expr(iter, scope, f);
+            scope.push(BTreeSet::from([var.clone()]));
+            block(body, scope, labels, f);
+            scope.pop();
+        }
         CStmt::Block(b) => block(b, scope, labels, f),
         CStmt::Goto(l) => assert!(labels.contains(l), "変換器のバグ: {f} のラベル {l} が無い"),
         CStmt::Return(Some(e)) => expr(e, scope, f),
@@ -107,7 +116,14 @@ fn expr(e: &CExpr, scope: &[BTreeSet<String>], f: &str) {
             );
         }
         CExpr::Lit(_) | CExpr::Raw(_) => {}
-        CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) => expr(a, scope, f),
+        CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Member(a, _) => {
+            expr(a, scope, f)
+        }
+        CExpr::Init { elems: args, .. } | CExpr::Construct { args, .. } => {
+            for a in args {
+                expr(a, scope, f);
+            }
+        }
         CExpr::Index(a, b) | CExpr::Binary(_, a, b) => {
             expr(a, scope, f);
             expr(b, scope, f);
