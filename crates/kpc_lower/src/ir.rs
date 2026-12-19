@@ -288,6 +288,8 @@ pub enum CStmt {
     Line(Span),
     /// 文の検査ノード（`dbg` など）：デバッグ用は中の文をブロックにして出し、段階 C が空にする。
     DebugOnly(Vec<CStmt>),
+    /// 関数の先頭の再帰の深さの検査 `kp_depth_guard kp_dg(位置);`（文の検査ノード。段階 C が消す）。
+    DepthGuard(Pos),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -372,10 +374,12 @@ pub enum RuntimeId {
     Modint,
     Acl,
     Dbg,
+    Depth,
+    Stack,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 22] = [
+    pub const ALL: [RuntimeId; 24] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -398,6 +402,8 @@ impl RuntimeId {
         RuntimeId::Modint,
         RuntimeId::Acl,
         RuntimeId::Dbg,
+        RuntimeId::Depth,
+        RuntimeId::Stack,
     ];
 
     /// 依存（両方の本体の依存、デバッグ用の本体だけの依存）。8.1 の表。
@@ -426,6 +432,8 @@ impl RuntimeId {
             Modint => (&[Out, In], &[Fail]),
             Acl => (&[Core], &[Fail]),
             Dbg => (&[Fail, Out], &[]),
+            Depth => (&[Fail], &[]),
+            Stack => (&[Core], &[]),
         }
     }
 
@@ -433,7 +441,7 @@ impl RuntimeId {
     pub fn debug_only(self) -> bool {
         matches!(
             self,
-            RuntimeId::Ovf | RuntimeId::Conv | RuntimeId::Clos | RuntimeId::Dbg
+            RuntimeId::Ovf | RuntimeId::Conv | RuntimeId::Clos | RuntimeId::Dbg | RuntimeId::Depth
         )
     }
 }
@@ -447,6 +455,8 @@ pub struct CSettings {
     pub interactive: bool,
     /// `@seed` の値（無ければ None で実行時刻から）。
     pub seed: Option<u64>,
+    /// `@stack` の MiB（あれば最上位の文を `kp_main_body()` に出す）。
+    pub stack: Option<u32>,
 }
 
 /// 型ごとに生成した補助関数（C++出力 8.2）。宣言と本体の C++ を持つ。

@@ -1,0 +1,7 @@
+@stack 512
+// @stack と再帰の深さの警告（C++出力 9.1・3.4）。深さ 2*10^5 の再帰
+fn depth(n) -> int {
+    if n == 0 { 0 } else { depth(n - 1) + 1 }
+}
+read n: int
+print(depth(n))

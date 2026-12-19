@@ -127,6 +127,9 @@ pub fn lower(
     let mut consts = std::mem::take(&mut b.consts);
     consts.sort_by_key(|(sp, c)| (sp.lo, c.name.clone()));
     let consts: Vec<CConst> = consts.into_iter().map(|(_, c)| c).collect();
+    if hir.settings.stack.is_some() {
+        b.use_rt(RuntimeId::Stack);
+    }
     let used = b.runtime.take();
     let helpers = std::mem::take(&mut b.helpers);
     let settings = CSettings {
@@ -135,6 +138,7 @@ pub fn lower(
         no: hir.settings.no.clone().unwrap_or_else(|| b"No".to_vec()),
         interactive: hir.settings.interactive,
         seed: hir.settings.seed,
+        stack: hir.settings.stack,
     };
     let mut prog = CppProgram {
         mode,

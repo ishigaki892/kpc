@@ -58,6 +58,7 @@ fn stmt(s: &mut CStmt) {
         }
         CStmt::Block(b) => stmts(b),
         CStmt::DebugOnly(b) => b.clear(),
+        CStmt::DepthGuard(_) => *s = CStmt::DebugOnly(Vec::new()),
         CStmt::Return(Some(e)) => expr(e),
         CStmt::Return(None)
         | CStmt::Break

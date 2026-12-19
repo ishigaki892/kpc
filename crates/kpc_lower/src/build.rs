@@ -436,7 +436,9 @@ impl<'a> Builder<'a> {
             let names = cx.names.clone();
             params.extend(self.capture_params(inst, fid, &names));
         }
-        let body = self.fn_body_block(&mut cx, &f.body, &i.ret);
+        let mut body = vec![CStmt::DepthGuard(self.pos(self.span(f.id)))];
+        self.use_rt(RuntimeId::Depth);
+        body.extend(self.fn_body_block(&mut cx, &f.body, &i.ret));
         let name = self.plan.inst_names[inst.index()].clone().unwrap();
         let span = self.span(f.id);
         if f.memo.is_some() {

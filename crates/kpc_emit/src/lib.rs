@@ -229,30 +229,33 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         w.at_output();
         w.blank();
     }
-    // 12 段目：main
+    // 12 段目：main。@stack があれば最上位の文を kp_main_body() に出す（9.1）
     w.at_output();
+    if prog.settings.stack.is_some() {
+        w.line("static void kp_main_body() {".into());
+        w.indent += 1;
+        w.stmts(&prog.main);
+        w.indent -= 1;
+        w.at_output();
+        w.line("}".into());
+        w.blank();
+    }
     w.line("int main() {".into());
     w.indent += 1;
     w.line("std::ios::sync_with_stdio(false);".into());
     w.line("std::cin.tie(nullptr);".into());
     w.line("std::cout << std::fixed << std::setprecision(kp_prec);".into());
-    w.stmts(&prog.main);
+    match prog.settings.stack {
+        Some(mib) => w.line(format!("kp_run_with_stack({mib}LL, kp_main_body);")),
+        None => w.stmts(&prog.main),
+    }
     w.at_output();
     w.line("return 0;".into());
     w.indent -= 1;
     w.line("}".into());
 
     let (lldb, gdb) = if prog.mode == Mode::Debug {
-        (
-            Some(
-                "settings set target.process.thread.step-avoid-regexp ^(std::|__gnu_cxx::|__gnu_pbds::|atcoder::|kp_)\n"
-                    .to_string(),
-            ),
-            Some(
-                "skip -rfu ^std::\nskip -rfu ^__gnu_cxx::\nskip -rfu ^__gnu_pbds::\nskip -rfu ^atcoder::\nskip -rfu ^kp_\n"
-                    .to_string(),
-            ),
-        )
+        debugger_settings(prog)
     } else {
         (None, None)
     };
@@ -464,6 +467,12 @@ impl Writer<'_> {
                     self.stmts(b);
                     self.indent -= 1;
                     self.line("}".into());
+                }
+            }
+            CStmt::DepthGuard(p) => {
+                if self.mode == Mode::Debug {
+                    let sp = Self::span_arg(p);
+                    self.line(format!("kp_depth_guard kp_dg({sp});"));
                 }
             }
             CStmt::Break => self.line("break;".into()),
@@ -740,4 +749,68 @@ pub fn source_comment_lines(text: &[u8]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// デバッガでステップインしない名前（9.6）：`std::`・`atcoder::` などと、この出力に出した
+/// ランタイム断片と補助関数の名前。利用者のコードを含む `kp_` の関数（`kp_clos_<n>`・
+/// `kp_testcases_<n>`・`kp_op_<n>`・`kp_main_body` など）は入れない。
+fn debugger_settings(prog: &CppProgram) -> (Option<String>, Option<String>) {
+    let mut names: Vec<String> = Vec::new();
+    for r in &prog.runtime {
+        let (both, dbg) = runtime::fragment(*r);
+        for text in [both, dbg] {
+            names.extend(fragment_names(text));
+        }
+    }
+    names.extend(prog.helpers.iter().map(|h| h.name.clone()));
+    names.sort();
+    names.dedup();
+    let mut pats: Vec<String> = ["std::", "__gnu_cxx::", "__gnu_pbds::", "atcoder::"]
+        .iter()
+        .map(|s| format!("^{s}"))
+        .collect();
+    // 名前の後ろは引数・型引数・メンバーの始まりか終わり（`kp_e` が `kp_eq_…` に当たらないように）。
+    pats.extend(names.iter().map(|n| format!("^{n}([(<:]|$)")));
+    let lldb = format!(
+        "settings set target.process.thread.step-avoid-regexp ({})\n",
+        pats.join("|")
+    );
+    let gdb: String = pats.iter().map(|p| format!("skip -rfu {p}\n")).collect();
+    (Some(lldb), Some(gdb))
+}
+
+/// 断片の中で定義する名前（字下げの無い行の最初の `kp_…(` と `struct kp_…`）。
+fn fragment_names(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in text.lines() {
+        if l.starts_with([' ', '/', '}', '#']) || l.starts_with("template") || l.is_empty() {
+            continue;
+        }
+        let ident_at = |i: usize| -> String {
+            l[i..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        };
+        if let Some(rest) = l.strip_prefix("struct ") {
+            if rest.starts_with("kp_") {
+                out.push(ident_at(7));
+            }
+            continue;
+        }
+        let mut from = 0;
+        while let Some(k) = l[from..].find("kp_") {
+            let i = from + k;
+            let name = ident_at(i);
+            let after = l[i + name.len()..].chars().next();
+            let boundary =
+                i == 0 || !l[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            if boundary && after == Some('(') {
+                out.push(name);
+                break;
+            }
+            from = i + name.len().max(1);
+        }
+    }
+    out
 }
