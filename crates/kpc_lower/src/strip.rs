@@ -57,6 +57,7 @@ fn stmt(s: &mut CStmt) {
             stmts(body);
         }
         CStmt::Block(b) => stmts(b),
+        CStmt::DebugOnly(b) => b.clear(),
         CStmt::Return(Some(e)) => expr(e),
         CStmt::Return(None)
         | CStmt::Break

@@ -457,6 +457,15 @@ impl Writer<'_> {
                 self.indent -= 1;
                 self.line("}".into());
             }
+            CStmt::DebugOnly(b) => {
+                if self.mode == Mode::Debug && !b.is_empty() {
+                    self.line("{".into());
+                    self.indent += 1;
+                    self.stmts(b);
+                    self.indent -= 1;
+                    self.line("}".into());
+                }
+            }
             CStmt::Break => self.line("break;".into()),
             CStmt::Continue => self.line("continue;".into()),
             CStmt::Goto(l) => self.line(format!("goto {l};")),

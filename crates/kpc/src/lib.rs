@@ -8,11 +8,14 @@ pub mod gxx;
 use kpc_base::{DiagnosticSink, SourceFile, StrTable};
 use kpc_emit::{EmitOptions, Emitted};
 pub use kpc_lower::ir::Mode;
+pub use kpc_sema::typed::RootKind;
 use kpc_syntax::{new_interner, parse_source};
 
 /// 変換の設定。
 pub struct Options {
     pub mode: Mode,
+    /// どの根のプログラムを出すか（本体・`gen`・`brute`。C++出力 2.1）。
+    pub root: RootKind,
     /// デバッグ用に `#line` を入れるか（`--no-line` で false）。
     pub line_directives: bool,
     /// `#line` と実行時エラーに書く元のファイル名。
@@ -48,16 +51,23 @@ pub fn convert(text: &[u8], opts: &Options) -> Outcome {
         Some(t) if !sink.has_errors() => t,
         _ => return stop(&sink),
     };
-    // 下げを広げるまでの暫定の確かめ（kpc_lower::support）。
-    if let Some((span, what)) = kpc_lower::support::unsupported(&a.hir, &typed) {
-        sink.push(kpc_base::Diagnostic::new(
-            kpc_base::Code::TODO,
-            span,
-            format!("{what}はまだ C++ に変換できない（開発中）"),
-        ));
-        return stop(&sink);
-    }
-    let prog = kpc_lower::lower(&a.hir, &typed, &interner, &strs, &src, opts.mode);
+    let root = match opts.root {
+        RootKind::Top => typed.root,
+        RootKind::Gen => typed.gen_root,
+        RootKind::Brute => typed.brute_root,
+    };
+    let Some(root) = root else {
+        let what = if opts.root == RootKind::Gen {
+            "gen"
+        } else {
+            "brute"
+        };
+        return Outcome {
+            emitted: None,
+            diagnostics: format!("{}: `{what}` のブロックが無い\n", opts.src_name),
+        };
+    };
+    let prog = kpc_lower::lower(&a.hir, &typed, &interner, &strs, &src, opts.mode, root);
     let emitted = kpc_emit::emit(
         &prog,
         &src,

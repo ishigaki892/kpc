@@ -254,6 +254,14 @@ fn roots() {
     err("gen { }\ngen { }", &["R0021@2:1"]);
 }
 
+#[test]
+fn settings() {
+    ok("@precision 12\n@yes \"YES\"\n@no \"NO\"\n@stack 512\n@seed 7\n@eps 1e-6\nprint(1)");
+    // 知らない設定と、値の形が違う設定
+    err("@precison 10\nprint(1)", &["R0022@1:2"]);
+    err("@yes 1\nprint(1)", &["R0022@1:2"]);
+}
+
 /// 仕様書のサンプルプログラム 4 つが名前解決のエラーなしで読める。DFS の `seen` と `g` は
 /// 関数から参照されるのでグローバルになる。
 #[test]

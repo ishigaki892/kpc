@@ -48,6 +48,7 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/memo.debug.cpp"),
         ),
         RuntimeId::Clos => ("", include_str!("../runtime/clos.debug.cpp")),
+        RuntimeId::Dbg => ("", include_str!("../runtime/dbg.debug.cpp")),
         RuntimeId::Acl => (
             include_str!("../runtime/acl.both.cpp"),
             include_str!("../runtime/acl.debug.cpp"),

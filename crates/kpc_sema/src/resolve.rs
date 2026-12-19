@@ -46,6 +46,7 @@ pub mod codes {
     pub const OR_BINDINGS: Code = Code::new(Stage::R, 19);
     pub const NOT_INT_CONST: Code = Code::new(Stage::R, 20);
     pub const DUPLICATE_ROOT: Code = Code::new(Stage::R, 21);
+    pub const BAD_SETTING: Code = Code::new(Stage::R, 22);
 }
 
 pub fn resolve(
@@ -749,10 +750,20 @@ impl<'a> Resolver<'a> {
                     ("eps", _) => {}
                     // 名前と値の形は構文解析が確かめている（字句・構文 6 章）。
                     _ => {
-                        let d = Diagnostic::new(
-                            Code::TODO,
-                            sp,
-                            format!("設定 @{text} はまだ変換器が扱えない（開発中）"),
+                        let known = [
+                            ("precision", "整数"),
+                            ("yes", "文字列"),
+                            ("no", "文字列"),
+                            ("interactive", "値なし"),
+                            ("stack", "整数"),
+                            ("seed", "整数"),
+                        ];
+                        let msg = match known.iter().find(|(n, _)| *n == text) {
+                            Some((_, k)) => format!("設定 @{text} の値は{k}で書く"),
+                            None => format!("知らない設定 @{text}"),
+                        };
+                        let d = Diagnostic::new(codes::BAD_SETTING, sp, msg).help(
+                            "使える設定は @precision 整数、@yes \"…\"、@no \"…\"、@interactive、@stack 整数、@seed 整数、@eps 数",
                         );
                         self.push(d);
                     }

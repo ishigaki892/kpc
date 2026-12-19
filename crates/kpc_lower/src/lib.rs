@@ -14,7 +14,6 @@ pub mod ir;
 pub mod lift;
 pub mod strip;
 mod structs;
-pub mod support;
 mod types;
 pub mod validate;
 
@@ -31,6 +30,7 @@ pub fn lower(
     strs: &StrTable,
     src: &SourceFile,
     mode: Mode,
+    root: kpc_sema::typed::InstanceId,
 ) -> CppProgram {
     // 段階 A
     let plan = build::plan(hir, typed, interner);
@@ -63,7 +63,7 @@ pub fn lower(
             InstanceKind::Root(_) => {}
         }
     }
-    let main = b.build_main(typed.root.expect("根のインスタンス"));
+    let main = b.build_main(root);
     // クロージャは本体が別のクロージャを作りうるので、全部の関数の後で作る。
     let closures: Vec<CClosure> = (0..typed.closures.len())
         .map(|i| b.build_closure(i as u32))
@@ -237,7 +237,8 @@ fn has_unreachable(prog: &CppProgram) -> bool {
             CStmt::While { body, .. }
             | CStmt::For { body, .. }
             | CStmt::RangeFor { body, .. }
-            | CStmt::Block(body) => walk(body),
+            | CStmt::Block(body)
+            | CStmt::DebugOnly(body) => walk(body),
             _ => false,
         })
     }

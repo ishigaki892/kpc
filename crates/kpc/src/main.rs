@@ -1,6 +1,7 @@
 //! kpc：競プロ専用言語 → C++ 変換器のドライバ（全体 10 章）。
 //!
-//! - `kpc build [--debug] [--no-line] [-o <出力>] <file.kp>`：C++ を書き出す。出力の既定は
+//! - `kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>`：C++ を書き出す
+//!   （`--gen` / `--brute` はその根のプログラム）。出力の既定は
 //!   提出用が `<名前>.cpp`、デバッグ用が `<名前>.debug.cpp`（`-o -` で標準出力）。デバッグ用は
 //!   `<出力>.lldbinit`・`<出力>.gdbinit` も書く
 //! - 開発用：`kpc lex <file>`（トークン列）、`kpc parse <file>`（AST の S 式と診断）
@@ -15,7 +16,7 @@ use std::process::ExitCode;
 /// 長い演算子の連鎖（深い AST）でもあふれないよう大きく取る。
 const STACK_SIZE: usize = 256 << 20;
 
-const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [-o <出力>] <file.kp>\n       kpc <lex|parse> <file.kp>";
+const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc <lex|parse> <file.kp>";
 
 fn main() -> ExitCode {
     std::thread::Builder::new()
@@ -82,10 +83,13 @@ fn build(args: &[String]) -> ExitCode {
     let mut out: Option<String> = None;
     let mut input: Option<String> = None;
     let mut it = args.iter();
+    let mut root = kpc::RootKind::Top;
     while let Some(a) = it.next() {
         match a.as_str() {
             "--debug" => mode = Mode::Debug,
             "--no-line" => line_directives = false,
+            "--gen" => root = kpc::RootKind::Gen,
+            "--brute" => root = kpc::RootKind::Brute,
             "-o" => match it.next() {
                 Some(o) => out = Some(o.clone()),
                 None => {
@@ -132,6 +136,7 @@ fn build(args: &[String]) -> ExitCode {
     };
     let opts = kpc::Options {
         mode,
+        root,
         line_directives,
         src_name: file_name(&input),
         out_name: if out == "-" {

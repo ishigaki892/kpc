@@ -70,7 +70,8 @@ fn collect_labels(ss: &[CStmt], out: &mut BTreeSet<String>) {
             CStmt::While { body, .. }
             | CStmt::For { body, .. }
             | CStmt::RangeFor { body, .. }
-            | CStmt::Block(body) => collect_labels(body, out),
+            | CStmt::Block(body)
+            | CStmt::DebugOnly(body) => collect_labels(body, out),
             _ => {}
         }
     }
@@ -123,7 +124,7 @@ fn stmt(s: &CStmt, scope: &mut Vec<BTreeSet<String>>, labels: &BTreeSet<String>,
             block(body, scope, labels, f);
             scope.pop();
         }
-        CStmt::Block(b) => block(b, scope, labels, f),
+        CStmt::Block(b) | CStmt::DebugOnly(b) => block(b, scope, labels, f),
         CStmt::Goto(l) => assert!(labels.contains(l), "変換器のバグ: {f} のラベル {l} が無い"),
         CStmt::Return(Some(e)) => expr(e, scope, f),
         _ => {}

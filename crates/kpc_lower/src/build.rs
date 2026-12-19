@@ -8,6 +8,7 @@ use crate::ir::*;
 use kpc_base::{Interner, SourceFile, Span, StrTable};
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
+use kpc_sema::typed::RootKind;
 use kpc_sema::typed::{CallTarget, InstanceId, InstanceKind, OpMark, TypedHir};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -459,6 +460,13 @@ impl<'a> Builder<'a> {
     }
 
     pub fn build_main(&mut self, root: InstanceId) -> Vec<CStmt> {
+        let kind = match self.typed.instance(root).kind {
+            InstanceKind::Root(k) => k,
+            _ => panic!("変換器のバグ: 根でないインスタンス"),
+        };
+        if kind != RootKind::Top {
+            return self.build_gen_main(root, kind);
+        }
         let mut cx = FnCx::new(root, self.local_names(Owner::Top, &[]));
         let mut out = Vec::new();
         self.stmts(&mut cx, &self.hir.top, &mut out);
@@ -475,6 +483,91 @@ impl<'a> Builder<'a> {
             out.push(CStmt::Expr(CExpr::call(name, vec![])));
         }
         out
+    }
+
+    /// `dbg(x, …)`（3.4 の文の検査ノード）。提出用では引数ごと消える（3.4、14 章）。
+    fn dbg(&mut self, cx: &mut FnCx, e: &HirExpr, args: &[HirArg]) -> Lowered {
+        // 段階 B は両モードで同じものを作り、段階 C が空にする（CLAUDE.md 4 章の 6）。
+        self.use_rt(RuntimeId::Dbg);
+        let mut inner = Vec::new();
+        let mut parts: Vec<CExpr> = Vec::new();
+        for (i, a) in args.iter().filter(|a| a.name.is_none()).enumerate() {
+            let sp = self.span(a.value.id);
+            let text = String::from_utf8_lossy(&self.src.text()[sp.lo as usize..sp.hi as usize])
+                .into_owned();
+            let label = format!("{}{text} = ", if i > 0 { ", " } else { "" });
+            parts.push(CExpr::Lit(CLit::Str(label.into_bytes())));
+            let t = self.ty_of(cx, &a.value);
+            let l = self.expr(cx, &a.value);
+            inner.extend(l.pre);
+            let Val::Expr(v) = l.val else {
+                return never(vec![CStmt::DebugOnly(inner)]);
+            };
+            let v = self.pure_or_temp_force(cx, v, &t, &mut inner);
+            let f = self.tostr_fn(&t);
+            parts.push(CExpr::call(f, vec![v]));
+        }
+        let body = parts
+            .into_iter()
+            .reduce(|a, b| CExpr::Binary("+", Box::new(a), Box::new(b)))
+            .unwrap_or(CExpr::Lit(CLit::Str(Vec::new())));
+        let p = self.pos(self.span(e.id));
+        inner.push(CStmt::Expr(CExpr::call(
+            "kp_dbg",
+            vec![
+                CExpr::Raw(format!("kp_span{{{}, {}}}", p.line, p.col)),
+                body,
+            ],
+        )));
+        Lowered {
+            pre: vec![CStmt::DebugOnly(inner)],
+            val: Val::Unit,
+        }
+    }
+
+    /// `gen` / `brute` の `main()`（7.5）。代入で作る定数を定義順に初期化してから本体を出す。
+    fn build_gen_main(&mut self, root: InstanceId, kind: RootKind) -> Vec<CStmt> {
+        let mut out = Vec::new();
+        let top = self.typed.root.expect("本体の根");
+        let mut kcx = FnCx::new(top, Default::default());
+        let mut cs: Vec<ConstId> = (0..self.hir.consts.len() as u32).map(ConstId).collect();
+        cs.sort_by_key(|c| self.hir.sym(self.hir.consts[c.index()].sym).decl.lo);
+        for c in cs {
+            // 最上位の変数を参照する定数は gen / brute から届かない（届けば意味検査が止める）。
+            if !self.const_uses_top_var(c) {
+                self.const_def(&mut kcx, c, &mut out);
+            }
+        }
+        let (owner, body) = match kind {
+            RootKind::Gen => (Owner::Gen, self.hir.gen_body.as_ref()),
+            _ => (Owner::Brute, self.hir.brute_body.as_ref()),
+        };
+        let body = body.expect("変換器のバグ: 根の本体が無い");
+        let mut cx = FnCx::new(root, self.local_names(owner, &[]));
+        self.stmts(&mut cx, &body.stmts, &mut out);
+        if let Some(t) = &body.tail {
+            out.push(CStmt::Line(self.span(t.id)));
+            let l = self.expr(&mut cx, t);
+            out.extend(l.pre);
+            if let Val::Expr(v) = l.val {
+                self.discard(v, &mut out);
+            }
+        }
+        out
+    }
+
+    /// 定数の右辺が最上位の変数（定数でないもの）を参照するか。
+    fn const_uses_top_var(&self, c: ConstId) -> bool {
+        let mut found = false;
+        kpc_sema::visit::expr(self.hir, &self.hir.consts[c.index()].value, &mut |n| {
+            if let kpc_sema::visit::Node::Expr(x) = n
+                && let HirExprKind::Var(s) = &x.kind
+                && !matches!(self.hir.sym(*s).kind, SymbolKind::Const { .. })
+            {
+                found = true;
+            }
+        });
+        found
     }
 
     // ================================================================
@@ -1900,6 +1993,15 @@ impl<'a> Builder<'a> {
 
     /// 連鎖比較の隣り合う 2 項の比較。型が違う数値なら広い方（数値の束の上限）へそろえる。
     fn chain_cmp(&mut self, op: CmpOp, lt: &Ty, rt: &Ty, a: CExpr, b: CExpr) -> CExpr {
+        // `in` は隣り合う 2 項ごとに `in` の規則を当てる（字句・構文 12 章の提案）。
+        if let CmpOp::In | CmpOp::NotIn = op {
+            let c = self.contains(rt, a, b);
+            return if op == CmpOp::NotIn {
+                CExpr::Unary("!", Box::new(c))
+            } else {
+                c
+            };
+        }
         if lt == rt {
             return self.compare(op, lt, a, b);
         }
@@ -1944,6 +2046,7 @@ impl<'a> Builder<'a> {
     ) -> Lowered {
         match callee {
             Callee::Builtin(Builtin::Print) => self.print(cx, args),
+            Callee::Builtin(Builtin::Dbg) => self.dbg(cx, e, args),
             Callee::Builtin(Builtin::Segtree | Builtin::LazySegtree) => self.acl_new(cx, e, args),
             Callee::Builtin(b) => {
                 let vals: Vec<&HirExpr> = args.iter().map(|a| &a.value).collect();

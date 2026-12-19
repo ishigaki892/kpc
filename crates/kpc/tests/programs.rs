@@ -37,9 +37,10 @@ fn read_or_empty(p: &Path) -> Vec<u8> {
     std::fs::read(p).unwrap_or_default()
 }
 
-fn opts(mode: Mode) -> Options {
+fn opts_root(mode: Mode, root: kpc::RootKind) -> Options {
     Options {
         mode,
+        root,
         line_directives: true,
         src_name: "main.kp".into(),
         out_name: "main.cpp".into(),
@@ -47,8 +48,12 @@ fn opts(mode: Mode) -> Options {
 }
 
 fn to_cpp(kp: &Path, mode: Mode) -> String {
+    to_cpp_root(kp, mode, kpc::RootKind::Top)
+}
+
+fn to_cpp_root(kp: &Path, mode: Mode, root: kpc::RootKind) -> String {
     let text = std::fs::read(kp).unwrap();
-    let o = convert(&text, &opts(mode));
+    let o = convert(&text, &opts_root(mode, root));
     match o.emitted {
         Some(e) => e.cpp,
         None => panic!("{}: 変換できない:\n{}", kp.display(), o.diagnostics),
@@ -71,16 +76,30 @@ struct RunResult {
 
 /// 変換 → コンパイル → 実行。コンパイルに失敗したら g++ のメッセージ付きで panic する。
 fn build_and_run(g: &gxx::Gxx, kp: &Path, mode: Mode, input: &[u8]) -> RunResult {
-    let tag = match mode {
-        Mode::Debug => "debug",
-        Mode::Submit => "submit",
+    build_and_run_root(g, kp, mode, kpc::RootKind::Top, input)
+}
+
+fn build_and_run_root(
+    g: &gxx::Gxx,
+    kp: &Path,
+    mode: Mode,
+    root: kpc::RootKind,
+    input: &[u8],
+) -> RunResult {
+    let tag = match (mode, root) {
+        (Mode::Debug, kpc::RootKind::Top) => "debug",
+        (Mode::Submit, kpc::RootKind::Top) => "submit",
+        (Mode::Debug, kpc::RootKind::Gen) => "gen-debug",
+        (Mode::Submit, kpc::RootKind::Gen) => "gen-submit",
+        (Mode::Debug, kpc::RootKind::Brute) => "brute-debug",
+        (Mode::Submit, kpc::RootKind::Brute) => "brute-submit",
     };
     let stem = kp.file_stem().unwrap().to_string_lossy();
     let parent = kp.parent().unwrap().file_name().unwrap().to_string_lossy();
     let dir = work_dir(&format!("{parent}-{stem}-{tag}"));
     let cpp = dir.join("main.cpp");
     let exe = dir.join("main");
-    let src = to_cpp(kp, mode);
+    let src = to_cpp_root(kp, mode, root);
     std::fs::write(&cpp, &src).unwrap();
     if let Err(msg) = g.compile(&cpp, &exe, mode) {
         panic!(
@@ -218,12 +237,44 @@ fn runtime_errors() {
     });
 }
 
+/// gen / brute の根（`tests/programs/roots`）：本体は `.out`、gen は `.gen.out`、brute は
+/// `.brute.out` と比べる。入力は本体と brute が `.in`、gen は無し（`@seed` で決める）。
+#[test]
+fn roots() {
+    let Some(g) = gxx_or_skip() else { return };
+    run_all(kp_files("roots"), |kp| {
+        let input = read_or_empty(&kp.with_extension("in"));
+        for (root, ext, inp) in [
+            (kpc::RootKind::Top, "out", &input[..]),
+            (kpc::RootKind::Gen, "gen.out", &[][..]),
+            (kpc::RootKind::Brute, "brute.out", &input[..]),
+        ] {
+            let expected = read_or_empty(&kp.with_extension(ext));
+            for mode in [Mode::Debug, Mode::Submit] {
+                let r = build_and_run_root(g, kp, mode, root, inp);
+                if r.code != Some(0) || r.stdout != expected {
+                    return Err(format!(
+                        "{} ({root:?} {mode:?}): 終了コード {:?}\n--- 期待 ---\n{}--- 実際 ---\n{}--- stderr ---\n{}",
+                        kp.display(),
+                        r.code,
+                        s(&expected),
+                        s(&r.stdout),
+                        s(&r.stderr)
+                    ));
+                }
+            }
+        }
+        Ok(())
+    });
+}
+
 fn all_programs() -> Vec<PathBuf> {
     let mut v = kp_files("run");
     v.extend(kp_files("rterr"));
     v.extend(kp_files("header"));
     v.extend(kp_files("acl/run"));
     v.extend(kp_files("acl/rterr"));
+    v.extend(kp_files("roots"));
     v
 }
 

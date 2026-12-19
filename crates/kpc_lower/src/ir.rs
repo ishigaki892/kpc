@@ -286,6 +286,8 @@ pub enum CStmt {
     Unreachable(Pos),
     /// 元の位置（文字列化がデバッグ用のときだけ `#line` にする。C++出力 3.2）。
     Line(Span),
+    /// 文の検査ノード（`dbg` など）：デバッグ用は中の文をブロックにして出し、段階 C が空にする。
+    DebugOnly(Vec<CStmt>),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -369,10 +371,11 @@ pub enum RuntimeId {
     Out,
     Modint,
     Acl,
+    Dbg,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 21] = [
+    pub const ALL: [RuntimeId; 22] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -394,6 +397,7 @@ impl RuntimeId {
         RuntimeId::Out,
         RuntimeId::Modint,
         RuntimeId::Acl,
+        RuntimeId::Dbg,
     ];
 
     /// 依存（両方の本体の依存、デバッグ用の本体だけの依存）。8.1 の表。
@@ -421,12 +425,16 @@ impl RuntimeId {
             Out => (&[Core], &[]),
             Modint => (&[Out, In], &[Fail]),
             Acl => (&[Core], &[Fail]),
+            Dbg => (&[Fail, Out], &[]),
         }
     }
 
     /// デバッグ用だけの断片か（提出用では呼ばれないので出さない）。
     pub fn debug_only(self) -> bool {
-        matches!(self, RuntimeId::Ovf | RuntimeId::Conv | RuntimeId::Clos)
+        matches!(
+            self,
+            RuntimeId::Ovf | RuntimeId::Conv | RuntimeId::Clos | RuntimeId::Dbg
+        )
     }
 }
 
