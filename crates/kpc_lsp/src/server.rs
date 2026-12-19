@@ -143,12 +143,15 @@ struct Doc {
 }
 
 impl Doc {
+    /// 古い版のスナップショットを、編集の列で今の本文に合わせた窓（4.3）。
+    fn old_view<'a>(&'a self, s: &'a Option<Arc<Snapshot>>) -> Option<View<'a>> {
+        let s = s.as_ref()?;
+        Some(View::new(s, self.edits.after(s.version)?, &self.index))
+    }
+
     /// 答えるときに見るスナップショットの組（4.3）。`cur` は今の版のスナップショット。
     fn views<'a>(&'a self, cur: &'a Snapshot) -> Views<'a> {
-        let old = |s: &'a Option<Arc<Snapshot>>| {
-            let s = s.as_ref()?;
-            Some(View::new(s, self.edits.after(s.version)?, &self.index))
-        };
+        let old = |s: &'a Option<Arc<Snapshot>>| self.old_view(s);
         Views {
             cur,
             names: if cur.names.is_some() {
@@ -604,7 +607,15 @@ impl Server {
                 let snap = snap.clone();
                 self.reply(p, &snap);
             }
-            _ => self.pending.push(p),
+            _ => {
+                // 待ち時間の途中でも解析をすぐ依頼する（4.4）
+                if let Some(d) = self.docs.get_mut(&p.key)
+                    && d.due.is_some()
+                {
+                    d.due = Some(Instant::now());
+                }
+                self.pending.push(p);
+            }
         }
     }
 
@@ -1001,9 +1012,14 @@ impl Server {
                 doc.stuck = None;
                 let v = doc.version;
                 self.latest.lock().unwrap().insert(key.clone(), v);
-                // 古い版で受けたリクエストは答えても位置がずれるので ContentModified にする。
+                // 保留のうち書き換えを返すもの（名前の変更）は ContentModified で断り、
+                // 読むだけのものは新しい版の保留に移す（4.4）
                 for p in self.take_pending(|q| q.key == key && q.version < v) {
-                    self.fail(p.id, CONTENT_MODIFIED, "文書が変わった");
+                    if p.method == "textDocument/rename" {
+                        self.fail(p.id, CONTENT_MODIFIED, "文書が変わった");
+                    } else {
+                        self.pending.push(Pending { version: v, ..p });
+                    }
                 }
             }
             DidCloseTextDocument::METHOD => {
@@ -1101,9 +1117,7 @@ impl Server {
                     Err(msg) => {
                         let text = self.docs.get(&key).map(|d| d.text.clone());
                         self.report_bug(&key, version, "解析中に止まった", &msg, text);
-                        for p in self.take_pending(|q| q.key == key && q.version == version) {
-                            self.fail(p.id, REQUEST_FAILED, "変換器のバグで解析できなかった");
-                        }
+                        self.answer_without_current(&key, version);
                     }
                 }
             }
@@ -1142,6 +1156,26 @@ impl Server {
             return;
         }
         self.publish(key);
+    }
+
+    /// 版 `version` の解析がパニック・時間切れのとき、その版を待っていたリクエストに答える（4.4）。
+    /// 古い版で答えられるものは古い版で、ほかは `null` で答える。
+    fn answer_without_current(&mut self, key: &str, version: i32) {
+        for p in self.take_pending(|q| q.key == key && q.version == version) {
+            let doc = self.docs.get(key);
+            let r = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let doc = doc?;
+                let names = doc.old_view(&doc.last_hir);
+                let typed = doc.old_view(&doc.last_typed);
+                requests::answer_old(&p.method, p.params.clone(), names.as_ref(), typed.as_ref())
+            }));
+            let resp = match r {
+                Ok(Some(Ok(v))) => Response::new_ok(p.id, v),
+                Ok(Some(Err((code, msg)))) => Response::new_err(p.id, code, msg),
+                Ok(None) | Err(_) => Response::new_ok(p.id, Value::Null),
+            };
+            self.send(Message::Response(resp));
+        }
     }
 
     /// 変換器のバグを知らせる（4.5。全体 8 章の内部エラーと同じ扱い）。
@@ -1211,9 +1245,7 @@ impl Server {
             {
                 d.stuck = Some(version);
             }
-            for p in self.take_pending(|q| q.key == key && q.version == version) {
-                self.fail(p.id, REQUEST_FAILED, "変換器のバグで解析が終わらなかった");
-            }
+            self.answer_without_current(&key, version);
         }
         // 捨てたスレッドの列に積んであった変換は答えられないので断る（4.4）
         for c in std::mem::take(&mut self.converting) {

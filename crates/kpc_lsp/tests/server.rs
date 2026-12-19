@@ -378,15 +378,22 @@ fn requests_wait_for_current_version() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, vec!["P", "g"]);
-    // 待っている間に版が進めば ContentModified
+    // 待っている間に版が進めば、読むだけのものは新しい版で答え、名前の変更は ContentModified
     c.change(3, json!([{"text": "fn h() { }\n"}]));
     let id = c.send_request(
-        "textDocument/foldingRange",
+        "textDocument/documentSymbol",
         json!({"textDocument": {"uri": URI}}),
     );
+    let rn = c.send_request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": URI}, "position": {"line": 0, "character": 3}, "newName": "z"}),
+    );
     c.change(4, json!([{"text": "fn k() { }\n"}]));
-    let r = c.wait_response(id);
+    // 名前の変更は didChange の時点ですぐ断るので、先に届く
+    let r = c.wait_response(rn);
     assert_eq!(r.error.unwrap().code, -32801);
+    let r = c.wait_response(id);
+    assert_eq!(r.result.unwrap()[0]["name"], "k");
     // 取り消し
     c.change(5, json!([{"text": "fn m() { }\n"}]));
     let id = c.send_request(
@@ -947,5 +954,36 @@ fn commands_without_driver_are_refused() {
         command("kpc.showCpp", json!([URI])),
     );
     assert_eq!(c.wait_response(x).error.unwrap().code, -32803);
+    c.finish().unwrap();
+}
+
+#[test]
+fn panic_answers_from_old_version() {
+    let mut c = Client::start(
+        Config {
+            analyze: panicking,
+            ..fast()
+        },
+        json!({"capabilities": {}}),
+    )
+    .0;
+    c.open("x = 1\nprint(x)\n");
+    c.diags();
+    // 先頭に `// PANIC` を足した版の解析が止まる。待っていたホバーは古い版で、
+    // アウトライン（今の版のスナップショットが要る）は null で答える
+    c.change(2, edit(0, 0, 0, 0, "// PANIC\n"));
+    let h = c.send_request("textDocument/hover", at(2, 6));
+    let o = c.send_request(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    let h = c.wait_response(h).result.unwrap();
+    assert!(
+        h["contents"]["value"].as_str().unwrap().contains("x: int"),
+        "{h}"
+    );
+    let o = c.wait_response(o);
+    assert!(o.error.is_none());
+    assert_eq!(o.result, Some(Value::Null));
     c.finish().unwrap();
 }

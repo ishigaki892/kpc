@@ -123,11 +123,6 @@ impl<'a> Views<'a> {
             typed: cur.front.typed.is_some().then(|| View::current(cur)),
         }
     }
-
-    /// ホバーに使う窓：型まで届いた版を先に、無ければ名前解決まで届いた版。
-    fn hover(&self) -> Option<&View<'a>> {
-        self.typed.as_ref().or(self.names.as_ref())
-    }
 }
 
 /// リクエストの失敗（LSP のエラーコードとメッセージ）。
@@ -208,22 +203,57 @@ pub fn answer(
                 p.text_document_position_params.position,
             ))
         }
+        "textDocument/hover"
+        | "textDocument/definition"
+        | "textDocument/typeDefinition"
+        | "textDocument/references"
+        | "textDocument/documentHighlight" => {
+            answer_old(method, params, views.names.as_ref(), views.typed.as_ref())
+                .unwrap_or(Ok(Value::Null))
+        }
+        _ => Err((
+            lsp_server::ErrorCode::MethodNotFound as i32,
+            format!("知らないリクエスト: {method}"),
+        )),
+    }
+}
+
+/// 今の版のスナップショットが無くても、名前解決・型推論まで届いた版（編集の列で位置をずらす）
+/// だけで答えられるリクエスト（4.4：解析の時間切れ・パニックのとき）。それ以外は None。
+pub fn answer_old(
+    method: &str,
+    params: Value,
+    names: Option<&View>,
+    typed: Option<&View>,
+) -> Option<Result<Value, Failure>> {
+    let known = matches!(
+        method,
+        "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/typeDefinition"
+            | "textDocument/references"
+            | "textDocument/documentHighlight"
+    );
+    if !known {
+        return None;
+    }
+    let r = (|| match method {
         "textDocument/hover" => {
             let p: lt::HoverParams = parse(params)?;
             let pos = p.text_document_position_params.position;
-            json(views.hover().and_then(|v| nav::hover(v, pos)))
+            json(typed.or(names).and_then(|v| nav::hover(v, pos)))
         }
         "textDocument/definition" => {
             let p: lt::GotoDefinitionParams = parse(params)?;
             let tp = p.text_document_position_params;
-            json(views.names.as_ref().map_or(Vec::new(), |v| {
+            json(names.map_or(Vec::new(), |v| {
                 nav::definition(v, &tp.text_document.uri, tp.position)
             }))
         }
         "textDocument/typeDefinition" => {
             let p: lt::request::GotoTypeDefinitionParams = parse(params)?;
             let tp = p.text_document_position_params;
-            json(views.typed.as_ref().map_or(Vec::new(), |v| {
+            json(typed.map_or(Vec::new(), |v| {
                 nav::type_definition(v, &tp.text_document.uri, tp.position)
             }))
         }
@@ -231,23 +261,16 @@ pub fn answer(
             let p: lt::ReferenceParams = parse(params)?;
             let tp = p.text_document_position;
             let include = p.context.include_declaration;
-            json(views.names.as_ref().map_or(Vec::new(), |v| {
+            json(names.map_or(Vec::new(), |v| {
                 nav::references(v, &tp.text_document.uri, tp.position, include)
             }))
         }
         "textDocument/documentHighlight" => {
             let p: lt::DocumentHighlightParams = parse(params)?;
             let pos = p.text_document_position_params.position;
-            json(
-                views
-                    .names
-                    .as_ref()
-                    .map_or(Vec::new(), |v| nav::highlight(v, pos)),
-            )
+            json(names.map_or(Vec::new(), |v| nav::highlight(v, pos)))
         }
-        _ => Err((
-            lsp_server::ErrorCode::MethodNotFound as i32,
-            format!("知らないリクエスト: {method}"),
-        )),
-    }
+        _ => unreachable!(),
+    })();
+    Some(r)
 }
