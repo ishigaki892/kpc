@@ -1,0 +1,293 @@
+//! C++ IR（C++出力 3.3）。名前はすべて確定した C++ の識別子として持ち、文字列化は
+//! 9 章の順に書き出すだけで、名前も型も決め直さない。
+
+use kpc_base::Span;
+
+/// 出力のモード（C++出力 9.2）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Debug,
+    Submit,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum CType {
+    I64,
+    I128,
+    F64,
+    F80,
+    Bool,
+    Char,
+    /// `unsigned char`（`char` を読むところに挟む。C++出力 4.2）。
+    UChar,
+    Str,
+    Range,
+    Pair(Box<CType>, Box<CType>),
+    Tuple(Vec<CType>),
+    Vec(Box<CType>),
+    Void,
+}
+
+impl CType {
+    /// 値でコピーしてよい小さな型か（C++出力 6.1 の一時変数の型）。
+    pub fn is_small(&self) -> bool {
+        match self {
+            CType::I64
+            | CType::I128
+            | CType::F64
+            | CType::F80
+            | CType::Bool
+            | CType::Char
+            | CType::Range => true,
+            CType::Pair(a, b) => a.is_small() && b.is_small(),
+            CType::Tuple(ts) => ts.iter().all(CType::is_small),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum CLit {
+    Int(i64),
+    /// 64bit に収まらない i128。`kp_i128(hi, lo)` で書く。
+    I128 {
+        hi: u64,
+        lo: u64,
+    },
+    /// 浮動小数点は綴りのまま。
+    F64(String),
+    F80(String),
+    Bool(bool),
+    Char(u8),
+    Str(Vec<u8>),
+    /// `kp_INF_i64` などの名前の定数。
+    Named(String),
+}
+
+/// 実行時エラーの位置（`kp_span{行, 列}`）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pos {
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum CExpr {
+    Lit(CLit),
+    Var(String),
+    /// `std::get<i>(e)`・`e.first` など。
+    Get(Box<CExpr>, u32),
+    Index(Box<CExpr>, Box<CExpr>),
+    Unary(&'static str, Box<CExpr>),
+    Binary(&'static str, Box<CExpr>, Box<CExpr>),
+    Cond(Box<CExpr>, Box<CExpr>, Box<CExpr>),
+    Cast(CType, Box<CExpr>),
+    /// 関数の呼び出し。`pos` があれば両モードにある補助関数で、デバッグ用は名前に `_c` を付けて
+    /// 最後の引数に位置を渡す（C++出力 3.4 の「補助関数の名前」）。段階 C が `None` にする。
+    Call {
+        f: String,
+        targs: Vec<CType>,
+        args: Vec<CExpr>,
+        pos: Option<Pos>,
+    },
+    /// 式の検査ノード：デバッグ用は `f(args..., 位置)`、提出用は `inner`。`args` は純粋な式だけ。
+    Check {
+        f: String,
+        inner: Box<CExpr>,
+        args: Vec<CExpr>,
+        pos: Pos,
+    },
+    /// `recv.name(args)`
+    MethodCall {
+        recv: Box<CExpr>,
+        name: String,
+        args: Vec<CExpr>,
+    },
+    /// `std::numeric_limits<double>::infinity()` のような名前をそのまま書く式。
+    Raw(String),
+}
+
+impl CExpr {
+    pub fn var(s: impl Into<String>) -> CExpr {
+        CExpr::Var(s.into())
+    }
+
+    pub fn call(f: impl Into<String>, args: Vec<CExpr>) -> CExpr {
+        CExpr::Call {
+            f: f.into(),
+            targs: Vec::new(),
+            args,
+            pos: None,
+        }
+    }
+
+    /// 純粋か（副作用が無く、何回評価しても結果が同じか。C++出力 3.3）。
+    /// 検査ノードは失敗したら止まるだけなので純粋として扱う。
+    pub fn is_pure(&self) -> bool {
+        match self {
+            CExpr::Lit(_) | CExpr::Var(_) | CExpr::Raw(_) => true,
+            CExpr::Get(e, _) | CExpr::Unary(_, e) | CExpr::Cast(_, e) => e.is_pure(),
+            CExpr::Index(a, b) | CExpr::Binary(_, a, b) => a.is_pure() && b.is_pure(),
+            CExpr::Cond(a, b, c) => a.is_pure() && b.is_pure() && c.is_pure(),
+            CExpr::Check { args, inner, .. } => args.iter().all(CExpr::is_pure) && inner.is_pure(),
+            CExpr::Call { f, args, .. } => {
+                PURE_HELPERS.iter().any(|p| f.starts_with(p)) && args.iter().all(CExpr::is_pure)
+            }
+            CExpr::MethodCall { recv, name, args } => {
+                PURE_METHODS.contains(&name.as_str())
+                    && recv.is_pure()
+                    && args.iter().all(CExpr::is_pure)
+            }
+        }
+    }
+}
+
+/// 純粋な補助関数（数値の計算だけをするもの）の名前の接頭辞。
+const PURE_HELPERS: &[&str] = &[
+    "kp_floor_div_",
+    "kp_ceil_div_",
+    "kp_mod_floor_",
+    "kp_range_excl",
+    "kp_range_incl",
+    "kp_i128",
+];
+
+/// 純粋なメソッド。
+const PURE_METHODS: &[&str] = &["empty", "size"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RefKind {
+    Value,
+    ConstRef,
+    Ref,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum CStmt {
+    Decl {
+        ty: CType,
+        name: String,
+        init: Option<CExpr>,
+        /// `const` を付けるか。
+        konst: bool,
+    },
+    Expr(CExpr),
+    If {
+        cond: CExpr,
+        then: Vec<CStmt>,
+        els: Vec<CStmt>,
+    },
+    While {
+        cond: CExpr,
+        body: Vec<CStmt>,
+    },
+    /// `for (init; cond; step) { body }`
+    For {
+        init: Box<CStmt>,
+        cond: CExpr,
+        step: CExpr,
+        body: Vec<CStmt>,
+    },
+    Block(Vec<CStmt>),
+    Break,
+    Continue,
+    Goto(String),
+    /// `label:;`
+    Label(String),
+    Return(Option<CExpr>),
+    /// 値を返す関数の末尾に届かない位置（デバッグ用は `kp_unreachable(位置)`、提出用は
+    /// `__builtin_unreachable()`）。
+    Unreachable(Pos),
+    /// 元の位置（文字列化がデバッグ用のときだけ `#line` にする。C++出力 3.2）。
+    Line(Span),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct CParam {
+    pub ty: CType,
+    pub kind: RefKind,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct CFunc {
+    pub name: String,
+    pub ret: CType,
+    pub params: Vec<CParam>,
+    pub body: Vec<CStmt>,
+    /// 定義の元の位置（`#line` 用）。
+    pub span: Span,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct CGlobal {
+    pub ty: CType,
+    pub name: String,
+}
+
+/// 固定のランタイム断片の ID（C++出力 8.1）。並びが出力の順の基準（依存される方が先）。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum RuntimeId {
+    Core,
+    Fail,
+    Inf,
+    Div,
+    Ovf,
+    Range,
+    In,
+    Out,
+}
+
+impl RuntimeId {
+    pub const ALL: [RuntimeId; 8] = [
+        RuntimeId::Core,
+        RuntimeId::Fail,
+        RuntimeId::Inf,
+        RuntimeId::Div,
+        RuntimeId::Ovf,
+        RuntimeId::Range,
+        RuntimeId::In,
+        RuntimeId::Out,
+    ];
+
+    /// 依存（両方の本体の依存、デバッグ用の本体だけの依存）。8.1 の表。
+    pub fn deps(self) -> (&'static [RuntimeId], &'static [RuntimeId]) {
+        use RuntimeId::*;
+        match self {
+            Core => (&[], &[]),
+            Fail => (&[Core], &[]),
+            Inf => (&[Core], &[]),
+            Div => (&[Core], &[Fail]),
+            Ovf => (&[Fail], &[]),
+            Range => (&[Core], &[Fail]),
+            In => (&[Core], &[Fail]),
+            Out => (&[Core], &[]),
+        }
+    }
+
+    /// デバッグ用だけの断片か（提出用では呼ばれないので出さない）。
+    pub fn debug_only(self) -> bool {
+        matches!(self, RuntimeId::Ovf)
+    }
+}
+
+/// ファイル先頭の設定の定数（9.1 の 2 段目）。
+#[derive(Clone, PartialEq, Debug)]
+pub struct CSettings {
+    pub precision: u32,
+    pub yes: Vec<u8>,
+    pub no: Vec<u8>,
+    pub interactive: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct CppProgram {
+    pub mode: Mode,
+    pub settings: CSettings,
+    /// 出力する断片（D で依存を閉じたもの。並びは出力の順）。
+    pub runtime: Vec<RuntimeId>,
+    pub globals: Vec<CGlobal>,
+    pub funcs: Vec<CFunc>,
+    /// `main()` の最上位の文（前置きは文字列化が足す）。
+    pub main: Vec<CStmt>,
+}

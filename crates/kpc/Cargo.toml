@@ -3,6 +3,19 @@ name = "kpc"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kpc"
+path = "src/main.rs"
+
 [dependencies]
 kpc_base.workspace = true
 kpc_syntax.workspace = true
+kpc_sema.workspace = true
+kpc_lower.workspace = true
+kpc_emit.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

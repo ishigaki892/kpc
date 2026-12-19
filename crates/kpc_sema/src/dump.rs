@@ -1,0 +1,86 @@
+//! 型のダンプ（型推論 14 章）。インスタンスごとに見出しを立て、その下に
+//! 「行:列 名前または式: 型」を位置の順に並べる。型変換は `(int -> float)` を添える。
+
+use crate::hir::*;
+use crate::typed::{InstanceId, InstanceKind, TypedHir};
+use kpc_base::{Interner, SourceFile};
+use std::collections::BTreeSet;
+
+pub fn dump_types(hir: &Hir, typed: &TypedHir, interner: &Interner, src: &SourceFile) -> String {
+    let mut out = String::new();
+    for (i, inst) in typed.instances.iter().enumerate() {
+        let id = InstanceId(i as u32);
+        let title = match inst.kind {
+            InstanceKind::Root => "本体".to_string(),
+            InstanceKind::Fn(f) => {
+                let func = hir.func(f);
+                let mut s = interner.resolve(func.name).to_string();
+                if !inst.key.is_empty() {
+                    let k: Vec<String> = inst.key.iter().map(|t| t.to_string()).collect();
+                    s.push_str(&format!("<{}>", k.join(", ")));
+                }
+                let ps: Vec<String> = inst.params.iter().map(|t| t.to_string()).collect();
+                format!("{s}({}) -> {}", ps.join(", "), inst.ret)
+            }
+        };
+        out.push_str(&format!("== {title}\n"));
+        // (lo, 長い方が先, 行の文字列) で並べる。
+        let mut lines: BTreeSet<(u32, std::cmp::Reverse<u32>, String)> = BTreeSet::new();
+        for ((inst_id, sym), t) in &typed.sym_types {
+            if *inst_id != id {
+                continue;
+            }
+            let s = hir.sym(*sym);
+            let lc = src.line_col(s.decl.lo);
+            let name = interner.resolve(s.name);
+            lines.insert((
+                s.decl.lo,
+                std::cmp::Reverse(s.decl.hi),
+                format!("{}:{} {name}: {t}", lc.line, lc.col),
+            ));
+        }
+        if inst.kind == InstanceKind::Root {
+            for (sym, t) in &typed.global_types {
+                let s = hir.sym(*sym);
+                let lc = src.line_col(s.decl.lo);
+                let name = interner.resolve(s.name);
+                let g = match s.kind {
+                    SymbolKind::TopVar { global: true } => " (グローバル)",
+                    _ => "",
+                };
+                lines.insert((
+                    s.decl.lo,
+                    std::cmp::Reverse(s.decl.hi),
+                    format!("{}:{} {name}: {t}{g}", lc.line, lc.col),
+                ));
+            }
+        }
+        for ((inst_id, node), t) in &typed.expr_types {
+            if *inst_id != id {
+                continue;
+            }
+            let sp = hir.span(*node);
+            if sp.is_empty() {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&src.text()[sp.lo as usize..sp.hi as usize])
+                .replace('\n', "⏎");
+            let text: String = if text.chars().count() > 40 {
+                text.chars().take(37).collect::<String>() + "..."
+            } else {
+                text
+            };
+            let lc = src.line_col(sp.lo);
+            let mut line = format!("{}:{} {text}: {t}", lc.line, lc.col);
+            if let Some((a, b)) = typed.coercion(id, *node) {
+                line.push_str(&format!(" ({a} -> {b})"));
+            }
+            lines.insert((sp.lo, std::cmp::Reverse(sp.hi), line));
+        }
+        for (_, _, l) in lines {
+            out.push_str(&l);
+            out.push('\n');
+        }
+    }
+    out
+}

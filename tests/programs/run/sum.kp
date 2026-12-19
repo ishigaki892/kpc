@@ -1,0 +1,10 @@
+// 入力の合計（縦の一本道の最初の例）
+read n: int
+s = 0
+i = 0
+while i < n {
+    read x: int
+    s += x
+    i += 1
+}
+print(s)

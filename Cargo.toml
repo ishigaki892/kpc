@@ -10,6 +10,9 @@ license = "MIT"
 [workspace.dependencies]
 kpc_base = { path = "crates/kpc_base" }
 kpc_syntax = { path = "crates/kpc_syntax" }
+kpc_sema = { path = "crates/kpc_sema" }
+kpc_lower = { path = "crates/kpc_lower" }
+kpc_emit = { path = "crates/kpc_emit" }
 insta = { version = "1", features = ["glob"] }
 
 [profile.dev.package.insta]

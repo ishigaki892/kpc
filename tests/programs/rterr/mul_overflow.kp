@@ -1,0 +1,4 @@
+read a: int
+print(1)
+x = a * a
+print(x)

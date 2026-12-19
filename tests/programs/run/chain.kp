@@ -1,0 +1,16 @@
+// 連鎖比較：中央の項の型変換は左右で別（Q4）、途中の項の評価は短絡
+fn f(x: int) -> int {
+    print("f", x)
+    x
+}
+
+a = 9007199254740993
+g = 9007199254740992.0
+print(0 < a < INT_MAX)
+print(9007199254740992 < a <= g)
+print(0 < a > g)
+print(1 < f(2) < f(3) < f(4))
+print(1 < f(0) < f(5))
+print(1 < 2 < f(6) < 4 < f(7))
+read n: int
+print(0 <= n < if n > 3 { f(10) } else { 3 } <= 10)

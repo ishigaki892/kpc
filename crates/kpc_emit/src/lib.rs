@@ -1,0 +1,577 @@
+//! 文字列化（C++出力 9 章）。C++ IR を 12 段の順に書き出す。名前も型も決め直さない。
+//!
+//! どちらのモードも 1 行に詰めず、文は 1 行に 1 つ、字下げは空白 4 つ、`{` は行末（9.4）。
+//! 先頭に変換器の情報・免責事項・元のコードをコメントで書く（0 段目）。デバッグ用だけ
+//! `#line` を入れ、元の行の数え上げとずれたときだけ入れ直す（9.3）。
+
+mod runtime;
+
+use kpc_base::SourceFile;
+use kpc_lower::ir::*;
+
+/// 変換器の版（先頭コメントに書く）。
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub struct EmitOptions {
+    /// `#line` と実行時エラーに書く元のファイル名。
+    pub src_name: String,
+    /// 出力のファイル名（ランタイムの行を指す `#line` に書く）。
+    pub out_name: String,
+    /// デバッグ用で `#line` を入れるか（`--no-line` で外す）。
+    pub line_directives: bool,
+}
+
+pub struct Emitted {
+    pub cpp: String,
+    /// デバッグ用だけ：lldb と gdb の設定（9.5）。
+    pub lldbinit: Option<String>,
+    pub gdbinit: Option<String>,
+}
+
+pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted {
+    let mut w = Writer {
+        out: Vec::new(),
+        indent: 0,
+        user_line: None,
+        lines_on: prog.mode == Mode::Debug && opts.line_directives,
+        src,
+        opts,
+        mode: prog.mode,
+    };
+    w.header();
+    // 1 段目
+    w.line("#include <bits/stdc++.h>".into());
+    w.blank();
+    // 2 段目
+    for l in [
+        "using i64 = long long;",
+        "using u64 = unsigned long long;",
+        "using i128 = __int128;",
+        "using u128 = unsigned __int128;",
+    ] {
+        w.line(l.into());
+    }
+    w.line(format!(
+        "constexpr int kp_prec = {};",
+        prog.settings.precision
+    ));
+    w.line(format!(
+        "constexpr const char* kp_src_name = {};",
+        c_string_literal(opts.src_name.as_bytes())
+    ));
+    w.blank();
+    // 3 段目：ランタイム断片
+    for r in &prog.runtime {
+        let (both, dbg) = runtime::fragment(*r);
+        for l in both.lines() {
+            w.line(l.to_string());
+        }
+        if prog.mode == Mode::Debug {
+            for l in dbg.lines() {
+                w.line(l.to_string());
+            }
+        }
+    }
+    w.blank();
+    // 9 段目：グローバル変数
+    if !prog.globals.is_empty() {
+        for g in &prog.globals {
+            w.line(format!("{} {}{{}};", ctype(&g.ty), g.name));
+        }
+        w.blank();
+    }
+    // 10 段目：関数の前方宣言
+    if !prog.funcs.is_empty() {
+        for f in &prog.funcs {
+            w.line(format!("{};", signature(f)));
+        }
+        w.blank();
+    }
+    // 11 段目：本体
+    for f in &prog.funcs {
+        w.at_source(f.span);
+        w.line(format!("{} {{", signature(f)));
+        w.indent += 1;
+        w.stmts(&f.body);
+        w.indent -= 1;
+        w.line("}".into());
+        w.at_output();
+        w.blank();
+    }
+    // 12 段目：main
+    w.at_output();
+    w.line("int main() {".into());
+    w.indent += 1;
+    w.line("std::ios::sync_with_stdio(false);".into());
+    w.line("std::cin.tie(nullptr);".into());
+    w.line("std::cout << std::fixed << std::setprecision(kp_prec);".into());
+    w.stmts(&prog.main);
+    w.at_output();
+    w.line("return 0;".into());
+    w.indent -= 1;
+    w.line("}".into());
+
+    let (lldb, gdb) = if prog.mode == Mode::Debug {
+        (
+            Some(
+                "settings set target.process.thread.step-avoid-regexp ^(std::|__gnu_cxx::|__gnu_pbds::|atcoder::|kp_)\n"
+                    .to_string(),
+            ),
+            Some(
+                "skip -rfu ^std::\nskip -rfu ^__gnu_cxx::\nskip -rfu ^__gnu_pbds::\nskip -rfu ^atcoder::\nskip -rfu ^kp_\n"
+                    .to_string(),
+            ),
+        )
+    } else {
+        (None, None)
+    };
+    Emitted {
+        cpp: w.out.join("\n") + "\n",
+        lldbinit: lldb,
+        gdbinit: gdb,
+    }
+}
+
+/// `#line` を外した版（g++ が通らなかったときに残す。9.3）。
+pub fn strip_line_directives(cpp: &str) -> String {
+    let mut s: String = cpp
+        .lines()
+        .filter(|l| !l.starts_with("#line "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    s.push('\n');
+    s
+}
+
+struct Writer<'a> {
+    out: Vec<String>,
+    indent: usize,
+    /// 次に書く行が指す元の行（None なら出力の行を指している）。
+    user_line: Option<usize>,
+    lines_on: bool,
+    src: &'a SourceFile,
+    opts: &'a EmitOptions,
+    mode: Mode,
+}
+
+impl Writer<'_> {
+    fn line(&mut self, text: String) {
+        let s = if text.is_empty() {
+            String::new()
+        } else {
+            "    ".repeat(self.indent) + &text
+        };
+        self.out.push(s);
+        if let Some(l) = &mut self.user_line {
+            *l += 1;
+        }
+    }
+
+    fn blank(&mut self) {
+        self.line(String::new());
+    }
+
+    /// 元の位置の行を書く前に呼ぶ。数え上げとずれていれば `#line` を入れる。
+    fn at_source(&mut self, span: kpc_base::Span) {
+        if !self.lines_on {
+            return;
+        }
+        let l = self.src.line_col(span.lo).line as usize;
+        if self.user_line != Some(l) {
+            self.out.push(format!(
+                "#line {l} {}",
+                c_string_literal(self.opts.src_name.as_bytes())
+            ));
+            self.user_line = Some(l);
+        }
+    }
+
+    /// 利用者のコードに対応しない行の前に呼ぶ。出力の実際の行に戻す。
+    fn at_output(&mut self) {
+        if !self.lines_on || self.user_line.is_none() {
+            return;
+        }
+        let next = self.out.len() + 2;
+        self.out.push(format!(
+            "#line {next} {}",
+            c_string_literal(self.opts.out_name.as_bytes())
+        ));
+        self.user_line = None;
+    }
+
+    /// 0 段目：先頭コメント（9.4）。
+    fn header(&mut self) {
+        let name = &self.opts.src_name;
+        for l in [
+            format!("// Generated by kpc v{VERSION} from {name}"),
+            "//".into(),
+            "// 免責事項: このファイルは、自作の競技プログラミング言語の変換器 kpc が".into(),
+            "// 下の元コードからルールベースで機械的に生成した C++ です。生成 AI は".into(),
+            "// 使っていません。読みにくくする意図はなく、元コードの文は同じ順番で".into(),
+            "// C++ の文になっています。変換器とランタイムは無保証で提供されます。".into(),
+            "// 元コードの行末にある \" (EOL)\" は、変換器が足した印です。".into(),
+            "//".into(),
+            format!("// ===== 元のコード ({name}) ====="),
+        ] {
+            self.line(l);
+        }
+        for l in source_comment_lines(self.src.text()) {
+            self.line(l);
+        }
+        self.line("// ===== 元のコードここまで =====".into());
+        self.blank();
+    }
+
+    fn stmts(&mut self, ss: &[CStmt]) {
+        for s in ss {
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&mut self, s: &CStmt) {
+        match s {
+            CStmt::Line(span) => self.at_source(*span),
+            CStmt::Decl { .. } => {
+                let t = self.decl_text(s);
+                self.line(format!("{t};"));
+            }
+            CStmt::Expr(e) => {
+                let t = self.expr(e, 0);
+                self.line(format!("{t};"));
+            }
+            CStmt::If { cond, then, els } => {
+                let c = self.expr(cond, 0);
+                self.line(format!("if ({c}) {{"));
+                self.indent += 1;
+                self.stmts(then);
+                self.indent -= 1;
+                let mut els = els;
+                loop {
+                    match els.as_slice() {
+                        [] => {
+                            self.line("}".into());
+                            break;
+                        }
+                        [
+                            CStmt::If {
+                                cond,
+                                then,
+                                els: e2,
+                            },
+                        ] => {
+                            let c = self.expr(cond, 0);
+                            self.line(format!("}} else if ({c}) {{"));
+                            self.indent += 1;
+                            self.stmts(then);
+                            self.indent -= 1;
+                            els = e2;
+                        }
+                        _ => {
+                            self.line("} else {".into());
+                            self.indent += 1;
+                            self.stmts(els);
+                            self.indent -= 1;
+                            self.line("}".into());
+                            break;
+                        }
+                    }
+                }
+            }
+            CStmt::While { cond, body } => {
+                let c = self.expr(cond, 0);
+                self.line(format!("while ({c}) {{"));
+                self.indent += 1;
+                self.stmts(body);
+                self.indent -= 1;
+                self.line("}".into());
+            }
+            CStmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                let i = self.decl_text(init);
+                let c = self.expr(cond, 0);
+                let st = self.expr(step, 0);
+                self.line(format!("for ({i}; {c}; {st}) {{"));
+                self.indent += 1;
+                self.stmts(body);
+                self.indent -= 1;
+                self.line("}".into());
+            }
+            CStmt::Block(b) => {
+                self.line("{".into());
+                self.indent += 1;
+                self.stmts(b);
+                self.indent -= 1;
+                self.line("}".into());
+            }
+            CStmt::Break => self.line("break;".into()),
+            CStmt::Continue => self.line("continue;".into()),
+            CStmt::Goto(l) => self.line(format!("goto {l};")),
+            CStmt::Label(l) => self.line(format!("{l}:;")),
+            CStmt::Return(None) => self.line("return;".into()),
+            CStmt::Return(Some(e)) => {
+                let t = self.expr(e, 0);
+                self.line(format!("return {t};"));
+            }
+            CStmt::Unreachable(p) => match self.mode {
+                Mode::Debug => {
+                    self.line(format!("kp_unreachable(kp_span{{{}, {}}});", p.line, p.col))
+                }
+                Mode::Submit => self.line("__builtin_unreachable();".into()),
+            },
+        }
+    }
+
+    fn decl_text(&mut self, s: &CStmt) -> String {
+        match s {
+            CStmt::Decl {
+                ty,
+                name,
+                init,
+                konst,
+            } => {
+                let k = if *konst { "const " } else { "" };
+                match init {
+                    Some(e) => {
+                        let v = self.expr(e, 1);
+                        format!("{k}{} {name} = {v}", ctype(ty))
+                    }
+                    None => format!("{k}{} {name}{{}}", ctype(ty)),
+                }
+            }
+            CStmt::Expr(e) => self.expr(e, 0),
+            _ => panic!("変換器のバグ: for の初期化が宣言でない"),
+        }
+    }
+
+    fn span_arg(p: &Pos) -> String {
+        format!("kp_span{{{}, {}}}", p.line, p.col)
+    }
+
+    /// 式を書く。`min` は周りが求める優先順位（これより低ければ括弧で囲む）。
+    fn expr(&mut self, e: &CExpr, min: u8) -> String {
+        let (s, p) = self.expr_p(e);
+        if p < min { format!("({s})") } else { s }
+    }
+
+    /// 式と、その一番外側の演算子の優先順位（C++ の規則。大きいほど強い）。
+    fn expr_p(&mut self, e: &CExpr) -> (String, u8) {
+        const PRIMARY: u8 = 16;
+        const UNARY: u8 = 15;
+        match e {
+            CExpr::Lit(l) => lit(l),
+            CExpr::Var(n) => (n.clone(), PRIMARY),
+            CExpr::Raw(s) => (s.clone(), PRIMARY),
+            CExpr::Get(a, i) => {
+                let s = self.expr(a, PRIMARY);
+                (format!("std::get<{i}>({s})"), PRIMARY)
+            }
+            CExpr::Index(a, b) => {
+                let a = self.expr(a, PRIMARY);
+                let b = self.expr(b, 0);
+                (format!("{a}[{b}]"), PRIMARY)
+            }
+            CExpr::Unary(op, a) => {
+                // `- -x` が `--x` にならないよう、同じ記号が続くときは括弧で囲む。
+                let mut s = self.expr(a, UNARY);
+                if s.starts_with(op.chars().next().unwrap()) && !op.starts_with('!') {
+                    s = format!("({s})");
+                }
+                (format!("{op}{s}"), UNARY)
+            }
+            CExpr::Cast(t, a) => {
+                let s = self.expr(a, PRIMARY);
+                (format!("({}){s}", ctype(t)), UNARY)
+            }
+            CExpr::Binary(op, a, b) => {
+                let p = binop_prec(op);
+                let (lmin, rmin) = if *op == "=" { (p + 1, p) } else { (p, p + 1) };
+                let la = self.child(op, a, lmin);
+                let rb = self.child(op, b, rmin);
+                (format!("{la} {op} {rb}"), p)
+            }
+            CExpr::Cond(c, a, b) => {
+                let c = self.expr(c, 3);
+                let a = self.expr(a, 3);
+                let b = self.expr(b, 2);
+                (format!("{c} ? {a} : {b}"), 2)
+            }
+            CExpr::Call {
+                f,
+                targs,
+                args,
+                pos,
+            } => {
+                let mut a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
+                let name = match (pos, self.mode) {
+                    (Some(p), Mode::Debug) => {
+                        a.push(Self::span_arg(p));
+                        format!("{f}_c")
+                    }
+                    _ => f.clone(),
+                };
+                let t = if targs.is_empty() {
+                    String::new()
+                } else {
+                    let ts: Vec<String> = targs.iter().map(ctype).collect();
+                    format!("<{}>", ts.join(", "))
+                };
+                (format!("{name}{t}({})", a.join(", ")), PRIMARY)
+            }
+            CExpr::MethodCall { recv, name, args } => {
+                let r = self.expr(recv, PRIMARY);
+                let a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
+                (format!("{r}.{name}({})", a.join(", ")), PRIMARY)
+            }
+            CExpr::Check {
+                f,
+                inner,
+                args,
+                pos,
+            } => match self.mode {
+                Mode::Debug => {
+                    let mut a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
+                    a.push(Self::span_arg(pos));
+                    (format!("{f}({})", a.join(", ")), PRIMARY)
+                }
+                Mode::Submit => self.expr_p(inner),
+            },
+        }
+    }
+
+    /// 二項演算子の子。ビット演算・シフト・論理演算の中の別の二項演算は、g++ の
+    /// -Wparentheses の警告を避けるため常に括弧で囲む。
+    fn child(&mut self, op: &str, c: &CExpr, min: u8) -> String {
+        let strict = matches!(op, "&" | "|" | "^" | "<<" | ">>" | "&&" | "||");
+        if strict
+            && let CExpr::Binary(cop, ..) = c
+            && *cop != op
+        {
+            let s = self.expr(c, 0);
+            return format!("({s})");
+        }
+        if let CExpr::Binary(cop, ..) = c
+            && is_cmp(op)
+            && is_cmp(cop)
+        {
+            let s = self.expr(c, 0);
+            return format!("({s})");
+        }
+        self.expr(c, min)
+    }
+}
+
+fn is_cmp(op: &str) -> bool {
+    matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=")
+}
+
+fn binop_prec(op: &str) -> u8 {
+    match op {
+        "*" | "/" | "%" => 13,
+        "+" | "-" => 12,
+        "<<" | ">>" => 11,
+        "<" | "<=" | ">" | ">=" => 9,
+        "==" | "!=" => 8,
+        "&" => 7,
+        "^" => 6,
+        "|" => 5,
+        "&&" => 4,
+        "||" => 3,
+        "=" => 1,
+        _ => panic!("変換器のバグ: 知らない演算子 {op}"),
+    }
+}
+
+fn lit(l: &CLit) -> (String, u8) {
+    match l {
+        CLit::Int(v) if *v < 0 => (format!("{v}LL"), 15),
+        CLit::Int(v) => (format!("{v}LL"), if *v < 0 { 15 } else { 16 }),
+        CLit::I128 { hi, lo } => (format!("kp_i128({hi:#x}ULL, {lo:#x}ULL)"), 16),
+        CLit::F64(s) => (s.clone(), if s.starts_with('-') { 15 } else { 16 }),
+        CLit::F80(s) => (format!("{s}L"), if s.starts_with('-') { 15 } else { 16 }),
+        CLit::Bool(b) => ((if *b { "true" } else { "false" }).into(), 16),
+        CLit::Char(c) => (format!("(char){c}"), 15),
+        CLit::Str(bytes) => (
+            format!("std::string({}, {})", c_string_literal(bytes), bytes.len()),
+            16,
+        ),
+        CLit::Named(n) => (n.clone(), 16),
+    }
+}
+
+/// C++ の文字列リテラル（6.2）：印字できる ASCII と空白はそのまま、`"`・`\`・`?` は
+/// エスケープ、それ以外のバイトは 3 桁の 8 進エスケープ。
+fn c_string_literal(bytes: &[u8]) -> String {
+    let mut s = String::from("\"");
+    for &b in bytes {
+        match b {
+            b'"' => s.push_str("\\\""),
+            b'\\' => s.push_str("\\\\"),
+            b'?' => s.push_str("\\?"),
+            0x20..=0x7e => s.push(b as char),
+            _ => s.push_str(&format!("\\{b:03o}")),
+        }
+    }
+    s.push('"');
+    s
+}
+
+pub fn ctype(t: &CType) -> String {
+    match t {
+        CType::I64 => "i64".into(),
+        CType::I128 => "i128".into(),
+        CType::F64 => "double".into(),
+        CType::F80 => "long double".into(),
+        CType::Bool => "bool".into(),
+        CType::Char => "char".into(),
+        CType::UChar => "unsigned char".into(),
+        CType::Str => "std::string".into(),
+        CType::Range => "kp_range".into(),
+        CType::Pair(a, b) => format!("std::pair<{}, {}>", ctype(a), ctype(b)),
+        CType::Tuple(ts) => {
+            let v: Vec<String> = ts.iter().map(ctype).collect();
+            format!("std::tuple<{}>", v.join(", "))
+        }
+        CType::Vec(e) => format!("std::vector<{}>", ctype(e)),
+        CType::Void => "void".into(),
+    }
+}
+
+fn signature(f: &CFunc) -> String {
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| match p.kind {
+            RefKind::Value => format!("{} {}", ctype(&p.ty), p.name),
+            RefKind::ConstRef => format!("const {}& {}", ctype(&p.ty), p.name),
+            RefKind::Ref => format!("{}& {}", ctype(&p.ty), p.name),
+        })
+        .collect();
+    format!("{} {}({})", ctype(&f.ret), f.name, ps.join(", "))
+}
+
+/// 元のコードを 1 行ずつ `// ` 付きにする（9.4）。行末の `\r` は外し、空行は `//`、
+/// 後ろの空白を除いた行末が `\` の行には ` (EOL)` を足す。
+pub fn source_comment_lines(text: &[u8]) -> Vec<String> {
+    let s = String::from_utf8_lossy(text);
+    let mut lines: Vec<&str> = s.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    lines
+        .into_iter()
+        .map(|l| {
+            let l = l.strip_suffix('\r').unwrap_or(l);
+            if l.is_empty() {
+                "//".to_string()
+            } else if l.trim_end().ends_with('\\') {
+                format!("// {l} (EOL)")
+            } else {
+                format!("// {l}")
+            }
+        })
+        .collect()
+}

@@ -33,6 +33,8 @@ pub enum Stage {
     T,
     /// 意味検査
     S,
+    /// 変換器がまだ扱えない機能（開発中だけ。利用者向けの番号ではない）
+    Todo,
 }
 
 /// エラーコード。段階の頭文字＋4 桁。`0xxx` がエラー、`1xxx` が警告。
@@ -57,8 +59,16 @@ impl Code {
     }
 }
 
+impl Code {
+    /// 変換器がまだ扱えない機能の診断。
+    pub const TODO: Code = Code::new(Stage::Todo, 0);
+}
+
 impl std::fmt::Display for Code {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.stage == Stage::Todo {
+            return write!(f, "未実装");
+        }
         write!(f, "{:?}{:04}", self.stage, self.num)
     }
 }

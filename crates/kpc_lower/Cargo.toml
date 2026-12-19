@@ -1,0 +1,9 @@
+[package]
+name = "kpc_lower"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kpc_base.workspace = true
+kpc_syntax.workspace = true
+kpc_sema.workspace = true

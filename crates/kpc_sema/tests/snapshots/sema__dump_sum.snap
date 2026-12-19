@@ -1,0 +1,25 @@
+---
+source: crates/kpc_sema/tests/sema.rs
+expression: a
+---
+== 本体
+1:6 N: int
+1:9 int: int
+2:1 s: int
+2:5 0: int
+3:1 for i in 0..N {⏎    s += i * 2⏎}: 値なし
+3:5 i: int
+3:10 0..N: range
+3:10 0: int
+3:13 N: int
+3:15 {⏎    s += i * 2⏎}: 値なし
+4:5 s += i * 2: int
+4:5 s: int
+4:10 i * 2: int
+4:10 i: int
+4:14 2: int
+6:1 x: float
+6:12 s: int (int -> float)
+7:1 print(s, x): 値なし
+7:7 s: int
+7:10 x: float

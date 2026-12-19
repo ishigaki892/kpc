@@ -1,0 +1,29 @@
+a = 3
+b = 5
+a, b = b, a
+print(a, b)
+print(1 < a <= 5, 1 < a < 5)
+print(a == 5 && b == 3 || false)
+x = if a > b { a } else { b }
+print(x)
+i = 0
+while true {
+    i += 1
+    if i % 2 == 0 {
+        continue
+    }
+    if i > 7 {
+        break
+    }
+    print(i)
+}
+c = 0
+for p in 0..4 {
+    for q in 0..4 {
+        if q > p {
+            break
+        }
+        c += p * q
+    }
+}
+print(c)

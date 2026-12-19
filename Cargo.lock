@@ -108,13 +108,46 @@ dependencies = [
 name = "kpc"
 version = "0.1.0"
 dependencies = [
+ "insta",
  "kpc_base",
+ "kpc_emit",
+ "kpc_lower",
+ "kpc_sema",
  "kpc_syntax",
 ]
 
 [[package]]
 name = "kpc_base"
 version = "0.1.0"
+
+[[package]]
+name = "kpc_emit"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "kpc_base",
+ "kpc_lower",
+ "kpc_sema",
+ "kpc_syntax",
+]
+
+[[package]]
+name = "kpc_lower"
+version = "0.1.0"
+dependencies = [
+ "kpc_base",
+ "kpc_sema",
+ "kpc_syntax",
+]
+
+[[package]]
+name = "kpc_sema"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "kpc_base",
+ "kpc_syntax",
+]
 
 [[package]]
 name = "kpc_syntax"

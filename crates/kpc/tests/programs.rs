@@ -1,0 +1,259 @@
+//! 通しテスト（CLAUDE.md 6 章、C++出力 12 章）。`tests/programs/` の .kp を変換し、
+//! g++ でコンパイルして動かす。
+//!
+//! - `run/<名前>.kp`・`header/<名前>.kp`：両モードで、`<名前>.in`（無ければ空）を与えた出力が `<名前>.out` と
+//!   一致し、終了コードが 0
+//! - `rterr/<名前>.kp`：デバッグ用で、終了コードが 101、stderr が `<名前>.err`、それまでの
+//!   stdout が `<名前>.out` と一致
+//! - g++ を使わない確認：決定性（2 回変換してバイト列が同じ）、先頭コメントの往復
+//!   （`header/` は行末の `\\`・`*/`・`??/`・空行・CRLF を含む元のコード）
+//! - デバッグ用と提出用の出力が同じことは `run` の両モードの照合で確かめる
+//!
+//! g++ が見つからない環境では、g++ を使うテストは何もせずに通る（理由を表示する）。
+//! ファイル名は固定の `main.kp`・`main.cpp` を渡す。
+
+use kpc::{Mode, Options, convert, gxx};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn programs_dir(sub: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs")
+        .join(sub)
+}
+
+/// ディレクトリの .kp を名前の順に返す。
+fn kp_files(sub: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(programs_dir(sub))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "kp"))
+        .collect();
+    v.sort();
+    v
+}
+
+fn read_or_empty(p: &Path) -> Vec<u8> {
+    std::fs::read(p).unwrap_or_default()
+}
+
+fn opts(mode: Mode) -> Options {
+    Options {
+        mode,
+        line_directives: true,
+        src_name: "main.kp".into(),
+        out_name: "main.cpp".into(),
+    }
+}
+
+fn to_cpp(kp: &Path, mode: Mode) -> String {
+    let text = std::fs::read(kp).unwrap();
+    let o = convert(&text, &opts(mode));
+    match o.emitted {
+        Some(e) => e.cpp,
+        None => panic!("{}: 変換できない:\n{}", kp.display(), o.diagnostics),
+    }
+}
+
+fn work_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir()
+        .join(format!("kpc-test-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+struct RunResult {
+    code: Option<i32>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// 変換 → コンパイル → 実行。コンパイルに失敗したら g++ のメッセージ付きで panic する。
+fn build_and_run(g: &gxx::Gxx, kp: &Path, mode: Mode, input: &[u8]) -> RunResult {
+    let tag = match mode {
+        Mode::Debug => "debug",
+        Mode::Submit => "submit",
+    };
+    let stem = kp.file_stem().unwrap().to_string_lossy();
+    let parent = kp.parent().unwrap().file_name().unwrap().to_string_lossy();
+    let dir = work_dir(&format!("{parent}-{stem}-{tag}"));
+    let cpp = dir.join("main.cpp");
+    let exe = dir.join("main");
+    let src = to_cpp(kp, mode);
+    std::fs::write(&cpp, &src).unwrap();
+    if let Err(msg) = g.compile(&cpp, &exe, mode) {
+        panic!(
+            "{} ({tag}): g++ が通らない:\n{msg}\n--- #line を外した C++ ---\n{}",
+            kp.display(),
+            kpc_emit_strip(&src)
+        );
+    }
+    let mut child = Command::new(&exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input).unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    RunResult {
+        code: out.status.code(),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    }
+}
+
+fn kpc_emit_strip(src: &str) -> String {
+    src.lines()
+        .filter(|l| !l.starts_with("#line "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn s(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+/// 全部の組を並べて動かし、失敗をまとめて報告する。
+fn run_all<F>(files: Vec<PathBuf>, f: F)
+where
+    F: Fn(&Path) -> Result<(), String> + Sync,
+{
+    let errors: Vec<String> = std::thread::scope(|sc| {
+        let hs: Vec<_> = files
+            .iter()
+            .map(|p| {
+                let f = &f;
+                sc.spawn(move || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(p))).unwrap_or_else(
+                        |e| {
+                            Err(e
+                                .downcast_ref::<String>()
+                                .cloned()
+                                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                                .unwrap_or_default())
+                        },
+                    )
+                })
+            })
+            .collect();
+        hs.into_iter()
+            .filter_map(|h| h.join().unwrap().err())
+            .collect()
+    });
+    assert!(errors.is_empty(), "\n{}", errors.join("\n\n"));
+}
+
+fn gxx_or_skip() -> Option<&'static gxx::Gxx> {
+    let g = gxx::find();
+    if g.is_none() {
+        eprintln!("g++ が見つからないので飛ばす（KPC_GXX で指定できる）");
+    }
+    g
+}
+
+#[test]
+fn run_programs() {
+    let Some(g) = gxx_or_skip() else { return };
+    let mut files = kp_files("run");
+    files.extend(kp_files("header"));
+    run_all(files, |kp| {
+        let input = read_or_empty(&kp.with_extension("in"));
+        let expected = read_or_empty(&kp.with_extension("out"));
+        for mode in [Mode::Debug, Mode::Submit] {
+            let r = build_and_run(g, kp, mode, &input);
+            if r.code != Some(0) || r.stdout != expected {
+                return Err(format!(
+                    "{} ({mode:?}): 終了コード {:?}\n--- 期待 ---\n{}--- 実際 ---\n{}--- stderr ---\n{}",
+                    kp.display(),
+                    r.code,
+                    s(&expected),
+                    s(&r.stdout),
+                    s(&r.stderr)
+                ));
+            }
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn runtime_errors() {
+    let Some(g) = gxx_or_skip() else { return };
+    run_all(kp_files("rterr"), |kp| {
+        let input = read_or_empty(&kp.with_extension("in"));
+        let out = read_or_empty(&kp.with_extension("out"));
+        let err = read_or_empty(&kp.with_extension("err"));
+        let r = build_and_run(g, kp, Mode::Debug, &input);
+        if r.code != Some(101) || r.stdout != out || r.stderr != err {
+            return Err(format!(
+                "{}: 終了コード {:?}（期待 101）\n--- stdout 期待 ---\n{}--- stdout 実際 ---\n{}--- stderr 期待 ---\n{}--- stderr 実際 ---\n{}",
+                kp.display(),
+                r.code,
+                s(&out),
+                s(&r.stdout),
+                s(&err),
+                s(&r.stderr)
+            ));
+        }
+        Ok(())
+    });
+}
+
+fn all_programs() -> Vec<PathBuf> {
+    let mut v = kp_files("run");
+    v.extend(kp_files("rterr"));
+    v.extend(kp_files("header"));
+    v
+}
+
+#[test]
+fn deterministic() {
+    for kp in all_programs() {
+        for mode in [Mode::Debug, Mode::Submit] {
+            assert_eq!(to_cpp(&kp, mode), to_cpp(&kp, mode), "{}", kp.display());
+        }
+    }
+}
+
+/// 先頭コメントから `// `（空行は `//`）と ` (EOL)` を外すと、改行を LF にそろえた元の
+/// ファイルと一致する（C++出力 9.4）。元のファイルの末尾に改行が無ければ足して比べる
+/// （open-questions Q6）。
+#[test]
+fn header_round_trip() {
+    const BEGIN: &str = "// ===== 元のコード (main.kp) =====";
+    const END: &str = "// ===== 元のコードここまで =====";
+    for kp in all_programs() {
+        let mut expected = std::fs::read(&kp).unwrap();
+        expected = s(&expected).replace("\r\n", "\n").into_bytes();
+        if !expected.is_empty() && !expected.ends_with(b"\n") {
+            expected.push(b'\n');
+        }
+        for mode in [Mode::Debug, Mode::Submit] {
+            let cpp = to_cpp(&kp, mode);
+            let body: Vec<&str> = cpp
+                .lines()
+                .skip_while(|l| *l != BEGIN)
+                .skip(1)
+                .take_while(|l| *l != END)
+                .collect();
+            let mut got = String::new();
+            for l in body {
+                let l = l.strip_suffix(" (EOL)").unwrap_or(l);
+                let l = if l == "//" {
+                    ""
+                } else {
+                    l.strip_prefix("// ").expect("行が `// ` で始まらない")
+                };
+                got.push_str(l);
+                got.push('\n');
+            }
+            assert_eq!(got, s(&expected), "{} ({mode:?})", kp.display());
+        }
+    }
+}

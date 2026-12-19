@@ -1,0 +1,11 @@
+[package]
+name = "kpc_sema"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kpc_base.workspace = true
+kpc_syntax.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

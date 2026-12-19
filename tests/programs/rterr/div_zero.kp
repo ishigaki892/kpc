@@ -1,0 +1,4 @@
+read a: int
+read b: int
+print(a)
+print(a / b)
