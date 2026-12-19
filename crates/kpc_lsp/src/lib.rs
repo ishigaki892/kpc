@@ -1,0 +1,10 @@
+//! kpc の言語サーバー（LSP 詳細設計書。`docs/design/lsp.md`）。
+//!
+//! `kpc lsp` で起動し、標準入出力で LSP 3.17 を話す。解析は `kpc build` と同じ
+//! [`kpc_sema::front`] で段階を通し、結果を読むだけにする（LSP 1 章）。
+
+pub mod analysis;
+pub mod line_index;
+pub mod server;
+
+pub use server::{Config, run_stdio, serve};

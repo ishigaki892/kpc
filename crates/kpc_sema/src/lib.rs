@@ -18,7 +18,68 @@ pub use ty::Ty;
 pub use typed::TypedHir;
 
 use kpc_base::{DiagnosticSink, Interner, StrTable};
+use kpc_syntax::Token;
 use kpc_syntax::ast::Ast;
+
+/// どの段階まで通ったか（止める地点。全体 8 章）。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Reached {
+    /// 字句・構文解析まで（構文エラーで止まった）。
+    Parsed,
+    /// 名前解決まで（名前解決のエラーで止まった）。
+    Resolved,
+    /// 型推論と意味検査まで。エラーがあれば下げには進まない。
+    Checked,
+}
+
+/// 字句解析から意味検査までを通した結果（`kpc build` と言語サーバーが共有する。LSP 4.2）。
+pub struct Front {
+    pub tokens: Vec<Token>,
+    pub ast: Ast,
+    /// 診断が上限を超えて構文解析を打ち切ったか。
+    pub truncated: bool,
+    /// 構文エラーが無ければ Some。
+    pub hir: Option<Hir>,
+    /// 名前解決のエラーが無ければ Some。
+    pub typed: Option<TypedHir>,
+    pub reached: Reached,
+}
+
+/// 字句解析 → 構文解析 → 名前解決 → 型推論 → 意味検査。止める地点は `kpc build` と同じ
+/// （構文解析の後・名前解決の後。型推論の後は止めない）。診断は `sink` に入る。
+pub fn front(
+    text: &[u8],
+    interner: &mut Interner,
+    strs: &mut StrTable,
+    sink: &mut DiagnosticSink,
+) -> Front {
+    let tokens = kpc_syntax::lex(text, interner, strs, sink);
+    let parsed = kpc_syntax::parse(text, tokens.clone(), interner, sink);
+    if sink.has_errors() {
+        return Front {
+            tokens,
+            ast: parsed.ast,
+            truncated: parsed.truncated,
+            hir: None,
+            typed: None,
+            reached: Reached::Parsed,
+        };
+    }
+    let a = analyze(&parsed.ast, interner, strs, sink);
+    let reached = if a.typed.is_some() {
+        Reached::Checked
+    } else {
+        Reached::Resolved
+    };
+    Front {
+        tokens,
+        ast: parsed.ast,
+        truncated: parsed.truncated,
+        hir: Some(a.hir),
+        typed: a.typed,
+        reached,
+    }
+}
 
 /// 名前解決から意味検査までを通した結果。
 pub struct Analysis {

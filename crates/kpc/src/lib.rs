@@ -10,7 +10,7 @@ use kpc_base::{DiagnosticSink, SourceFile, StrTable};
 use kpc_emit::{EmitOptions, Emitted};
 pub use kpc_lower::ir::Mode;
 pub use kpc_sema::typed::RootKind;
-use kpc_syntax::{new_interner, parse_source};
+use kpc_syntax::new_interner;
 
 /// 変換の設定。
 pub struct Options {
@@ -43,13 +43,9 @@ pub fn convert(text: &[u8], opts: &Options) -> Outcome {
         emitted: None,
         diagnostics: sink.render_all(&src),
     };
-    let parsed = parse_source(text, &mut interner, &mut strs, &mut sink);
-    if sink.has_errors() {
-        return stop(&sink);
-    }
-    let a = kpc_sema::analyze(&parsed.ast, &interner, &strs, &mut sink);
-    let typed = match a.typed {
-        Some(t) if !sink.has_errors() => t,
+    let f = kpc_sema::front(text, &mut interner, &mut strs, &mut sink);
+    let (hir, typed) = match (f.hir, f.typed) {
+        (Some(h), Some(t)) if !sink.has_errors() => (h, t),
         _ => return stop(&sink),
     };
     let root = match opts.root {
@@ -68,7 +64,7 @@ pub fn convert(text: &[u8], opts: &Options) -> Outcome {
             diagnostics: format!("{}: `{what}` のブロックが無い\n", opts.src_name),
         };
     };
-    let prog = kpc_lower::lower(&a.hir, &typed, &interner, &strs, &src, opts.mode, root);
+    let prog = kpc_lower::lower(&hir, &typed, &interner, &strs, &src, opts.mode, root);
     let emitted = kpc_emit::emit(
         &prog,
         &src,

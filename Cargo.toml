@@ -13,6 +13,7 @@ kpc_syntax = { path = "crates/kpc_syntax" }
 kpc_sema = { path = "crates/kpc_sema" }
 kpc_lower = { path = "crates/kpc_lower" }
 kpc_emit = { path = "crates/kpc_emit" }
+kpc_lsp = { path = "crates/kpc_lsp" }
 insta = { version = "1", features = ["glob"] }
 
 [profile.dev.package.insta]

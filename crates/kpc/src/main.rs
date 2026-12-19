@@ -7,6 +7,7 @@
 //! - `kpc test <file.kp>`：デバッグ用をコンパイルし、すべての `sample` を動かして照合する
 //! - `kpc stress <file.kp> [--iter N] [--seed S]`：本体・`gen`・`brute` を別々に変換・コンパイルし、
 //!   `gen` の出力を本体と `brute` に与えて比べる。食い違ったら入力とシードを表示する
+//! - `kpc lsp`：言語サーバー（標準入出力で LSP を話す。`docs/design/lsp.md`）
 //! - 開発用：`kpc lex <file>`（トークン列）、`kpc parse <file>`（AST の S 式と診断）
 
 use kpc::Mode;
@@ -25,7 +26,7 @@ const SUBMIT_LIMIT: usize = 512 * 1024;
 /// サンプル・ストレステストの 1 回の実行の時間の上限。
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc <lex|parse> <file.kp>";
+const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>";
 
 fn main() -> ExitCode {
     std::thread::Builder::new()
@@ -42,6 +43,7 @@ fn run() -> ExitCode {
         Some("build") => return build(&args[2..]),
         Some("test") => return test(&args[2..]),
         Some("stress") => return stress(&args[2..]),
+        Some("lsp") => return lsp(&args[2..]),
         _ => {}
     }
     if args.len() != 3 {
@@ -452,4 +454,19 @@ fn stress(args: &[String]) -> ExitCode {
     println!("{iter} 回とも一致");
     let _ = std::fs::remove_dir_all(work_dir());
     ExitCode::SUCCESS
+}
+
+/// `kpc lsp`：言語サーバー。
+fn lsp(args: &[String]) -> ExitCode {
+    if !args.is_empty() {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    match kpc_lsp::run_stdio() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("kpc lsp: {e}");
+            ExitCode::from(1)
+        }
+    }
 }

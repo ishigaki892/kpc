@@ -1,0 +1,518 @@
+//! 主スレッドのループと解析スレッド（LSP 3 章・4.4・4.5）。
+//!
+//! 主スレッドは解析をせず、クライアントのメッセージ・解析スレッドの結果・待ち時間の満了を
+//! `select!` でまとめて受ける。解析スレッドは版ごとにスナップショットを作り、取り出したときに
+//! 版がもう古ければ飛ばす。
+
+use crate::analysis::{self, Snapshot};
+use crate::line_index::{Encoding, LineIndex};
+use crossbeam_channel::{Receiver, Sender, never, select};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_types as lt;
+use lsp_types::notification::Notification as _;
+use std::collections::{BTreeMap, HashMap};
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// 解析の関数（テストではパニック・止まらない解析に差し替える）。
+pub type AnalyzeFn = fn(&[u8], i32, Encoding) -> Snapshot;
+
+/// 主ループの設定（LSP 11 章の 5：待ち時間 150 ms、時間切れ 10 秒）。
+#[derive(Clone)]
+pub struct Config {
+    pub analyze: AnalyzeFn,
+    /// 編集から解析を始めるまでの待ち時間。
+    pub debounce: Duration,
+    /// これを過ぎても解析が終わらなければ変換器のバグとして知らせる。
+    pub timeout: Duration,
+    /// 解析スレッドのスタックの大きさ（`kpc build` と同じく深い木に備える）。
+    pub stack_size: usize,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            analyze: analysis::analyze,
+            debounce: Duration::from_millis(150),
+            timeout: Duration::from_secs(10),
+            stack_size: 256 << 20,
+        }
+    }
+}
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// 標準入出力で動かす（`kpc lsp`）。
+pub fn run_stdio() -> Result<(), Error> {
+    let (conn, io) = Connection::stdio();
+    serve(conn, Config::default())?;
+    io.join()?;
+    Ok(())
+}
+
+/// `initialize` から `exit` までを扱う。`exit` の前に `shutdown` が無ければ Err。
+pub fn serve(conn: Connection, cfg: Config) -> Result<(), Error> {
+    let (id, params) = conn.initialize_start()?;
+    let init: lt::InitializeParams = serde_json::from_value(params)?;
+    let utf8 = init
+        .capabilities
+        .general
+        .as_ref()
+        .and_then(|g| g.position_encodings.as_ref())
+        .is_some_and(|v| v.contains(&lt::PositionEncodingKind::UTF8));
+    let enc = if utf8 {
+        Encoding::Utf8
+    } else {
+        Encoding::Utf16
+    };
+    let caps = lt::ServerCapabilities {
+        position_encoding: Some(if utf8 {
+            lt::PositionEncodingKind::UTF8
+        } else {
+            lt::PositionEncodingKind::UTF16
+        }),
+        text_document_sync: Some(lt::TextDocumentSyncCapability::Options(
+            lt::TextDocumentSyncOptions {
+                open_close: Some(true),
+                change: Some(lt::TextDocumentSyncKind::INCREMENTAL),
+                ..Default::default()
+            },
+        )),
+        ..Default::default()
+    };
+    let result = lt::InitializeResult {
+        capabilities: caps,
+        server_info: Some(lt::ServerInfo {
+            name: "kpc".into(),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+        }),
+    };
+    conn.initialize_finish(id, serde_json::to_value(result)?)?;
+    Server::new(conn, cfg, enc).main_loop()
+}
+
+/// 開いている文書（LSP 4.1）。
+struct Doc {
+    uri: lt::Uri,
+    text: Vec<u8>,
+    version: i32,
+    index: LineIndex,
+    /// 最後に作れたスナップショット。
+    snapshot: Option<Arc<Snapshot>>,
+    /// 解析を始める時刻（待ち時間の満了）。
+    due: Option<Instant>,
+    /// 時間切れになった版。次に編集されるまで解析しない。
+    stuck: Option<i32>,
+}
+
+enum Job {
+    Analyze {
+        key: String,
+        version: i32,
+        text: Vec<u8>,
+    },
+}
+
+enum Out {
+    Started {
+        key: String,
+        version: i32,
+    },
+    Done {
+        key: String,
+        version: i32,
+        result: Result<Box<Snapshot>, String>,
+    },
+}
+
+/// 解析スレッド。時間切れのときは捨てて作り直す（止まったスレッドは殺せないので放っておく）。
+struct Worker {
+    tx: Sender<Job>,
+    rx: Receiver<Out>,
+    /// 解析中の（文書, 版, 始めた時刻）。
+    busy: Option<(String, i32, Instant)>,
+}
+
+fn spawn_worker(cfg: &Config, enc: Encoding, latest: Arc<Mutex<HashMap<String, i32>>>) -> Worker {
+    let (tx, job_rx) = crossbeam_channel::unbounded::<Job>();
+    let (out_tx, rx) = crossbeam_channel::unbounded::<Out>();
+    let analyze = cfg.analyze;
+    std::thread::Builder::new()
+        .name("kpc-lsp-analysis".into())
+        .stack_size(cfg.stack_size)
+        .spawn(move || {
+            for job in job_rx {
+                let Job::Analyze { key, version, text } = job;
+                // 取り出したときに版がもう古ければ飛ばす（4.4）。
+                if latest.lock().unwrap().get(&key) != Some(&version) {
+                    continue;
+                }
+                if out_tx
+                    .send(Out::Started {
+                        key: key.clone(),
+                        version,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    Box::new(analyze(&text, version, enc))
+                }))
+                .map_err(panic_message);
+                if out_tx
+                    .send(Out::Done {
+                        key,
+                        version,
+                        result,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .expect("解析スレッドを作れない");
+    Worker { tx, rx, busy: None }
+}
+
+fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = p.downcast_ref::<&str>() {
+        s.to_string()
+    } else if let Some(s) = p.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "（中身の分からないパニック）".to_string()
+    }
+}
+
+struct Server {
+    conn: Connection,
+    cfg: Config,
+    enc: Encoding,
+    docs: BTreeMap<String, Doc>,
+    /// 文書ごとの最新の版（解析スレッドが古い依頼を飛ばすのに使う）。
+    latest: Arc<Mutex<HashMap<String, i32>>>,
+    worker: Worker,
+    shutdown: bool,
+    crash_count: u32,
+}
+
+impl Server {
+    fn new(conn: Connection, cfg: Config, enc: Encoding) -> Server {
+        let latest = Arc::new(Mutex::new(HashMap::new()));
+        let worker = spawn_worker(&cfg, enc, latest.clone());
+        Server {
+            conn,
+            cfg,
+            enc,
+            docs: BTreeMap::new(),
+            latest,
+            worker,
+            shutdown: false,
+            crash_count: 0,
+        }
+    }
+
+    fn main_loop(mut self) -> Result<(), Error> {
+        loop {
+            let deadline = self.next_deadline();
+            let timer = match deadline {
+                Some(t) => crossbeam_channel::at(t),
+                None => never(),
+            };
+            let client = self.conn.receiver.clone();
+            let results = self.worker.rx.clone();
+            select! {
+                recv(client) -> msg => {
+                    let Ok(msg) = msg else {
+                        return Err("クライアントとの接続が切れた".into());
+                    };
+                    match msg {
+                        Message::Request(req) => self.on_request(req),
+                        Message::Notification(n) => {
+                            if n.method == lt::notification::Exit::METHOD {
+                                return if self.shutdown {
+                                    Ok(())
+                                } else {
+                                    Err("shutdown の前に exit が来た".into())
+                                };
+                            }
+                            self.on_notification(n);
+                        }
+                        Message::Response(_) => {}
+                    }
+                }
+                recv(results) -> out => {
+                    if let Ok(out) = out {
+                        self.on_result(out);
+                    }
+                }
+                recv(timer) -> _ => {}
+            }
+            self.fire_due();
+            self.check_timeout();
+        }
+    }
+
+    /// 待ち時間の満了と解析の時間切れのうち、早い方。
+    fn next_deadline(&self) -> Option<Instant> {
+        let due = self.docs.values().filter_map(|d| d.due).min();
+        let to = self.worker.busy.as_ref().map(|b| b.2 + self.cfg.timeout);
+        match (due, to) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn send(&self, m: Message) {
+        let _ = self.conn.sender.send(m);
+    }
+
+    fn notify<N: lt::notification::Notification>(&self, params: N::Params) {
+        self.send(Message::Notification(Notification::new(
+            N::METHOD.to_string(),
+            params,
+        )));
+    }
+
+    fn show(&self, typ: lt::MessageType, message: String) {
+        self.notify::<lt::notification::ShowMessage>(lt::ShowMessageParams { typ, message });
+    }
+
+    fn log(&self, typ: lt::MessageType, message: String) {
+        self.notify::<lt::notification::LogMessage>(lt::LogMessageParams { typ, message });
+    }
+
+    fn on_request(&mut self, req: Request) {
+        if self.shutdown {
+            self.send(Message::Response(Response::new_err(
+                req.id,
+                ErrorCode::InvalidRequest as i32,
+                "shutdown の後のリクエスト".into(),
+            )));
+            return;
+        }
+        if req.method == "shutdown" {
+            self.shutdown = true;
+            self.send(Message::Response(Response::new_ok(req.id, ())));
+            return;
+        }
+        self.send(Message::Response(Response::new_err(
+            req.id,
+            ErrorCode::MethodNotFound as i32,
+            format!("知らないリクエスト: {}", req.method),
+        )));
+    }
+
+    fn on_notification(&mut self, n: Notification) {
+        use lt::notification::{DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument};
+        match n.method.as_str() {
+            DidOpenTextDocument::METHOD => {
+                let Ok(p) = serde_json::from_value::<lt::DidOpenTextDocumentParams>(n.params)
+                else {
+                    return;
+                };
+                let key = p.text_document.uri.as_str().to_string();
+                let text = p.text_document.text.into_bytes();
+                let version = p.text_document.version;
+                self.docs.insert(
+                    key.clone(),
+                    Doc {
+                        uri: p.text_document.uri,
+                        index: LineIndex::new(&text, self.enc),
+                        text,
+                        version,
+                        snapshot: None,
+                        due: Some(Instant::now()),
+                        stuck: None,
+                    },
+                );
+                self.latest.lock().unwrap().insert(key, version);
+            }
+            DidChangeTextDocument::METHOD => {
+                let Ok(p) = serde_json::from_value::<lt::DidChangeTextDocumentParams>(n.params)
+                else {
+                    return;
+                };
+                let key = p.text_document.uri.as_str().to_string();
+                let Some(doc) = self.docs.get_mut(&key) else {
+                    return;
+                };
+                for c in p.content_changes {
+                    match c.range {
+                        Some(r) => {
+                            let s = doc.index.span(r);
+                            doc.text
+                                .splice(s.lo as usize..s.hi as usize, c.text.into_bytes());
+                        }
+                        None => doc.text = c.text.into_bytes(),
+                    }
+                    doc.index = LineIndex::new(&doc.text, self.enc);
+                }
+                doc.version = p.text_document.version;
+                doc.due = Some(Instant::now() + self.cfg.debounce);
+                doc.stuck = None;
+                self.latest.lock().unwrap().insert(key, doc.version);
+            }
+            DidCloseTextDocument::METHOD => {
+                let Ok(p) = serde_json::from_value::<lt::DidCloseTextDocumentParams>(n.params)
+                else {
+                    return;
+                };
+                let key = p.text_document.uri.as_str().to_string();
+                self.docs.remove(&key);
+                self.latest.lock().unwrap().remove(&key);
+                self.notify::<lt::notification::PublishDiagnostics>(lt::PublishDiagnosticsParams {
+                    uri: p.text_document.uri,
+                    diagnostics: Vec::new(),
+                    version: None,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// 待ち時間が満ちた文書の解析を依頼する。
+    fn fire_due(&mut self) {
+        let now = Instant::now();
+        let mut jobs = Vec::new();
+        for (key, d) in self.docs.iter_mut() {
+            if d.due.is_some_and(|t| t <= now) {
+                d.due = None;
+                if d.stuck != Some(d.version) {
+                    jobs.push(Job::Analyze {
+                        key: key.clone(),
+                        version: d.version,
+                        text: d.text.clone(),
+                    });
+                }
+            }
+        }
+        for j in jobs {
+            let _ = self.worker.tx.send(j);
+        }
+    }
+
+    fn on_result(&mut self, out: Out) {
+        match out {
+            Out::Started { key, version } => {
+                self.worker.busy = Some((key, version, Instant::now()));
+            }
+            Out::Done {
+                key,
+                version,
+                result,
+            } => {
+                self.worker.busy = None;
+                match result {
+                    Ok(snap) => self.on_snapshot(&key, snap),
+                    Err(msg) => {
+                        let text = self.docs.get(&key).map(|d| d.text.clone());
+                        self.report_bug(&key, version, "解析中に止まった", &msg, text);
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_snapshot(&mut self, key: &str, snap: Box<Snapshot>) {
+        let Some(doc) = self.docs.get_mut(key) else {
+            return;
+        };
+        if doc
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.version > snap.version)
+        {
+            return;
+        }
+        let snap: Arc<Snapshot> = Arc::from(snap);
+        doc.snapshot = Some(snap.clone());
+        // 古い版の診断は送らない（4.4）。
+        if snap.version != doc.version {
+            return;
+        }
+        let uri = doc.uri.clone();
+        let diagnostics = snap
+            .diags
+            .iter()
+            .map(|d| analysis::to_lsp(d, &snap.index, &uri))
+            .collect();
+        self.notify::<lt::notification::PublishDiagnostics>(lt::PublishDiagnosticsParams {
+            uri,
+            diagnostics,
+            version: Some(snap.version),
+        });
+    }
+
+    /// 変換器のバグを知らせる（4.5。全体 8 章の内部エラーと同じ扱い）。
+    fn report_bug(
+        &mut self,
+        key: &str,
+        version: i32,
+        what: &str,
+        detail: &str,
+        text: Option<Vec<u8>>,
+    ) {
+        self.show(
+            lt::MessageType::ERROR,
+            format!("変換器のバグ（{what}）。詳しくは出力のログを見てください"),
+        );
+        let saved = text.and_then(|t| self.save_crash(&t));
+        let place = saved
+            .map(|p| format!("再現用の本文: {}", p.display()))
+            .unwrap_or_else(|| "再現用の本文は書き出せなかった".into());
+        self.log(
+            lt::MessageType::ERROR,
+            format!("変換器のバグ（{what}）: {key} の版 {version}\n{detail}\n{place}"),
+        );
+    }
+
+    fn save_crash(&mut self, text: &[u8]) -> Option<std::path::PathBuf> {
+        let dir = std::env::temp_dir().join("kpc-lsp");
+        std::fs::create_dir_all(&dir).ok()?;
+        self.crash_count += 1;
+        let p = dir.join(format!(
+            "crash-{}-{}.kp",
+            std::process::id(),
+            self.crash_count
+        ));
+        std::fs::write(&p, text).ok()?;
+        Some(p)
+    }
+
+    /// 解析が時間切れなら知らせ、解析スレッドを作り直す（4.5）。
+    fn check_timeout(&mut self) {
+        let Some((key, version, start)) = self.worker.busy.clone() else {
+            return;
+        };
+        if start.elapsed() < self.cfg.timeout {
+            return;
+        }
+        let text = self.docs.get(&key).map(|d| d.text.clone());
+        let secs = self.cfg.timeout.as_secs_f64();
+        self.report_bug(
+            &key,
+            version,
+            &format!("解析が {secs} 秒で終わらない"),
+            "解析スレッドを作り直した。この本文は次に編集されるまで解析しない",
+            text,
+        );
+        if let Some(d) = self.docs.get_mut(&key)
+            && d.version == version
+        {
+            d.stuck = Some(version);
+        }
+        self.worker = spawn_worker(&self.cfg, self.enc, self.latest.clone());
+        // 捨てたスレッドの列に積んであった依頼を積み直す。
+        let now = Instant::now();
+        for d in self.docs.values_mut() {
+            let fresh = d.snapshot.as_ref().is_some_and(|s| s.version == d.version);
+            if !fresh && d.stuck != Some(d.version) && d.due.is_none() {
+                d.due = Some(now);
+            }
+        }
+    }
+}
