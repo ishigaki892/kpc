@@ -1,0 +1,7 @@
+// ACL の op・e が定数と、定数だけを使う関数を参照する（open-questions Q8.10）
+const B = 1000
+fn h(a, b) { max(a, b) % B }
+read N: int, A: [int; N]
+seg = segtree(A, op = |p, q| (p + q) % B, e = 0)
+seg2 = segtree(A, op = |p, q| h(p, q), e = B - B)
+print(seg.prod(0, N), seg2.prod(0, N))

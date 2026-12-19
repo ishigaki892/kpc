@@ -467,7 +467,7 @@ impl Builder<'_> {
                     lines.join("\n")
                 }
             }
-            _ => panic!("変換器のバグ（未実装）: {t} の比較"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {t} の比較"),
         };
         self.add_helper(
             &name,
@@ -559,7 +559,7 @@ impl Builder<'_> {
                 let e = self.eq_ty(&inner);
                 format!("    return std::ranges::equal(a, b, {e}{{}});")
             }
-            _ => panic!("変換器のバグ（未実装）: {t} の等しさ"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {t} の等しさ"),
         };
         self.add_helper(
             &name,
@@ -630,7 +630,7 @@ impl Builder<'_> {
             Ty::Enum(_) => {
                 lines.push("    h = kp_hash_mix(h, (u64)(i64)x);".into());
             }
-            _ => panic!("変換器のバグ（未実装）: {t} のハッシュ"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {t} のハッシュ"),
         }
         lines.push("    return (std::size_t)h;".into());
         self.add_helper(

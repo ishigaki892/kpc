@@ -320,7 +320,7 @@ impl Builder<'_> {
                     },
                 )
             }
-            _ => panic!("変換器のバグ（未実装）: {bt} の添字"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {bt} の添字"),
         }
     }
 
@@ -360,7 +360,7 @@ impl Builder<'_> {
         let (f, targs) = match &bt {
             Ty::Str => (format!("kp_slice_str{suffix}"), vec![]),
             Ty::Vec(e) => (format!("kp_slice_vec{suffix}"), vec![self.elem_storage(e)]),
-            _ => panic!("変換器のバグ（未実装）: {bt} のスライス"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {bt} のスライス"),
         };
         value(
             pre,
@@ -775,7 +775,7 @@ impl Builder<'_> {
                 self.range_for(cx, id, pat, iter, &t, out, body)
             }
             Ty::Coll(_, ts) => self.range_for(cx, id, pat, iter, &ts[0], out, body),
-            other => panic!("変換器のバグ（未実装）: {other} の for"),
+            other => panic!("変換器のバグ（型推論が通さない型）: {other} の for"),
         }
     }
 
@@ -1023,7 +1023,7 @@ impl Builder<'_> {
                     b.use_rt(RuntimeId::Range);
                     CExpr::call("kp_range_len", vec![c.clone()])
                 }
-                _ => panic!("変換器のバグ（未実装）: {t} の enumerate / zip"),
+                _ => panic!("変換器のバグ（型推論が通さない型）: {t} の enumerate / zip"),
             }
         };
         let i = self.fresh(cx, "i");

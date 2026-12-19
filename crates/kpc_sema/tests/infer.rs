@@ -318,6 +318,34 @@ fn refs_and_returns() {
 // 照会
 // ====================================================================
 
+/// 空の map の値の型を複合代入・`push` だけで決める（7.2。open-questions Q9.1）。
+#[test]
+fn empty_map_defaults() {
+    // m[k] op= v：v の型から値の型を決める（数値は下限として）
+    let d = ok("cnt = map[]\nfor w in [\"a\", \"b\"] { cnt[w] += 1 }");
+    has(&d, "1:1 cnt: map<str, int>");
+    let d = ok("f = map[]\nf[1] += 1\nf[2] += 0.5");
+    has(&d, "1:1 f: map<int, float>");
+    let d = ok("s = hashmap[]\ns[1] += \"ab\"");
+    has(&d, "1:1 s: hashmap<int, str>");
+    // char を足すなら str（`s += 'c'`）
+    let d = ok("c = map[]\nc[0] += 'a'");
+    has(&d, "1:1 c: map<int, str>");
+    // 下限なので、後で別の代入があれば広がる
+    let d = ok("m = map[]\nm[0] += 1\nm[1] = 0.5");
+    has(&d, "1:1 m: map<int, float>");
+    // m[k].push(v)：受け手の形が決まらなければ配列
+    let d = ok("g = map[]\nfor (u, v) in [(1, 2)] { g[u].push(v) }");
+    has(&d, "1:1 g: map<int, [int]>");
+    // 値の型が他で決まるなら既定は使わない
+    let d = ok("q = map[]\nq[0].push(1)\nq[1] = [0.5]");
+    has(&d, "1:1 q: map<int, [float]>");
+    let d = ok("h = map[]\nh[1] += 1\nh[0] = 0.5");
+    has(&d, "1:1 h: map<int, float>");
+    // 何も入らなければ今までどおり T0002
+    err("m = map[]\nx = m[1]", &["T0002@1:1"]);
+}
+
 #[test]
 fn lookups() {
     err("s = [1]\nb = 0.5 in s", &["T0001@2:5"]);

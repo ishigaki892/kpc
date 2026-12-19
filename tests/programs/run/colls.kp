@@ -28,18 +28,18 @@ for (k, v) in m {
     print(k, v)
 }
 print(m.ge(2), m.lt(2), m.gt(5, (0, "none")))
-cnt: map<str, int> = map[]
+cnt = map[]
 for w in ["x", "y", "x", "x"] {
     cnt[w] += 1
 }
 print(cnt["x"], cnt["y"], cnt["q"], len(cnt))
-best: map<int, int> = map[]
+best = map[]
 best[3] <?= 10
 best[3] <?= 20
 best[3] <?= 5
 chmax(best[4], 7)
 print(best[3], best[4])
-g: map<int, [int]> = map[]
+g = map[]
 g[0].push(1)
 g[0].push(2)
 g[5].push(3)

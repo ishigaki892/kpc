@@ -351,7 +351,7 @@ impl Builder<'_> {
                     a.push(CExpr::Var(t));
                     value(pre, as_i64(mcall(r, &format!("{name}<{}>", fct.cpp()), a)))
                 }
-                _ => panic!("変換器のバグ（未実装）: セグ木のメソッド {name}"),
+                _ => panic!("変換器のバグ（型推論が通さない型）: セグ木のメソッド {name}"),
             },
             Ty::Opaque(o) => {
                 let all_int = |k: usize| vec![true; k];
@@ -397,7 +397,10 @@ impl Builder<'_> {
                         pre,
                         CExpr::call("kp_v_bool_to_char", vec![mcall(r, "answer", vec![])]),
                     ),
-                    _ => panic!("変換器のバグ（未実装）: {} のメソッド {name}", o.name()),
+                    _ => panic!(
+                        "変換器のバグ（型推論が通さない型）: {} のメソッド {name}",
+                        o.name()
+                    ),
                 }
             }
             _ => unreachable!(),

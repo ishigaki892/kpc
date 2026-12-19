@@ -228,6 +228,12 @@ impl Infer<'_> {
                 use kpc_syntax::ast::CompoundOp as C;
                 let rv = self.expr(rhs);
                 let pv = self.place(lhs);
+                let map_base = match &lhs.kind {
+                    HirPlaceKind::Index { base, .. } => {
+                        self.expr_vars.get(&(self.cur, base.id)).copied()
+                    }
+                    _ => None,
+                };
                 let span = self.span(s.id);
                 let bop = match op {
                     C::Min | C::Max => {
@@ -254,6 +260,7 @@ impl Infer<'_> {
                         op: bop,
                         place: pv,
                         rhs: rv,
+                        map_base,
                         place_node: lhs.id,
                         rhs_node: rhs.id,
                         node: s.id,

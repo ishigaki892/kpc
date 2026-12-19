@@ -98,7 +98,7 @@ impl Builder<'_> {
                     let el = match &atys[0] {
                         Ty::Vec(el) => (**el).clone(),
                         Ty::Coll(_, ts) => ts[0].clone(),
-                        t => panic!("変換器のバグ（未実装）: {t} の max / min"),
+                        t => panic!("変換器のバグ（型推論が通さない型）: {t} の max / min"),
                     };
                     let el = &Box::new(el);
                     self.use_rt(RuntimeId::Builtin);
@@ -170,7 +170,7 @@ impl Builder<'_> {
                         pos,
                     )
                 }
-                t => panic!("変換器のバグ（未実装）: {t} の sum"),
+                t => panic!("変換器のバグ（型推論が通さない型）: {t} の sum"),
             },
             Builtin::Adj => {
                 self.use_rt(RuntimeId::Graph);
@@ -191,7 +191,7 @@ impl Builder<'_> {
                 let el = match &atys[0] {
                     Ty::Vec(el) => (**el).clone(),
                     Ty::Str => Ty::Char,
-                    t => panic!("変換器のバグ（未実装）: {t} の sorted"),
+                    t => panic!("変換器のバグ（型推論が通さない型）: {t} の sorted"),
                 };
                 self.use_rt(RuntimeId::Builtin);
                 let l = self.less_ty(&el);
@@ -258,7 +258,7 @@ impl Builder<'_> {
             Builtin::Isqrt => {
                 self.use_rt(RuntimeId::Num);
                 if atys[0] != Ty::Int {
-                    panic!("変換器のバグ（未実装）: {} の isqrt", atys[0]);
+                    panic!("変換器のバグ（型推論が通さない型）: {} の isqrt", atys[0]);
                 }
                 call("kp_isqrt_i64", vec![], vs, pos)
             }
@@ -388,7 +388,7 @@ impl Builder<'_> {
                 let p = self.pos(self.span(e.id));
                 self.acl_builtin(cx, b, &atys, vs, &mut pre, p)
             }
-            other => panic!("変換器のバグ（未実装）: 組み込み関数 {other:?}"),
+            other => panic!("変換器のバグ（型推論が通さない型）: 組み込み関数 {other:?}"),
         };
         value(pre, v)
     }
@@ -522,7 +522,7 @@ impl Builder<'_> {
                 };
                 self.dmint_of(*k, x, Some(pos))
             }
-            _ => panic!("変換器のバグ（未実装）: {from} から {to} への変換"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {from} から {to} への変換"),
         };
         value(pre, v)
     }
@@ -551,7 +551,7 @@ impl Builder<'_> {
                 all.extend(args.iter().map(|a| &a.value));
                 return self.builtin_call(cx, e, b, &all);
             }
-            other => panic!("変換器のバグ（未実装）: メソッドの呼び出し先 {other:?}"),
+            other => panic!("変換器のバグ（型推論が通さない型）: メソッドの呼び出し先 {other:?}"),
         };
         let rt = self.ty(cx, recv.id);
         let mut pre = Vec::new();
@@ -828,7 +828,7 @@ impl Builder<'_> {
                 vs.insert(0, r);
                 value(pre, helper("kp_range_step", vec![], vs, pos))
             }
-            _ => panic!("変換器のバグ（未実装）: {rt} のメソッド {name}"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {rt} のメソッド {name}"),
         }
     }
 
@@ -862,7 +862,7 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Range);
                 CExpr::call("kp_range_contains", vec![s, x])
             }
-            _ => panic!("変換器のバグ（未実装）: {st} の in"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {st} の in"),
         }
     }
 

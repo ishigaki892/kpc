@@ -1570,7 +1570,7 @@ impl<'a> Builder<'a> {
                     val: Val::Never,
                 }
             }
-            _ => unreachable!("変換器のバグ: 型推論が未実装として止めるはずの構文"),
+            _ => unreachable!("変換器のバグ: 添字の外の FromEnd"),
         }
     }
 
@@ -1752,7 +1752,7 @@ impl<'a> Builder<'a> {
                     pos: Some(self.pos(span)),
                 }
             }
-            _ => panic!("変換器のバグ（未実装）: {ty} の **"),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {ty} の **"),
         }
     }
 

@@ -158,6 +158,8 @@ fn s0010_s0011_closures_in_acl_and_globals() {
         &["S0010@3:35"],
     );
     ok("a = [1, 2]\ns = segtree(a, op=|p, q| p + q, e=0)");
+    // 定数の参照は通す（open-questions Q8.10 の回答）
+    ok("const B = 10\na = [1, 2]\ns = segtree(a, op=|p, q| (p + q) % B, e=B - B)");
     err("y = 1\nf = |x| x + y\nfn g() { f(1) }\ng()", &["S0011@2:1"]);
 }
 

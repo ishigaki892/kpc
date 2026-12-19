@@ -107,6 +107,7 @@ impl Infer<'_> {
                 op,
                 place,
                 rhs,
+                map_base: _,
                 place_node,
                 rhs_node,
                 node,
@@ -1179,6 +1180,72 @@ impl Infer<'_> {
             self.unify(a, b, span);
         } else {
             self.flow(a, b, node, span);
+        }
+        self.cur = saved;
+        true
+    }
+}
+
+impl Infer<'_> {
+    /// 解けずに残った保留に既定の扱いを当てる（7.2 の 1 の後。ソースで最も早いもの 1 つだけ）。
+    /// - 空の map の値 `m[k] op= v`：値の型に情報が無ければ `v` の型から決める
+    ///   （数値なら下限として `v ⊑ m[k]`、`char` なら `str`（`s += 'c'`）、ほかは同じ型）
+    /// - `x.push(v)`：受け手の形が最後まで決まらなければ配列 `[T]` とみなす
+    pub(super) fn default_stuck(&mut self) -> bool {
+        let push = self.interner.get("push");
+        let mut best: Option<(u32, usize)> = None;
+        for i in 0..self.deferred.len() {
+            if self.deferred[i].done {
+                continue;
+            }
+            let lo = match self.deferred[i].d.clone() {
+                Deferred::Compound {
+                    place,
+                    rhs,
+                    map_base: Some(b),
+                    span,
+                    ..
+                } if matches!(
+                    self.state(b),
+                    State::Known(Shape::Coll(CollTy::Map | CollTy::HashMap, _))
+                ) && !self.has_shape(place)
+                    && self.has_shape(rhs) =>
+                {
+                    span.lo
+                }
+                Deferred::Method {
+                    recv, name, span, ..
+                } if Some(name) == push && !self.has_shape(recv) => span.lo,
+                _ => continue,
+            };
+            if best.is_none_or(|(o, _)| lo < o) {
+                best = Some((lo, i));
+            }
+        }
+        let Some((_, i)) = best else {
+            return false;
+        };
+        let saved = self.cur;
+        self.cur = self.deferred[i].inst;
+        match self.deferred[i].d.clone() {
+            Deferred::Compound {
+                place, rhs, span, ..
+            } => {
+                if self.num_of(rhs).is_some() {
+                    self.flow(rhs, place, None, span);
+                } else if self.shape(rhs) == Some(Shape::Char) {
+                    let s = self.known(Shape::Str);
+                    self.unify(place, s, span);
+                } else {
+                    self.unify(place, rhs, span);
+                }
+            }
+            Deferred::Method { recv, span, .. } => {
+                let e = self.open();
+                let v = self.known(Shape::Coll(CollTy::Vec, vec![e]));
+                self.unify(recv, v, span);
+            }
+            _ => unreachable!(),
         }
         self.cur = saved;
         true

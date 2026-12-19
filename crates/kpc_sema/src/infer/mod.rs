@@ -270,11 +270,12 @@ enum Deferred {
         lhs: PTree,
         span: Span,
     },
-    /// 複合代入（5.4）。
+    /// 複合代入（5.4）。`map_base` は左辺が添字 `m[k]` のときの `m`（空の map の既定。7.2）。
     Compound {
         op: BinOp,
         place: TyVar,
         rhs: TyVar,
+        map_base: Option<TyVar>,
         place_node: NodeId,
         rhs_node: NodeId,
         node: NodeId,
@@ -472,6 +473,9 @@ impl<'a> Infer<'a> {
                 continue;
             }
             if self.replace_lookup() {
+                continue;
+            }
+            if self.default_stuck() {
                 continue;
             }
             break;
