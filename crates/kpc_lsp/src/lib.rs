@@ -10,6 +10,7 @@ pub mod hints;
 pub mod index;
 pub mod line_index;
 pub mod nav;
+pub mod rename;
 pub mod requests;
 pub mod server;
 pub mod shift;

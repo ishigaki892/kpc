@@ -2,7 +2,7 @@
 
 use crate::analysis::Snapshot;
 use crate::shift::View;
-use crate::{complete, hints, nav, sighelp, syntax};
+use crate::{complete, hints, nav, rename, sighelp, syntax};
 use lsp_types as lt;
 use serde_json::Value;
 
@@ -43,6 +43,10 @@ pub fn capabilities(caps: &mut lt::ServerCapabilities) {
         work_done_progress_options: Default::default(),
     });
     caps.inlay_hint_provider = Some(lt::OneOf::Left(true));
+    caps.rename_provider = Some(lt::OneOf::Right(lt::RenameOptions {
+        prepare_provider: Some(true),
+        work_done_progress_options: Default::default(),
+    }));
     caps.completion_provider = Some(lt::CompletionOptions {
         trigger_characters: Some(vec![".".into(), ":".into(), "@".into()]),
         ..Default::default()
@@ -73,6 +77,8 @@ pub fn known(method: &str) -> bool {
             | "textDocument/completion"
             | "textDocument/signatureHelp"
             | "textDocument/inlayHint"
+            | "textDocument/prepareRename"
+            | "textDocument/rename"
             | "textDocument/definition"
             | "textDocument/typeDefinition"
             | "textDocument/references"
@@ -123,6 +129,11 @@ fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, Failure> {
     })
 }
 
+/// 名前の変更を断る（メッセージはエディタに出る）。
+fn refused(msg: String) -> Failure {
+    (lsp_server::ErrorCode::RequestFailed as i32, msg)
+}
+
 fn json<T: serde::Serialize>(v: T) -> Result<Value, Failure> {
     Ok(serde_json::to_value(v).expect("応答を JSON にできない"))
 }
@@ -150,6 +161,19 @@ pub fn answer(
         "textDocument/completion" => {
             let p: lt::CompletionParams = parse(params)?;
             json(complete::complete(views, p.text_document_position.position))
+        }
+        "textDocument/prepareRename" => {
+            let p: lt::TextDocumentPositionParams = parse(params)?;
+            rename::prepare(snap, p.position)
+                .map_err(refused)
+                .and_then(json)
+        }
+        "textDocument/rename" => {
+            let p: lt::RenameParams = parse(params)?;
+            let tp = p.text_document_position;
+            rename::rename(snap, &tp.text_document.uri, tp.position, &p.new_name)
+                .map_err(refused)
+                .and_then(json)
         }
         "textDocument/inlayHint" => {
             let p: lt::InlayHintParams = parse(params)?;
