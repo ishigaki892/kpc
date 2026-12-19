@@ -1,0 +1,23 @@
+---
+source: crates/kpc_lsp/tests/hints.rs
+expression: "render(text, true)"
+---
+const N⟨: int⟩ = 3
+const M: int = 4
+read n: int
+x⟨: int⟩ = 1
+x = 2
+y: float = 1
+a⟨: int⟩, (b⟨: float⟩, c⟨: str⟩) = 1, (0.5, "s")
+let z⟨: [int]⟩ = [1]
+fn sq(v)⟨ -> int⟩ { v * v }
+fn id(t) { t }
+fn unit() { print(1) }
+print(sq(n), id(1), id(0.5))
+unit()
+for i⟨: int⟩ in 0..n {
+    print(i)
+}
+f = |p⟨: int⟩| p + 1
+print(f(1), y + 1)
+w: float = x⟨ (int -> float)⟩

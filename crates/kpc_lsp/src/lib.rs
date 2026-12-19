@@ -6,12 +6,14 @@
 pub mod analysis;
 pub mod builtin_docs;
 pub mod complete;
+pub mod hints;
 pub mod index;
 pub mod line_index;
 pub mod nav;
 pub mod requests;
 pub mod server;
 pub mod shift;
+pub mod sighelp;
 
 pub use server::{Config, run_stdio, serve};
 pub mod syntax;

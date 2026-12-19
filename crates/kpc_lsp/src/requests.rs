@@ -2,7 +2,7 @@
 
 use crate::analysis::Snapshot;
 use crate::shift::View;
-use crate::{complete, nav, syntax};
+use crate::{complete, hints, nav, sighelp, syntax};
 use lsp_types as lt;
 use serde_json::Value;
 
@@ -11,6 +11,8 @@ use serde_json::Value;
 pub struct ClientCaps {
     /// セマンティックトークンの `multilineTokenSupport`。
     pub multiline_tokens: bool,
+    /// 暗黙の型変換のインレイヒントを出すか（設定。既定は出さない。7.11）。
+    pub coercion_hints: bool,
 }
 
 impl ClientCaps {
@@ -22,7 +24,10 @@ impl ClientCaps {
             .and_then(|t| t.semantic_tokens.as_ref())
             .and_then(|s| s.multiline_token_support)
             .unwrap_or(false);
-        ClientCaps { multiline_tokens }
+        ClientCaps {
+            multiline_tokens,
+            coercion_hints: false,
+        }
     }
 }
 
@@ -32,6 +37,12 @@ pub fn capabilities(caps: &mut lt::ServerCapabilities) {
     caps.folding_range_provider = Some(lt::FoldingRangeProviderCapability::Simple(true));
     caps.selection_range_provider = Some(lt::SelectionRangeProviderCapability::Simple(true));
     caps.hover_provider = Some(lt::HoverProviderCapability::Simple(true));
+    caps.signature_help_provider = Some(lt::SignatureHelpOptions {
+        trigger_characters: Some(vec!["(".into(), ",".into()]),
+        retrigger_characters: Some(vec!["=".into()]),
+        work_done_progress_options: Default::default(),
+    });
+    caps.inlay_hint_provider = Some(lt::OneOf::Left(true));
     caps.completion_provider = Some(lt::CompletionOptions {
         trigger_characters: Some(vec![".".into(), ":".into(), "@".into()]),
         ..Default::default()
@@ -60,6 +71,8 @@ pub fn known(method: &str) -> bool {
             | "textDocument/semanticTokens/full"
             | "textDocument/hover"
             | "textDocument/completion"
+            | "textDocument/signatureHelp"
+            | "textDocument/inlayHint"
             | "textDocument/definition"
             | "textDocument/typeDefinition"
             | "textDocument/references"
@@ -137,6 +150,17 @@ pub fn answer(
         "textDocument/completion" => {
             let p: lt::CompletionParams = parse(params)?;
             json(complete::complete(views, p.text_document_position.position))
+        }
+        "textDocument/inlayHint" => {
+            let p: lt::InlayHintParams = parse(params)?;
+            json(hints::inlay_hints(views, p.range, caps.coercion_hints))
+        }
+        "textDocument/signatureHelp" => {
+            let p: lt::SignatureHelpParams = parse(params)?;
+            json(sighelp::signature_help(
+                views,
+                p.text_document_position_params.position,
+            ))
         }
         "textDocument/hover" => {
             let p: lt::HoverParams = parse(params)?;

@@ -583,3 +583,57 @@ fn completion_falls_back_to_old_version() {
     }
     c.finish().unwrap();
 }
+
+#[test]
+fn signature_help_by_spelling_in_old_version() {
+    let (mut c, r) = Client::start(fast(), json!({"capabilities": {}}));
+    assert_eq!(
+        r["capabilities"]["signatureHelpProvider"]["triggerCharacters"],
+        json!(["(", ","])
+    );
+    c.open("fn f(a, k = 1) { a + k }\nprint(f(1))\n");
+    c.diags();
+    // 新しい行で `x = f(2, k = ` まで打つ（閉じ括弧を補っても構文が通らない）
+    c.change(2, edit(2, 0, 2, 0, "x = f(2, k = "));
+    c.diags();
+    let h = c.request("textDocument/signatureHelp", at(2, 13));
+    assert_eq!(
+        h["signatures"][0]["label"],
+        "fn f(a: int, k: int = 1) -> int"
+    );
+    assert_eq!(h["activeParameter"], 1);
+    c.finish().unwrap();
+}
+
+#[test]
+fn inlay_hints_skip_edited_lines_in_old_version() {
+    let (mut c, _) = Client::start(fast(), json!({"capabilities": {}}));
+    c.open("x = 1\ny = 0.5\nprint(x, y)\n");
+    c.diags();
+    let all = json!({"textDocument": {"uri": URI}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}}});
+    let h = c.request("textDocument/inlayHint", all.clone());
+    let lines: Vec<u64> = h
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["position"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [0, 1]);
+    // 2 行目を構文エラーにする：古い版で答え、編集した 2 行目には出さない
+    c.change(2, edit(1, 7, 1, 7, " +"));
+    c.diags();
+    let h = c.request("textDocument/inlayHint", all);
+    let got: Vec<(u64, String)> = h
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            (
+                x["position"]["line"].as_u64().unwrap(),
+                x["label"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(got, [(0, ": int".to_string())]);
+    c.finish().unwrap();
+}

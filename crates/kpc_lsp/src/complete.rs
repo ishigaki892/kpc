@@ -323,7 +323,7 @@ impl Inserted {
 }
 
 /// 足りない閉じ括弧（7.9 の 2 つのスタック）。内側から順に並べた閉じ括弧の綴り。
-fn missing_closers(toks: &[Token], cursor: u32) -> String {
+pub fn missing_closers(toks: &[Token], cursor: u32) -> String {
     let close = |p: Punct| match p {
         Punct::LParen => ')',
         Punct::LBracket => ']',
