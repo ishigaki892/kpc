@@ -1,5 +1,6 @@
 ---
 source: crates/kpc_lsp/tests/nav.rs
+assertion_line: 92
 expression: out
 ---
 [12:6-12:8]
@@ -42,6 +43,8 @@ s.ge(x: T[, d: T]) -> T
 ```
 
 x 以上の最小の要素。無ければ `d`、`d` も無ければエラー
+
+計算量：O(log n)
 
 =====
 
@@ -97,6 +100,8 @@ seg.prod(l: int, r: int) -> S
 
 [l, r) の積
 
+計算量：O(log n)
+
 =====
 
 [19:23-19:26]
@@ -105,5 +110,7 @@ len(a: コレクション | str | range) -> int
 ```
 
 要素の数。`int` を返す（符号なしにならない）
+
+計算量：O(1)
 
 =====

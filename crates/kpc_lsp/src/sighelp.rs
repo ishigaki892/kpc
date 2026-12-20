@@ -406,9 +406,10 @@ fn method_sigs(views: &Views, span: Span, name: &str, recv: Option<Span>, off: u
 
 /// 書き下しの型（改行で区切った多重定義）から型の列を作る。
 fn doc_sigs(d: builtin_docs::Doc, skip_first: bool) -> Vec<Sig> {
+    let text = d.text();
     d.sig
         .lines()
-        .map(|l| Sig::from_text(l, d.desc, skip_first))
+        .map(|l| Sig::from_text(l, &text, skip_first))
         .collect()
 }
 

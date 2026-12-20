@@ -14,14 +14,65 @@ pub struct Doc {
     pub sig: &'static str,
     /// 1 行の説明。
     pub desc: &'static str,
+    /// 計算量（`O(log n)` など。空なら書かない）。変数の意味は説明の文に書く。
+    pub cost: &'static str,
+}
+
+impl Doc {
+    /// 説明文の全体：1 行の説明に、計算量があれば `計算量：…` を続ける（補完・ホバー・シグネチャ用）。
+    pub fn text(&self) -> String {
+        if self.cost.is_empty() {
+            self.desc.to_string()
+        } else {
+            format!("{}\n\n計算量：{}", self.desc, self.cost)
+        }
+    }
 }
 
 const fn d(sig: &'static str, desc: &'static str) -> Doc {
-    Doc { sig, desc }
+    Doc {
+        sig,
+        desc,
+        cost: "",
+    }
 }
 
-/// 組み込み関数。
+/// 組み込み関数。計算量を付けた説明。
 pub fn builtin(b: Builtin) -> Doc {
+    Doc {
+        cost: builtin_cost(b),
+        ..builtin_text(b)
+    }
+}
+
+/// 組み込み関数の計算量（n などの意味は `desc` の説明に従う）。
+fn builtin_cost(b: Builtin) -> &'static str {
+    use Builtin as B;
+    match b {
+        B::Len | B::Popcount | B::Isqrt | B::FloorDiv | B::CeilDiv | B::Rand | B::RandChoice => {
+            "O(1)"
+        }
+        B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
+        B::Max | B::Min => "O(n)（コレクションの要素数 n）。2 つ以上の引数なら O(k)（引数の数 k）",
+        B::Sum | B::All | B::Any | B::Prefix | B::Rle | B::Shuffle | B::Utf8Chars => "O(n)",
+        B::Sorted | B::Compress => "O(n log n)",
+        B::Gcd | B::Lcm => "O(log min(a, b))",
+        B::LowerBound | B::UpperBound => "O(log n)",
+        B::Print | B::Dbg => "O(出力の長さ)",
+        B::Adj | B::Bfs | B::Toposort => "O(n + m)（頂点数 n、辺数 m）",
+        B::Dijkstra => "O((n + m) log n)（頂点数 n、辺数 m）",
+        B::Enumerate | B::Zip => "O(n)",
+        B::Segtree | B::LazySegtree | B::Dsu | B::Fenwick | B::SccGraph | B::MaxFlow => "O(n)",
+        B::McfGraph | B::TwoSat => "O(n)",
+        B::Convolution => "O((n + m) log(n + m))",
+        B::SuffixArray | B::LcpArray | B::ZAlgorithm => "O(n)（文字列の長さ n）",
+        B::PowMod | B::FloorSum => "O(log m)（m は法または分母）",
+        B::InvMod => "O(log m)（m は法）",
+        B::Crt => "O(k log M)（k は式の数、M は法の積）",
+    }
+}
+
+fn builtin_text(b: Builtin) -> Doc {
     use Builtin as B;
     match b {
         B::Len => d(
@@ -205,6 +256,13 @@ pub fn builtin(b: Builtin) -> Doc {
 
 /// 組み込みの定数。
 pub fn constant(c: BuiltinConst) -> Doc {
+    Doc {
+        cost: "O(1)",
+        ..constant_text(c)
+    }
+}
+
+fn constant_text(c: BuiltinConst) -> Doc {
     match c {
         BuiltinConst::Inf => d(
             "INF: int | float",
@@ -291,6 +349,59 @@ fn recv_of(t: &Ty) -> Recv {
 
 /// 組み込みのメソッド。受け手の型ごとに書き方を変える。受け手が分からなければ名前だけで引く。
 pub fn method(recv: Option<&Ty>, name: &str) -> Option<Doc> {
+    let doc = method_text(recv, name)?;
+    let r = recv.map(recv_of).unwrap_or(Recv::Other);
+    Some(Doc {
+        cost: method_cost(r, name),
+        ..doc
+    })
+}
+
+/// 受け手の種類ごとのメソッドの計算量（n は受け手の要素数）。分からないものは空。
+fn method_cost(r: Recv, name: &str) -> &'static str {
+    use Recv as R;
+    match (r, name) {
+        (R::Vec, "push" | "pop")
+        | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
+        (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
+        (R::Vec, "rev" | "dedup" | "map") | (R::Str, "rev") => "O(n)",
+        (R::Set(CollTy::HashSet), "insert" | "remove")
+        | (R::Map(CollTy::HashMap), "remove" | "get") => "O(1)（平均）",
+        (R::Set(CollTy::Set | CollTy::OrdSet), "insert" | "remove" | "ge" | "gt" | "le" | "lt") => {
+            "O(log n)"
+        }
+        (R::Set(CollTy::OrdSet), "kth" | "rank") => "O(log n)",
+        (R::Set(CollTy::Set | CollTy::OrdSet), "min") => "O(1)",
+        (R::Set(CollTy::Set | CollTy::OrdSet), "max") => "O(log n)",
+        (R::MultiSet, "insert") => "O(log n)",
+        (R::MultiSet, "remove_one") => "O(log n)",
+        (R::MultiSet, "remove_all" | "count") => "O(log n + k)（k は消す個数・数える個数）",
+        (R::MultiSet, "min") => "O(1)",
+        (R::MultiSet, "max") => "O(log n)",
+        (R::Map(CollTy::Map), "remove" | "get" | "ge" | "gt" | "le" | "lt") => "O(log n)",
+        (R::Heap, "push" | "pop") => "O(log n)",
+        (R::Heap, "top") => "O(1)",
+        (R::Range, "rev" | "step") => "O(1)",
+        (R::Mint, "val") => "O(1)",
+        (R::Mint, "inv") => "O(log P)（P は法）",
+        (R::Seg, "set" | "prod" | "apply" | "max_right" | "min_left") => "O(log n)",
+        (R::Seg, "get" | "all_prod") => "O(1)",
+        (R::Opaque(OpaqueTy::Dsu), "merge" | "same" | "leader" | "size") => "O(α(n))（償却）",
+        (R::Opaque(OpaqueTy::Dsu), "groups") => "O(n α(n))",
+        (R::Opaque(OpaqueTy::Fenwick), "add" | "sum") => "O(log n)",
+        (R::Opaque(OpaqueTy::SccGraph), "add_edge") => "O(1)（償却）",
+        (R::Opaque(OpaqueTy::SccGraph), "scc") => "O(n + m)",
+        (R::Opaque(OpaqueTy::MfGraph), "add_edge") => "O(1)（償却）",
+        (R::Opaque(OpaqueTy::MfGraph), "flow") => "O(V² E)（最悪。V は頂点数、E は辺数）",
+        (R::Opaque(OpaqueTy::McfGraph), "add_edge") => "O(1)（償却）",
+        (R::Opaque(OpaqueTy::McfGraph), "flow") => "O(F E log V)（最悪。F は流量）",
+        (R::Opaque(OpaqueTy::TwoSat), "add_clause") => "O(1)（償却）",
+        (R::Opaque(OpaqueTy::TwoSat), "satisfiable" | "answer") => "O(n + m)",
+        _ => "",
+    }
+}
+
+fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
     use Recv as R;
     let r = recv.map(recv_of).unwrap_or(R::Other);
     let ordered = matches!(r, R::Set(CollTy::Set | CollTy::OrdSet) | R::MultiSet);
@@ -567,6 +678,32 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), Builtin::ALL.len(), "Builtin::ALL に重複がある");
+    }
+
+    #[test]
+    fn every_builtin_shows_a_cost() {
+        // 計算量は `builtin_cost` の全件 match で書いてあり、説明の文に「計算量：」として出る
+        for (name, b) in Builtin::ALL {
+            let text = builtin(*b).text();
+            assert!(
+                text.contains("\n\n計算量："),
+                "{name} に計算量が無い: {text}"
+            );
+        }
+        assert!(constant(BuiltinConst::Inf).text().ends_with("計算量：O(1)"));
+    }
+
+    #[test]
+    fn method_costs_depend_on_the_receiver() {
+        let ord = Ty::Coll(CollTy::OrdSet, vec![Ty::Str]);
+        let hash = Ty::Coll(CollTy::HashSet, vec![Ty::Str]);
+        assert_eq!(method(Some(&ord), "insert").unwrap().cost, "O(log n)");
+        assert_eq!(method(Some(&hash), "insert").unwrap().cost, "O(1)（平均）");
+        assert_eq!(method(Some(&ord), "min").unwrap().cost, "O(1)");
+        let v = Ty::Vec(Box::new(Ty::Str));
+        assert_eq!(method(Some(&v), "sort").unwrap().cost, "O(n log n)");
+        // 受け手が分からないときは計算量を付けない
+        assert_eq!(method(None, "push").unwrap().cost, "");
     }
 
     #[test]

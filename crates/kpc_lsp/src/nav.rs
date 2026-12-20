@@ -309,7 +309,7 @@ impl<'a> Cx<'a> {
     }
 
     fn doc(d: Doc) -> (String, Vec<String>) {
-        (d.sig.to_string(), vec![d.desc.to_string()])
+        (d.sig.to_string(), vec![d.text()])
     }
 
     fn target_hover(&self, t: &Target) -> Option<(String, Vec<String>)> {

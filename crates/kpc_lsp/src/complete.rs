@@ -584,13 +584,13 @@ fn visible_item(views: &Views, snap: &Snapshot, ins: &Inserted, v: &Visible) -> 
             let d = builtin_docs::builtin(b);
             Item::new(&v.name, K::FUNCTION, v.group)
                 .detail(d.sig.lines().next().map(str::to_string))
-                .doc(d.desc)
+                .doc(&d.text())
         }
         VisibleKind::BuiltinConst(c) => {
             let d = builtin_docs::constant(c);
             Item::new(&v.name, K::CONSTANT, v.group)
                 .detail(Some(d.sig.into()))
-                .doc(d.desc)
+                .doc(&d.text())
         }
     }
 }
@@ -665,7 +665,7 @@ fn builtins_only() -> Vec<Item> {
             let d = builtin_docs::builtin(*b);
             Item::new(*n, lt::CompletionItemKind::FUNCTION, G_BUILTIN)
                 .detail(d.sig.lines().next().map(str::to_string))
-                .doc(d.desc)
+                .doc(&d.text())
         })
         .collect()
 }
@@ -760,7 +760,7 @@ fn member_items(snap: &Snapshot, tys: &[Ty]) -> Vec<Item> {
             out.push(
                 Item::new(n, K::METHOD, G_BUILTIN)
                     .detail(d.sig.lines().next().map(str::to_string))
-                    .doc(d.desc),
+                    .doc(&d.text()),
             );
         }
     }
