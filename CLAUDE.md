@@ -9,7 +9,7 @@
 | `docs/spec.md` | 言語仕様書「競プロ専用言語 仕様書 初版」 | 2026-12-18 |
 | `docs/design/overall.md` | 全体設計書（7 段階、段階間のデータ、未決事項 1〜29 の決定） | rev 52 |
 | `docs/design/lex-parse.md` | 字句・構文解析 詳細設計書（トークン、改行規則、文法、AST、NodeId、L/P のエラー） | rev 100 |
-| `docs/design/type-inference.md` | 型推論 詳細設計書（型変数、制約、単相化、T のエラー、型のダンプ） | rev 65 |
+| `docs/design/type-inference.md` | 型推論 詳細設計書（型変数、制約、単相化、T のエラー、型のダンプ） | rev 68 |
 | `docs/design/cpp-output.md` | C++出力 詳細設計書（下げ A〜D、C++ IR、名前、ランタイム、出力 12 段、不変条件） | rev 79 |
 
 - 原本は Claude Docs にあり、`docs/` はその Markdown 書き出しです（全体設計書の図は書き出しで落ちています）。設計書の中の `https://claude.ai/artifact/...` のリンクは、上の表の対応するファイルと読み替えてください（全体 = `9NjuYH…`、字句・構文 = `GSHrYx…`、型推論 = `3Yjijg…`、C++出力 = `GLLmKg…`）

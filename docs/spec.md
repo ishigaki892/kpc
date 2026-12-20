@@ -131,7 +131,7 @@ testcases {
 | `f80` | 拡張精度浮動小数点 | `long double` |
 | `bool` | 真偽値 | `bool`（配列の要素だけは `char`。「文字列と char・\[bool\] の表現」を参照） |
 | `char` | 1 バイトの文字。**符号なし**で、整数としては 0〜255 | `char` で保持し、値を読むときは常に `(unsigned char)` を通す |
-| `str` | バイト列としての文字列。`s[i]` は `char` | `std::string` |
+| `str` | バイト列としての文字列。`s[i]` は `char`。`s.rev()` でその場で逆順にする（値は返さない） | `std::string` |
 | `mint` | ファイル先頭の `mod P` で法を決める modint | `atcoder::static_modint<P>` |
 | `mint<P>` | 法を型に書く modint。複数の法を併用できる | `atcoder::static_modint<P>` |
 | `dmint` / `dmint<K>` | 実行時に法を決める modint。K を変えれば複数併用できる（`dmint` は `dmint<0>` と同じ） | `atcoder::dynamic_modint<K>` |
