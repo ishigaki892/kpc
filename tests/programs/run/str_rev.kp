@@ -1,0 +1,13 @@
+// 文字列の rev()（open-questions Q12）：その場で逆順にし、値を返さない
+read s: str
+t = s
+t.rev()
+print(t)
+print(s)
+if s == t { print("Yes") } else { print("No") }
+u = ""
+u.rev()
+print(len(u))
+w = "x"
+w.rev()
+print(w)

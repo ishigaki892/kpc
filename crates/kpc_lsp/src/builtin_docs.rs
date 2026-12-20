@@ -265,6 +265,7 @@ enum Recv {
     Mint,
     Seg,
     Opaque(OpaqueTy),
+    Str,
     Other,
 }
 
@@ -280,6 +281,7 @@ fn recv_of(t: &Ty) -> Recv {
             CollTy::MinHeap | CollTy::MaxHeap => Recv::Heap,
         },
         Ty::Range => Recv::Range,
+        Ty::Str => Recv::Str,
         Ty::Mint(_) | Ty::Dmint(_) => Recv::Mint,
         Ty::Acl(_) => Recv::Seg,
         Ty::Opaque(o) => Recv::Opaque(*o),
@@ -296,6 +298,7 @@ pub fn method(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Vec | R::Other, "push") => d("a.push(x: T)", "末尾に足す"),
         (R::Vec | R::Other, "pop") => d("a.pop() -> T", "末尾を取り出す。空ならエラー"),
         (R::Vec | R::Other, "sort") => d("a.sort()", "その場で昇順に並べる"),
+        (R::Str, "rev") => d("s.rev()", "文字列をその場で逆順にする（値を返さない）"),
         (R::Vec | R::Other, "rev") => d("a.rev()", "配列をその場で逆順にする（値を返さない）"),
         (R::Vec | R::Other, "dedup") => d("a.dedup()", "隣り合う同じ要素を 1 つにする"),
         (R::Vec | R::Other, "sort_by_key") => d(
@@ -513,7 +516,7 @@ const METHOD_FORM: &[Builtin] = &[
 /// 受け手の種類が分からない型（数など）には何も返さない。
 pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
     let r = recv_of(t);
-    if r == Recv::Other && !matches!(t, Ty::Str) {
+    if r == Recv::Other {
         return Vec::new();
     }
     let mut out: Vec<(&'static str, Doc)> = Vec::new();
@@ -634,6 +637,9 @@ mod tests {
                 .sig
                 .ends_with("(int, int)")
         );
+        assert_eq!(method(Some(&Ty::Str), "rev").unwrap().sig, "s.rev()");
+        let names: Vec<&str> = methods_for(&Ty::Str).iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["rev", "len", "sorted", "rle"]);
         assert!(
             method(Some(&Ty::Range), "rev")
                 .unwrap()

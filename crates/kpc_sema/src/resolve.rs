@@ -2559,16 +2559,27 @@ impl<'a> Resolver<'a> {
                     None => return self.dummy(e.id, value),
                 }
             }
-            ast::ExprKind::Path { .. } => {
+            ast::ExprKind::Path { head, .. } => {
+                // 頭の名前の種類で案内を分ける（open-questions Q12）
+                let help = match head {
+                    ast::PathHead::Name(n) => match self.items.get(&n.sym) {
+                        Some(Item::Struct(_)) => {
+                            "構造体は `P(…)` か `P { x: … }` で作る。関数が要るなら最上位に `fn` を書く"
+                        }
+                        Some(Item::Enum(_)) => "列挙子は `Dir::U` のように値として書く",
+                        _ => {
+                            "列挙子は `Dir::U` のように値として書く。法の設定は `dmint<K>::set_mod(m)`"
+                        }
+                    },
+                    ast::PathHead::Modint { .. } => "法の設定は `dmint<K>::set_mod(m)`",
+                };
                 let d = self
                     .err(
                         codes::NOT_CALLABLE,
                         self.span(callee.id),
                         "これは呼び出せない",
                     )
-                    .help(
-                        "列挙子は `Dir::U` のように値として書く。法の設定は `dmint<K>::set_mod(m)`",
-                    );
+                    .help(help);
                 self.push(d);
                 return self.dummy(e.id, value);
             }

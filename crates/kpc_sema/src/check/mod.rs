@@ -690,7 +690,11 @@ impl Checker<'_> {
                 self.span(at.id),
                 format!("`{}` は `{opname}` で比べられない（{why}）", self.show(&t)),
             )
-            .help("構造体なら `impl` に `fn <` か `fn ==` を定義する");
+            .help(Self::cmp_help(
+                &p,
+                "比べるなら `a.val() < b.val()`",
+                "構造体なら `impl` に `fn <` か `fn ==` を定義する",
+            ));
             self.push(d);
         }
     }
@@ -720,7 +724,11 @@ impl Checker<'_> {
                     self.show(t)
                 ),
             )
-            .help("構造体なら `impl` に `fn <` を定義する");
+            .help(Self::cmp_help(
+                &p,
+                "並べるなら `.val()` の値で比べる（`sort_by_key(|x| x.val())` など）",
+                "構造体なら `impl` に `fn <` を定義する",
+            ));
             self.push(d);
         }
     }

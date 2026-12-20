@@ -1143,6 +1143,42 @@ impl Infer<'_> {
         false
     }
 
+    /// 位置の引数を取るメソッドの引数の数を確かめる（T0007）。範囲を渡していれば、
+    /// `prod(l, r)` のように 2 つに分ける書き方を案内する（open-questions Q12）。
+    fn pos_arity(&mut self, name: &str, args: &[ArgV], lo: usize, hi: usize, span: Span) -> bool {
+        let n = args.len();
+        if (lo..=hi).contains(&n) {
+            return true;
+        }
+        if args.iter().any(|a| self.is_range_arg(a)) {
+            let want = if lo == hi {
+                format!("{lo} 個")
+            } else {
+                format!("{lo}〜{hi} 個")
+            };
+            self.range_arity_error(name, n, &want, span);
+            return false;
+        }
+        self.method_arity(name, n, lo, hi, span)
+    }
+
+    fn is_range_arg(&mut self, a: &ArgV) -> bool {
+        matches!(self.shape(a.var), Some(Shape::Range))
+    }
+
+    fn range_arity_error(&mut self, name: &str, n: usize, want: &str, span: Span) {
+        let form = match name {
+            "apply" => "apply(l, r, f)".to_string(),
+            _ => format!("{name}(l, r)"),
+        };
+        self.error(
+            codes::ARITY,
+            span,
+            format!("メソッド `{name}` の引数は {want}（{n} 個渡している）"),
+            &format!("範囲は `{form}` のように l と r の 2 つの引数で書く（l 以上 r 未満）"),
+        );
+    }
+
     /// 組み込みの型のメソッド（9.3・9.4）。
     fn builtin_method(
         &mut self,
@@ -1361,6 +1397,17 @@ impl Infer<'_> {
                     _ => Missing,
                 }
             }
+            // 文字列の `rev()` はその場で逆順にし、値を返さない（配列と同じ。open-questions Q12）
+            Shape::Str => match name {
+                "rev" => {
+                    if !self.method_arity(name, n, 0, 0, span) {
+                        return Bad;
+                    }
+                    self.set_out(out, Shape::Unit, span);
+                    Done(true)
+                }
+                _ => Missing,
+            },
             Shape::Range => match name {
                 "rev" => {
                     if !self.method_arity(name, n, 0, 0, span) {
@@ -1417,7 +1464,7 @@ impl Infer<'_> {
                             "prod" => 2,
                             _ => 0,
                         };
-                        if !self.method_arity(name, n, want, want, span) {
+                        if !self.pos_arity(name, args, want, want, span) {
                             return Bad;
                         }
                         for a in args {
@@ -1427,7 +1474,12 @@ impl Infer<'_> {
                         Done(false)
                     }
                     "apply" if f.is_some() => {
-                        if !self.method_arity(name, n, 2, 3, span) {
+                        // `apply(l..r, f)` は数は合うが、範囲を 2 つに分ける案内を出す
+                        let ranged = n == 2 && self.is_range_arg(&args[0]);
+                        if ranged || !self.pos_arity(name, args, 2, 3, span) {
+                            if ranged {
+                                self.range_arity_error(name, n, "2〜3 個", span);
+                            }
                             return Bad;
                         }
                         for a in &args[..n - 1] {
@@ -1477,7 +1529,7 @@ impl Infer<'_> {
                     (OpaqueTy::TwoSat, "answer") => (0, false, None),
                     _ => return Missing,
                 };
-                if !self.method_arity(name, n, want, want, span) {
+                if !self.pos_arity(name, args, want, want, span) {
                     return Bad;
                 }
                 for (i, a) in args.iter().enumerate() {

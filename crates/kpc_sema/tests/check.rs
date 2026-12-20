@@ -223,3 +223,72 @@ fn s0018_float_range() {
     ok("x: f80 = 1.0e400");
     ok("x = 1.7e308");
 }
+
+/// 誤りが 1 つだけで、その直し方に `want` が入っていることを確かめる。
+#[track_caller]
+fn help(src: &str, code: &str, want: &str) {
+    let (d, r) = run(src);
+    assert_eq!(d.len(), 1, "入力: {src:?}\n{r}");
+    assert!(d[0].starts_with(code), "入力: {src:?}\n{r}");
+    assert!(r.contains(want), "入力: {src:?}\n{r}");
+}
+
+#[test]
+fn helps_fit_the_case() {
+    // modint の大小（open-questions Q12）
+    let m = "mod 998244353\na: mint = 1\nb: mint = 2\n";
+    help(
+        &format!("{m}print(a < b)"),
+        "S0007",
+        "modint は大小を比べられない。比べるなら `a.val() < b.val()`",
+    );
+    help(
+        &format!("{m}c = sorted([a, b])"),
+        "S0007",
+        "modint は大小を比べられない",
+    );
+    help(
+        &format!("{m}s = set[a]"),
+        "S0007",
+        "modint は大小を比べられない",
+    );
+    // 構造体のときは今までどおり
+    let eq_only = "struct P { x: int }\nimpl P { fn ==(self, o: P) { self.x == o.x } }\n";
+    help(
+        &format!("{eq_only}p = P(1)\nq = P(2)\nprint(p < q)"),
+        "S0007",
+        "構造体なら",
+    );
+    // `型名::名前` の呼び出し
+    help(
+        "struct P { x: int }\np = P::new(3)",
+        "R0016",
+        "構造体は `P(…)` か `P { x: … }` で作る。関数が要るなら最上位に `fn` を書く",
+    );
+    help(
+        "enum Dir { U, D }\nd = Dir::U(1)",
+        "R0016",
+        "列挙子は `Dir::U` のように値として書く",
+    );
+    // 範囲を 1 つ渡した位置のメソッド
+    help(
+        "a = [1, 2, 3]\nseg = segtree(a, op = |x, y| x + y, e = 0)\nprint(seg.prod(0..2))",
+        "T0007",
+        "範囲は `prod(l, r)` のように l と r の 2 つの引数で書く（l 以上 r 未満）",
+    );
+    help("f = fenwick(3)\nprint(f.sum(0..2))", "T0007", "`sum(l, r)`");
+    help(
+        "a = [1, 2, 3]\nseg = lazy_segtree(a, op = |x, y| x + y, e = 0, mapping = |f, x| f + x, composition = |f, g| f + g, id = 0)\nseg.apply(0..2, 1)",
+        "T0007",
+        "`apply(l, r, f)`",
+    );
+}
+
+#[test]
+fn str_rev_is_a_writing_method() {
+    ok("s = \"abc\"\ns.rev()\nprint(s)");
+    err("const S = \"ab\"\nS.rev()", &["S0002@2:1"]);
+    err("fn f(s: str) { s.rev() }", &["S0002@1:16"]);
+    ok("fn f(mut s: str) { s.rev(); print(s) }\nf(\"ab\")");
+    err("s = \"abc\"\nt = s.rev()\nprint(t)", &["T0016@2:5"]);
+}

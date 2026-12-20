@@ -349,7 +349,11 @@ impl Checker<'_> {
                                 span,
                                 format!("`{kname}` のキー `{shown}` は大小を比べられない（{why}）"),
                             )
-                            .help("構造体なら `fn <` を定義する")
+                            .help(Self::cmp_help(
+                                &p,
+                                "キーには `.val()` の値を使うか、`hashset` / `hashmap` にする",
+                                "構造体なら `fn <` を定義する",
+                            ))
                         }
                     }
                 };
@@ -390,6 +394,14 @@ impl Checker<'_> {
                 )
                 .help("キーにできるのは整数・modint・char・bool・str・列挙型・構造体と、それらのタプル・配列")
             }
+        }
+    }
+
+    /// S0007 の直し方。modint なら `.val()` で比べる案内、ほかは `other`（open-questions Q12）。
+    pub(super) fn cmp_help(p: &CmpProblem, modint: &str, other: &str) -> String {
+        match p {
+            CmpProblem::Modint(_) => format!("modint は大小を比べられない。{modint}"),
+            _ => other.to_string(),
         }
     }
 

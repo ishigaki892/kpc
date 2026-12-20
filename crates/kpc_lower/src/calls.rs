@@ -632,7 +632,9 @@ impl Builder<'_> {
                 });
                 unit_stmt(pre, CExpr::call("std::sort", a))
             }
-            (Ty::Vec(_), "rev") => unit_stmt(pre, CExpr::call("std::reverse", begin_end(&r))),
+            (Ty::Vec(_) | Ty::Str, "rev") => {
+                unit_stmt(pre, CExpr::call("std::reverse", begin_end(&r)))
+            }
             (Ty::Vec(el), "dedup") => {
                 // 構造体を含む要素は生成した等しさで比べる（4.3）。
                 let mut a = begin_end(&r);
