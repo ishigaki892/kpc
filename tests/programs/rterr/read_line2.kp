@@ -1,0 +1,2 @@
+read N: int, A: [int; N]
+print(A[5])

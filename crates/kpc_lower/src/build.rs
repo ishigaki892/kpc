@@ -688,6 +688,8 @@ impl<'a> Builder<'a> {
             HirStmtKind::Compound { op, lhs, rhs } => self.compound(cx, s, *op, lhs, rhs, out),
             HirStmtKind::Read(items) => {
                 for it in items {
+                    // 1 つの文から複数の宣言が出るので、項ごとに元の位置を置く（9.3 の `#line`）
+                    out.push(CStmt::Line(self.span(it.id)));
                     self.use_rt(RuntimeId::In);
                     let pos = Some(self.pos(self.span(it.id)));
                     let scalar = match it.ty.kind {

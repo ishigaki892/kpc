@@ -33,6 +33,7 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         out: Vec::new(),
         indent: 0,
         user_line: None,
+        directive_at: None,
         lines_on: prog.mode == Mode::Debug && opts.line_directives,
         src,
         opts,
@@ -296,6 +297,8 @@ struct Writer<'a> {
     /// 次に書く行が指す元の行（None なら出力の行を指している）。
     user_line: Option<usize>,
     lines_on: bool,
+    /// 最後に入れた `#line` が `out` の何行目か。その後に C++ の行を出したかを見る。
+    directive_at: Option<usize>,
     src: &'a SourceFile,
     opts: &'a EmitOptions,
     mode: Mode,
@@ -324,7 +327,10 @@ impl Writer<'_> {
             return;
         }
         let l = self.src.line_col(span.lo).line as usize;
-        if self.user_line != Some(l) {
+        // 同じ元の行でも、直前の `#line` の後に C++ の行を出していれば入れ直す
+        let written_since = self.directive_at.is_some_and(|i| self.out.len() > i + 1);
+        if self.user_line != Some(l) || written_since {
+            self.directive_at = Some(self.out.len());
             self.out.push(format!(
                 "#line {l} {}",
                 c_string_literal(self.opts.src_name.as_bytes())
@@ -339,6 +345,7 @@ impl Writer<'_> {
             return;
         }
         let next = self.out.len() + 2;
+        self.directive_at = None;
         self.out.push(format!(
             "#line {next} {}",
             c_string_literal(self.opts.out_name.as_bytes())
