@@ -9,6 +9,8 @@
 //! - `kpc test <file.kp>`：デバッグ用をコンパイルし、すべての `sample` を動かして照合する
 //! - `kpc stress <file.kp> [--iter N] [--seed S]`：本体・`gen`・`brute` を別々に変換・コンパイルし、
 //!   `gen` の出力を本体と `brute` に与えて比べる。食い違ったら入力とシードを表示する
+//! - `kpc fmt [--check] <file.kp>`：整形してファイルを書き換える。`--check` は書き換えずに、変わる
+//!   最初の行を表示して終了コード 1（`docs/design/fmt.md`）
 //! - `kpc lsp`：言語サーバー（標準入出力で LSP を話す。`docs/design/lsp.md`）
 //! - 開発用：`kpc lex <file>`（トークン列）、`kpc parse <file>`（AST の S 式と診断）
 
@@ -25,7 +27,7 @@ const STACK_SIZE: usize = 256 << 20;
 /// サンプル・ストレステストの 1 回の実行の時間の上限。
 const RUN_LIMIT: std::time::Duration = kpc::samples::RUN_LIMIT;
 
-const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc run [--no-input] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
+const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc run [--no-input] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc fmt [--check] <file.kp>\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
 
 /// `kpc --help` で使い方の後に出す、環境変数の説明。
 const ENV_HELP: &str = "環境変数:\n  KPC_GXX       g++ のコマンド名（無ければ g++-15・g++-16・g++-14・g++ の順に GCC を探す）\n  KPC_ACL_DIR   ACL（ac-library）の場所。atcoder/all がある親のディレクトリ（g++ に -I で渡す）\n  KPC_SANITIZE  0 にするとデバッグ用のコンパイルでサニタイザを外す\nエディタ（kpc lsp）では設定 kpc.gxx・kpc.aclDir・kpc.sanitize が環境変数より先に効く";
@@ -47,6 +49,7 @@ fn run() -> ExitCode {
         Some("test") => return test(&args[2..]),
         Some("run") => return run_program(&args[2..]),
         Some("stress") => return stress(&args[2..]),
+        Some("fmt") => return fmt(&args[2..]),
         Some("lsp") => return lsp(&args[2..]),
         Some("--help" | "-h" | "help") => {
             println!("{USAGE}\n\n{ENV_HELP}");
@@ -97,6 +100,84 @@ fn run() -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// `kpc fmt`（`docs/design/fmt.md` 7.1）。
+fn fmt(args: &[String]) -> ExitCode {
+    use kpc_syntax::fmt::{FmtError, format};
+    let check = args.iter().any(|a| a == "--check");
+    let rest: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
+    let [input] = rest[..] else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    if input.starts_with('-') {
+        eprintln!("知らないオプション: {input}\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let text = match std::fs::read(input) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{input}: 読めない: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let name = Path::new(input)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| input.clone());
+    let new = match format(&text) {
+        Ok(v) => v,
+        Err(FmtError::Syntax(sink)) => {
+            eprint!("{}", sink.render_all(&SourceFile::new(name, text)));
+            return ExitCode::from(1);
+        }
+        Err(FmtError::Bug(m)) => {
+            eprintln!("内部エラー（変換器のバグ）: {m}\n{input} は書き換えていない");
+            return ExitCode::from(101);
+        }
+    };
+    if new == text {
+        return ExitCode::SUCCESS;
+    }
+    if check {
+        let (a, b) = (lines_of(&text), lines_of(&new));
+        let k = (0..).find(|&k| a.get(k) != b.get(k)).unwrap_or(0);
+        println!("{name}:{}: 整形で変わる", k + 1);
+        for (mark, l) in [("-", a.get(k)), ("+", b.get(k))] {
+            if let Some(l) = l {
+                println!(
+                    "{mark} {}",
+                    String::from_utf8_lossy(l).trim_end_matches(['\r', '\n'])
+                );
+            }
+        }
+        return ExitCode::from(1);
+    }
+    if let Err(e) = replace_file(Path::new(input), &new) {
+        eprintln!("{input}: 書けない: {e}");
+        return ExitCode::from(2);
+    }
+    ExitCode::SUCCESS
+}
+
+/// 行に分ける（改行も含めて比べる）。
+fn lines_of(s: &[u8]) -> Vec<&[u8]> {
+    s.split_inclusive(|&b| b == b'\n').collect()
+}
+
+/// 同じフォルダの一時ファイルに書いてから名前を変える。途中で止まっても元のファイルは壊れない。
+fn replace_file(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    let real = path.canonicalize()?; // シンボリックリンクなら指す先を書き換える
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = real.with_file_name(format!(".{name}.kpc-fmt-{}", std::process::id()));
+    let r = std::fs::write(&tmp, body)
+        .and_then(|()| std::fs::set_permissions(&tmp, std::fs::metadata(&real)?.permissions()))
+        .and_then(|()| std::fs::rename(&tmp, &real));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 fn build(args: &[String]) -> ExitCode {

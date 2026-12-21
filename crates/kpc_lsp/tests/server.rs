@@ -413,6 +413,8 @@ fn syntax_requests_and_capabilities() {
     assert_eq!(caps["documentSymbolProvider"], true);
     assert_eq!(caps["foldingRangeProvider"], true);
     assert_eq!(caps["selectionRangeProvider"], true);
+    assert_eq!(caps["documentFormattingProvider"], true);
+    assert_eq!(caps["documentRangeFormattingProvider"], true);
     assert_eq!(caps["semanticTokensProvider"]["full"], true);
     assert!(
         caps["semanticTokensProvider"]["legend"]["tokenTypes"]
@@ -440,6 +442,21 @@ fn syntax_requests_and_capabilities() {
         json!({"textDocument": {"uri": URI}, "positions": [{"line": 1, "character": 4}]}),
     );
     assert_eq!(s[0]["range"]["start"], json!({"line": 1, "character": 4}));
+    // 整形：構文エラーのある版では空、直せば編集を返す
+    let opts = json!({"tabSize": 2, "insertSpaces": true});
+    let fmt = json!({"textDocument": {"uri": URI}, "options": opts});
+    assert_eq!(c.request("textDocument/formatting", fmt.clone()), json!([]));
+    c.change(2, json!([{"text": "a=1\nb=2\n"}]));
+    let edit = |l: u32, t: &str| json!({"range": {"start": {"line": l, "character": 0}, "end": {"line": l + 1, "character": 0}}, "newText": t});
+    assert_eq!(
+        c.request("textDocument/formatting", fmt),
+        json!([edit(0, "a = 1\n"), edit(1, "b = 2\n")])
+    );
+    let r = c.request(
+        "textDocument/rangeFormatting",
+        json!({"textDocument": {"uri": URI}, "options": opts, "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}}),
+    );
+    assert_eq!(r, json!([edit(1, "b = 2\n")]));
     // 開いていない文書は InvalidParams
     let id = c.send_request(
         "textDocument/documentSymbol",

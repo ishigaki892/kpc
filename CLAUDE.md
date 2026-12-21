@@ -43,7 +43,7 @@
 | 意味検査 | 型付き HIR | 診断 S のみ | 全体 6.3、型推論 8.4 |
 | 下げ | 型付き HIR、モード（debug/submit）、根（本体/gen/brute） | `CppProgram`（C++ IR） | C++出力 3・6・7・8 章 |
 | 文字列化 | C++ IR | C++ ソース文字列。debug では lldb/gdb 設定の文字列も | C++出力 9 章 |
-| ドライバ | — | ファイル書き出し、g++ 呼び出し、`kpc test` / `kpc stress` | 全体 10 章 |
+| ドライバ | — | ファイル書き出し、g++ 呼び出し、`kpc test` / `kpc stress` / `kpc fmt` | 全体 10 章 |
 
 **型付き HIR の中身**（型推論 2.2）：インスタンスの表（InstanceId → 関数・親・キー・通し番号・種類）、式の型表 `(InstanceId, NodeId)`、シンボルの型表 `(InstanceId, SymbolId)`、型変換（Coerce）の位置 `(InstanceId, NodeId)`、呼び出し先 `(InstanceId, NodeId)`、演算子の印、既定値の写しの表 `(InstanceId, 呼び出しの NodeId, 仮引数の番号)` と写した HIR ノード、クロージャの表（ClosureId）、ACL の型の表（AclSiteId）。型表に型変数・誤り型は残さない。
 
@@ -55,7 +55,7 @@ Cargo.toml                 # workspace
 docs/                      # 上の 0 章の設計書。errors.md と open-questions.md もここ
 crates/
   kpc_base/    # Span、ソース（行頭位置の表）、識別子の表（Sym）、文字列の表（StrId）、Diagnostic と DiagnosticSink、表示
-  kpc_syntax/  # トークン、字句解析、AST、構文解析、AST の印字器（往復テスト用）
+  kpc_syntax/  # トークン、字句解析、AST、構文解析、AST の印字器（往復テスト用）、整形（`docs/design/fmt.md`）
   kpc_sema/    # HIR、名前解決、const 評価、型の表現、型推論・単相化、意味検査
   kpc_lower/   # C++ IR、下げ A（計画）・B（IR 作成）・C（検査ノード除去）・D（補助関数・並べ替え）、IR の検証パス
   kpc_emit/    # 文字列化、固定のランタイム断片（C++ の断片ファイル + ID + 依存）、先頭コメント、#line、デバッガ設定

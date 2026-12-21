@@ -1,6 +1,7 @@
 //! 字句解析と構文解析（字句・構文 詳細設計書）。
 
 pub mod ast;
+pub mod fmt;
 pub mod lexer;
 pub mod parser;
 pub mod printer;

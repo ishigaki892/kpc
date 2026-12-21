@@ -360,6 +360,7 @@ C++ 出力は 2 つの段階に分ける。「下げ」が型付き HIR を C++ 
 - `kpc build main.kp`：提出用の C++ を出力する。`--debug` でデバッグ用
 - `kpc run main.kp`：デバッグ用をコンパイルして 1 回動かす。標準入力・標準出力は端末につないだまま。`--no-input` で標準入力を空（`/dev/null`）にする。終了コードはプログラムのもの（実行時エラーは 101）。時間の上限は付けない
 - `kpc test main.kp`：デバッグ用を `-D_GLIBCXX_DEBUG -fsanitize=address,undefined` でコンパイルし、すべての `sample` を実行して照合する（行末の空白と末尾の改行は無視、`@eps` があれば許容誤差）
+- `kpc fmt main.kp`：空白・字下げ・空行をそろえて書き換える。`--check` は書き換えずに、変わるなら終了コード 1（`docs/design/fmt.md`）
 - `kpc stress main.kp --iter 1000`：本体・`gen`・`brute` をそれぞれ別のプログラムとして同じ流れで変換・コンパイルし、`gen` の出力を両方に与えて比べる。食い違った入力と `gen` のシードを表示する
 
 **環境変数**（g++ を呼ぶコマンド）：

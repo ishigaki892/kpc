@@ -263,7 +263,7 @@ fn is_wide(c: char) -> bool {
 }
 
 /// 全段階が追記する診断の集積先（全体 8 章）。
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct DiagnosticSink {
     diags: Vec<Diagnostic>,
 }

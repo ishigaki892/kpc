@@ -50,6 +50,8 @@ pub fn capabilities(caps: &mut lt::ServerCapabilities) {
     caps.document_symbol_provider = Some(lt::OneOf::Left(true));
     caps.folding_range_provider = Some(lt::FoldingRangeProviderCapability::Simple(true));
     caps.selection_range_provider = Some(lt::SelectionRangeProviderCapability::Simple(true));
+    caps.document_formatting_provider = Some(lt::OneOf::Left(true));
+    caps.document_range_formatting_provider = Some(lt::OneOf::Left(true));
     caps.hover_provider = Some(lt::HoverProviderCapability::Simple(true));
     caps.signature_help_provider = Some(lt::SignatureHelpOptions {
         trigger_characters: Some(vec!["(".into(), ",".into()]),
@@ -95,6 +97,8 @@ pub fn known(method: &str) -> bool {
         "textDocument/documentSymbol"
             | "textDocument/foldingRange"
             | "textDocument/selectionRange"
+            | "textDocument/formatting"
+            | "textDocument/rangeFormatting"
             | "textDocument/semanticTokens/full"
             | "textDocument/hover"
             | "textDocument/completion"
@@ -153,6 +157,11 @@ fn refused(msg: String) -> Failure {
     (lsp_server::ErrorCode::RequestFailed as i32, msg)
 }
 
+/// 整形器の確かめの失敗。
+fn bug(m: String) -> Failure {
+    refused(format!("内部エラー（変換器のバグ）: {m}"))
+}
+
 fn json<T: serde::Serialize>(v: T) -> Result<Value, Failure> {
     Ok(serde_json::to_value(v).expect("応答を JSON にできない"))
 }
@@ -171,6 +180,12 @@ pub fn answer(
         "textDocument/selectionRange" => {
             let p: lt::SelectionRangeParams = parse(params)?;
             json(syntax::selection_ranges(snap, &p.positions))
+        }
+        // `tabSize` などの指定は使わない（形は 1 通り）
+        "textDocument/formatting" => json(crate::format::formatting(snap, None).map_err(bug)?),
+        "textDocument/rangeFormatting" => {
+            let p: lt::DocumentRangeFormattingParams = parse(params)?;
+            json(crate::format::formatting(snap, Some(p.range)).map_err(bug)?)
         }
         "textDocument/semanticTokens/full" => {
             json(syntax::semantic_tokens(snap, caps.multiline_tokens, &|s| {

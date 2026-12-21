@@ -8,6 +8,7 @@ pub mod builtin_docs;
 pub mod commands;
 pub mod complete;
 pub mod driver;
+pub mod format;
 pub mod hints;
 pub mod index;
 pub mod line_index;
