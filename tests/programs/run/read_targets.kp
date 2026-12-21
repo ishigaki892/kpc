@@ -1,0 +1,42 @@
+i = 0
+fn bump() {
+    global i
+    i += 1
+    return i
+}
+fn look(g, x) { return len(g) + x }
+fn fsum(f, x) { return f.sum(0, x) }
+a = [1, 2, 3]
+s = set[1, 5]
+m = map[1: [4, 4], 2: [4]]
+print(s.ge(bump()), a.count(bump()), lower_bound(a, bump()), look(a, bump()))
+i = 0
+b = [[1], [1, 1], [2]]
+print(b[i].count(bump()), m[i].count(bump() + 2), m[bump()] == [])
+print(a[bump() % 3], look(b[i % 3], bump()))
+fw = [fenwick(3), fenwick(3)]
+fw[1].add(0, 5)
+i = 1
+print(fw[i].sum(0, bump()), fsum(fw[1], bump() % 3))
+seg = segtree([1, 2, 3], op = |a, b| a + b, e = 0)
+print(seg.prod(0, bump() % 3 + 1), seg.get(bump() % 3))
+u = "abc"
+print(u.count(str(bump())))
+// 受け手を写さないので、書き換えた後の値を読む
+z = [1]
+fn grow() {
+    z.push(1)
+    return 1
+}
+print(z.count(grow()))
+// 大きいコレクションの読み取りを繰り返しても遅くならない
+big = set[]
+for k in 0..100000 {
+    big.insert(k)
+}
+fn id(x) { return x }
+tot = 0
+for k in 0..100000 {
+    tot += big.ge(id(k))
+}
+print(tot)

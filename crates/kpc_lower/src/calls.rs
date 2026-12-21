@@ -70,7 +70,7 @@ impl Builder<'_> {
         let vs = if mutates_first {
             self.sequence_place(cx, parts, &mut pre)
         } else {
-            self.sequence(cx, parts, &mut pre, false)
+            self.sequence_read(cx, parts, &mut pre)
         };
         let Some(mut vs) = vs else {
             return never(pre);
@@ -694,13 +694,18 @@ impl Builder<'_> {
         let vs = if mutates {
             self.sequence_place(cx, parts, &mut pre)
         } else {
-            self.sequence(cx, parts, &mut pre, false)
+            self.sequence_read(cx, parts, &mut pre)
         };
         let Some(mut vs) = vs else {
             return never(pre);
         };
         let r = vs.remove(0);
         if matches!(rt, Ty::Acl(_) | Ty::Opaque(_)) {
+            let r = if mutates {
+                r
+            } else {
+                self.acl_reader(cx, &rt, r)
+            };
             return self.acl_method(cx, e, &rt, name, r, vs, args, pre);
         }
         let mcall = |r: CExpr, n: &str, args: Vec<CExpr>| CExpr::MethodCall {

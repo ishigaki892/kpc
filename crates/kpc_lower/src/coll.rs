@@ -78,7 +78,18 @@ impl Builder<'_> {
         pre: &mut Vec<CStmt>,
         ordered: bool,
     ) -> Option<Vec<CExpr>> {
-        self.sequence_in(cx, parts, pre, ordered, false)
+        self.sequence_in(cx, parts, pre, ordered, First::Value, false)
+    }
+
+    /// [`Self::sequence`] と同じ。ただし読むだけのメソッドの受け手と組み込み関数の引数なので、
+    /// コレクションと ACL の型の場所は写さない（6.1）。
+    pub(crate) fn sequence_read(
+        &mut self,
+        cx: &mut FnCx,
+        parts: Vec<(Lowered, Ty)>,
+        pre: &mut Vec<CStmt>,
+    ) -> Option<Vec<CExpr>> {
+        self.sequence_in(cx, parts, pre, false, First::Value, true)
     }
 
     /// [`Self::sequence`] と同じ。ただし先頭は書き換える場所（書き換えるメソッドの受け手や
@@ -89,7 +100,7 @@ impl Builder<'_> {
         parts: Vec<(Lowered, Ty)>,
         pre: &mut Vec<CStmt>,
     ) -> Option<Vec<CExpr>> {
-        self.sequence_in(cx, parts, pre, false, true)
+        self.sequence_in(cx, parts, pre, false, First::Place, true)
     }
 
     fn sequence_in(
@@ -98,7 +109,8 @@ impl Builder<'_> {
         parts: Vec<(Lowered, Ty)>,
         pre: &mut Vec<CStmt>,
         ordered: bool,
-        place_first: bool,
+        first: First,
+        borrow: bool,
     ) -> Option<Vec<CExpr>> {
         let mut done: Vec<(Vec<CStmt>, CExpr, bool, bool, Ty)> = Vec::new();
         for (l, t) in parts {
@@ -130,7 +142,14 @@ impl Builder<'_> {
         for (i, (p, v, _, _, t)) in done.into_iter().enumerate() {
             pre.extend(p);
             let guard = matches!(last, Some(k) if i < k) && !self.is_stable(&v, cx);
-            if place_first && i == 0 {
+            if guard
+                && borrow
+                && !(first == First::Place && i == 0)
+                && is_shared(&t)
+                && is_place(&v)
+            {
+                vals.push(self.borrowed(cx, v, &t, pre));
+            } else if first == First::Place && i == 0 {
                 // 変数そのもの（とそのフィールド）は、後ろの式が何をしても場所が変わらない
                 if !guard || is_fixed_place(&v) {
                     vals.push(v);
@@ -158,6 +177,27 @@ impl Builder<'_> {
             }
         }
         Some(vals)
+    }
+
+    /// 読むだけの場所を写さずに持つ。変数そのものはそのまま、添字を含む場所は参照に取る。
+    pub(crate) fn borrowed(
+        &mut self,
+        cx: &mut FnCx,
+        v: CExpr,
+        t: &Ty,
+        pre: &mut Vec<CStmt>,
+    ) -> CExpr {
+        if is_fixed_place(&v) {
+            return v;
+        }
+        let r = self.fresh(cx, "r");
+        pre.push(CStmt::Decl {
+            ty: CType::Named(format!("const {}&", self.cty(t).cpp())),
+            name: r.clone(),
+            init: Some(v),
+            konst: false,
+        });
+        CExpr::Var(r)
     }
 
     /// 式を下げ、型と組にする。
@@ -1530,6 +1570,30 @@ fn is_fixed_place(v: &CExpr) -> bool {
     match v {
         CExpr::Var(_) => true,
         CExpr::Member(b, _) | CExpr::Get(b, _) | CExpr::Unary("*", b) => is_fixed_place(b),
+        _ => false,
+    }
+}
+
+/// [`Builder::sequence`] の先頭の部分式の扱い。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum First {
+    Value,
+    /// 書き換える場所
+    Place,
+}
+
+/// 読むだけなら写さない型（コレクションと ACL の型。6.1）。
+pub(crate) fn is_shared(t: &Ty) -> bool {
+    matches!(t, Ty::Vec(_) | Ty::Coll(..) | Ty::Acl(_) | Ty::Opaque(_))
+}
+
+/// 変数から添字とフィールドだけでたどる場所か（一時的な値を含まない）。
+pub(crate) fn is_place(v: &CExpr) -> bool {
+    match v {
+        CExpr::Index(b, _) => is_place(b),
+        CExpr::Member(b, _) | CExpr::Get(b, _) | CExpr::Unary("*", b) => is_place(b),
+        CExpr::Call { f, args, .. } => f == "kp_map_cref" && is_place(&args[0]),
+        CExpr::Var(_) => true,
         _ => false,
     }
 }

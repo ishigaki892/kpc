@@ -1,0 +1,32 @@
+// ACL の読むだけのメソッドを、引数・キャプチャ・for の変数を通して呼ぶ（C++出力 6.1）
+fn a1(uf, x) { return uf.leader(x) + uf.size(x) }
+fn a2(uf) { return len(uf.groups()) }
+uf = dsu(4)
+uf.merge(0, 1)
+print(a1(uf, 1), a2(uf))
+testcases(1) {
+    let uf = dsu(4)
+    uf.merge(0, 1)
+    let fw = fenwick(3)
+    fw.add(1, 4)
+    fn inner(x) { return uf.same(0, x) }
+    fn inner2(x) { return fw.sum(0, x) }
+    h = |x| fw.sum(0, x)
+    print(inner(1), inner2(2), h(2))
+}
+fn q(s, l, r) { return s.prod(l, r) + s.get(l) }
+fn w(s, l) { return s.max_right(l, |x| x < 5) }
+s = lazy_segtree([1, 2, 3], op = |a, b| a + b, e = 0, mapping = |f, x| f + x, composition = |f, g| f + g, id = 0)
+s.apply(0, 3, 1)
+print(q(s, 0, 2), w(s, 0))
+fn sat(t) { return t.satisfiable() }
+fn an(t) { return t.answer() }
+fn sc(g) { return len(g.scc()) }
+t = two_sat(1)
+t.add_clause(0, true, 0, true)
+g = scc_graph(2)
+g.add_edge(0, 1)
+print(sat(t), an(t), sc(g))
+for f in [fenwick(2), fenwick(2)] {
+    print(f.sum(0, 1))
+}

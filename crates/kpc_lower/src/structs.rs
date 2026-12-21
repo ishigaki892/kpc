@@ -1,7 +1,7 @@
 //! 構造体・列挙型・利用者の関数の呼び出し・match の下げ（C++出力 6.4・6.6・6.7・6.9）。
 
 use crate::build::{Builder, FnCx, Lowered, Val, user_name};
-use crate::coll::{never, tuple_member, value};
+use crate::coll::{is_place, is_shared, never, tuple_member, value};
 use crate::ir::*;
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
@@ -105,7 +105,15 @@ impl Builder<'_> {
         let ptys = self.typed.instance(inst).params.clone();
         for (k, (pi, p, v, is_ref)) in parts.into_iter().enumerate() {
             pre.extend(p);
-            let v = if matches!(last, Some(l) if k < l) && !self.is_stable(&v, cx) {
+            let guard = matches!(last, Some(l) if k < l) && !self.is_stable(&v, cx);
+            // 印なしの引数は読むだけなので、コレクションと ACL の型の場所は写さない（6.1）
+            let v = if guard
+                && func.params[pi].mode == PassMode::Plain
+                && is_shared(&ptys[pi])
+                && is_place(&v)
+            {
+                self.borrowed(cx, v, &ptys[pi], &mut pre)
+            } else if guard {
                 let t = if is_ref {
                     self.fresh(cx, "r")
                 } else {

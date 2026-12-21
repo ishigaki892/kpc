@@ -11,7 +11,7 @@ use crate::coll::{never, value};
 use crate::ir::*;
 use kpc_sema::hir::*;
 use kpc_sema::ty::{OpaqueTy, Ty};
-use kpc_sema::typed::AclKind;
+use kpc_sema::typed::{AclKind, InstanceKind, RootKind};
 
 /// 切り出した関数と別名（9 段の 7 段目）。
 #[derive(Clone, PartialEq, Debug)]
@@ -288,6 +288,51 @@ impl Builder<'_> {
             Builtin::FloorSum => CExpr::call("atcoder::floor_sum", vs),
             Builtin::Crt => CExpr::call("atcoder::crt", vs),
             _ => unreachable!(),
+        }
+    }
+
+    /// ACL の読むだけのメソッドにも `const` でないもの（`dsu::leader`・`fenwick_tree::sum`・
+    /// `lazy_segtree::prod` など）がある。受け手が `const T&` かもしれない場所なら
+    /// `const_cast` で外す。元の変数は `const` でないので安全。
+    pub(crate) fn acl_reader(&self, cx: &FnCx, t: &Ty, r: CExpr) -> CExpr {
+        if let Ty::Acl(a) = t
+            && self.typed.acl_sites[*a as usize].f.is_none()
+        {
+            return r; // segtree の get・prod・all_prod は const
+        }
+        if self.is_mutable_place(cx, &r) {
+            return r;
+        }
+        CExpr::call(format!("const_cast<{}&>", self.cty(t).cpp()), vec![r])
+    }
+
+    /// C++ で `const` でないと分かる場所か（グローバルと、この関数自身のローカル変数）。
+    fn is_mutable_place(&self, cx: &FnCx, v: &CExpr) -> bool {
+        match v {
+            CExpr::Index(b, _) | CExpr::Member(b, _) | CExpr::Get(b, _) | CExpr::Unary("*", b) => {
+                self.is_mutable_place(cx, b)
+            }
+            CExpr::Var(n) => {
+                if self.plan.globals.values().any(|g| g == n) {
+                    return true;
+                }
+                let own = match self.typed.instance(cx.inst).kind {
+                    InstanceKind::Fn(f) => Owner::Fn(f),
+                    InstanceKind::Testcases(t) => Owner::Testcases(t),
+                    InstanceKind::Root(RootKind::Top) => Owner::Top,
+                    InstanceKind::Root(RootKind::Gen) => Owner::Gen,
+                    InstanceKind::Root(RootKind::Brute) => Owner::Brute,
+                };
+                cx.names.iter().any(|(s, name)| {
+                    let sym = self.hir.sym(*s);
+                    name == n
+                        && sym.owner == own
+                        // クロージャの中のキャプチャは `const T*` のことがある
+                        && !cx.derefs.contains(s)
+                        && matches!(sym.kind, SymbolKind::Local | SymbolKind::TopVar { .. })
+                })
+            }
+            _ => false,
         }
     }
 
