@@ -51,3 +51,9 @@ inline i64 kp_popcount_i128(i128 x) {
     unsigned __int128 u = (unsigned __int128)x;
     return (i64)(__builtin_popcountll((u64)u) + __builtin_popcountll((u64)(u >> 64)));
 }
+inline i64 kp_abs_i64(i64 x) {
+    return x < 0 ? -x : x;
+}
+inline i128 kp_abs_i128(i128 x) {
+    return x < 0 ? -x : x;
+}

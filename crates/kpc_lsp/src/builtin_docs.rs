@@ -53,6 +53,7 @@ fn builtin_cost(b: Builtin) -> &'static str {
             "O(1)"
         }
         B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
+        B::Abs | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => "O(1)",
         B::Max | B::Min => "O(n)（コレクションの要素数 n）。2 つ以上の引数なら O(k)（引数の数 k）",
         B::Sum | B::All | B::Any | B::Prefix | B::Rle | B::Shuffle | B::Utf8Chars => "O(n)",
         B::Sorted | B::Compress => "O(n log n)",
@@ -117,6 +118,26 @@ fn builtin_text(b: Builtin) -> Doc {
             "isqrt(x: int | i128) -> 同じ型",
             "⌊√x⌋ を誤差なく返す。負ならエラー",
         ),
+        B::Abs => d(
+            "abs(x: int | i128 | float | f80) -> 同じ型",
+            "絶対値。`abs(INT_MIN)` のように結果が収まらなければエラー",
+        ),
+        B::Sqrt => d(
+            "sqrt(x: float | f80) -> 同じ型",
+            "平方根。整数は `float` に変換して受ける。整数の平方根の切り捨ては `isqrt`",
+        ),
+        B::Pow => d(
+            "pow(x: float | f80, y: float | f80) -> float | f80",
+            "x の y 乗（浮動小数点）。整数は `float` に変換して受ける。整数の累乗は `x ** y`",
+        ),
+        B::Sin => d("sin(x: float | f80) -> 同じ型", "正弦（ラジアン）"),
+        B::Cos => d("cos(x: float | f80) -> 同じ型", "余弦（ラジアン）"),
+        B::Atan2 => d(
+            "atan2(y: float | f80, x: float | f80) -> float | f80",
+            "点 (x, y) の偏角（ラジアン、-π〜π）",
+        ),
+        B::Log => d("log(x: float | f80) -> 同じ型", "自然対数"),
+        B::Exp => d("exp(x: float | f80) -> 同じ型", "e の x 乗"),
         B::Gcd => d("gcd(a: Z, b: Z) -> Z", "最大公約数"),
         B::Lcm => d("lcm(a: Z, b: Z) -> Z", "最小公倍数"),
         B::FloorDiv => d(
@@ -272,6 +293,14 @@ fn constant_text(c: BuiltinConst) -> Doc {
         BuiltinConst::IntMax => d("INT_MAX: int", "`int`（64bit）の最大値"),
         BuiltinConst::I128Min => d("I128_MIN: i128", "`i128` の最小値"),
         BuiltinConst::I128Max => d("I128_MAX: i128", "`i128` の最大値"),
+        BuiltinConst::Pi => d(
+            "PI: float | f80",
+            "円周率。行き先の型で `float` か `f80` になる。同じ名前の変数を作れば隠せる",
+        ),
+        BuiltinConst::E => d(
+            "E: float | f80",
+            "ネイピア数（自然対数の底）。行き先の型で `float` か `f80` になる。同じ名前の変数（辺の数の `E` など）を作れば隠せる",
+        ),
     }
 }
 

@@ -101,7 +101,7 @@ Dec 19, 2026 · @石垣
 | `FloatLit` |  |  | `FloatLit` | `Num(Float ⊔ U)` |
 | `Num(T)` |  |  |  | `Num(T ⊔ U)` |
 
-`IntLit` は `Int`、`I128Lit` は `I128`、`FloatLit` は `Float` として 3.4 の束に当てはめる。`INF` の印は下限ではなく、リテラルのノードに付ける（5.1）。
+`IntLit` は `Int`、`I128Lit` は `I128`、`FloatLit` は `Float` として 3.4 の束に当てはめる。`INF` の印は下限ではなく、リテラルのノードに付ける（5.1）。組み込み定数の `PI`・`E` は浮動小数点リテラルと同じく `FloatLit` の下限で受け取れる型変数にする。
 
 未確定の同値類はさらに次の 4 つの属性を持つ。
 
@@ -690,6 +690,9 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `rle(a)` | `Vec(T)`、`Str` | `Vec(Tuple(T, Int))`、`Vec(Tuple(Char, Int))` |
 | `popcount(x)` | `Z` | `Int` |
 | `isqrt(x)` | `Z` | 同じ型 |
+| `abs(x)` | `N`（modint を除く） | 同じ型 |
+| `sqrt(x)` / `sin(x)` / `cos(x)` / `log(x)` / `exp(x)` | `x ⊑ J`、`Float ⊑ J`（`J` は新しい型変数） | `J`（`Float` か `F80`） |
+| `pow(x, y)` / `atan2(y, x)` | 各引数 `⊑ J`、`Float ⊑ J` | `J`（`Float` か `F80`） |
 | `gcd(a, b)` / `lcm(a, b)` / `floor_div(a, b)` / `ceil_div(a, b)` | `Z`、各引数 `⊑ J` | `J` |
 | `rand(lo, hi)` | `⊑ Int` | `Int` |
 | `shuffle(a)` 【書】 | `Vec(T)` | `Unit` |

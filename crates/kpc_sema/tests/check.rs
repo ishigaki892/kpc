@@ -305,3 +305,16 @@ fn builtin_constants_in_each_context() {
     err("c: char = INT_MAX", &["T0004@1:11"]);
     err("b: bool = INF", &["T0001@1:11"]);
 }
+
+#[test]
+fn math_builtins() {
+    ok(
+        "x = abs(-3)\ny = abs(2.5)\nz = sqrt(2)\nw: f80 = sqrt(f80(2))\nv = pow(2, 0.5) + sin(PI) + cos(E) + atan2(1, 2) + log(3) + exp(1)",
+    );
+    // E・PI は同じ名前の変数で隠せる
+    ok("read N: int, E: int\nprint(N + E)\nPI = 3\nprint(PI)");
+    err("x: int = sqrt(4)", &["T0001@1:10"]);
+    err("mod 998244353\nm: mint = 2\nprint(abs(m))", &["T0001@3:11"]);
+    err("print(pow(2))", &["T0007@1:7"]);
+    err("x: int = PI", &["T0001@1:10"]);
+}

@@ -1325,7 +1325,21 @@ impl<'a> Builder<'a> {
                     (BuiltinConst::IntMax, _) => CExpr::Lit(CLit::Named("kp_INT_MAX".into())),
                     (BuiltinConst::I128Min, _) => CExpr::Lit(CLit::Named("kp_I128_MIN".into())),
                     (BuiltinConst::I128Max, _) => CExpr::Lit(CLit::Named("kp_I128_MAX".into())),
-                    (BuiltinConst::Inf, _) => panic!("変換器のバグ: INF の型 {ty}"),
+                    (BuiltinConst::Pi | BuiltinConst::E, Ty::Float | Ty::F80) => {
+                        let n = if *which == BuiltinConst::Pi {
+                            "pi"
+                        } else {
+                            "e"
+                        };
+                        CExpr::Raw(if *ty == Ty::Float {
+                            format!("std::numbers::{n}")
+                        } else {
+                            format!("std::numbers::{n}_v<long double>")
+                        })
+                    }
+                    (BuiltinConst::Inf | BuiltinConst::Pi | BuiltinConst::E, _) => {
+                        panic!("変換器のバグ: 組み込み定数の型 {ty}")
+                    }
                 };
                 Self::val(if *neg {
                     CExpr::Unary("-", Box::new(base))

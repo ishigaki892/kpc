@@ -262,6 +262,32 @@ impl Builder<'_> {
                 }
                 call("kp_isqrt_i64", vec![], vs, pos)
             }
+            Builtin::Abs => match &atys[0] {
+                Ty::Int | Ty::I128 => {
+                    self.use_rt(RuntimeId::Num);
+                    call(&format!("kp_abs_{}", int_suffix(&ty)), vec![], vs, pos)
+                }
+                _ => call("std::fabs", vec![], vs, None),
+            },
+            Builtin::Sqrt
+            | Builtin::Pow
+            | Builtin::Sin
+            | Builtin::Cos
+            | Builtin::Atan2
+            | Builtin::Log
+            | Builtin::Exp => {
+                // 引数は型変換で結果と同じ double か long double にそろっている
+                let f = match b {
+                    Builtin::Sqrt => "std::sqrt",
+                    Builtin::Pow => "std::pow",
+                    Builtin::Sin => "std::sin",
+                    Builtin::Cos => "std::cos",
+                    Builtin::Atan2 => "std::atan2",
+                    Builtin::Log => "std::log",
+                    _ => "std::exp",
+                };
+                call(f, vec![], vs, None)
+            }
             Builtin::Gcd | Builtin::Lcm => {
                 self.use_rt(RuntimeId::Num);
                 let n = if b == Builtin::Gcd { "gcd" } else { "lcm" };

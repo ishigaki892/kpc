@@ -484,6 +484,10 @@ impl Infer<'_> {
                 BuiltinConst::I128Min | BuiltinConst::I128Max => {
                     self.known(Shape::Num(NumTy::I128))
                 }
+                // 浮動小数点リテラルと同じく、行き先の型（float か f80）を受け取る
+                BuiltinConst::Pi | BuiltinConst::E => {
+                    self.new_var(State::Open(Lower::FloatLit), true)
+                }
             },
             HirExprKind::Unary { op, expr } => {
                 let ev = self.expr(expr);

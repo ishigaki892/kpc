@@ -544,6 +544,36 @@ impl Infer<'_> {
                 self.int_check(&pos[0]);
                 true
             }
+            B::Abs => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                self.flow(pos[0].var, out, None, span);
+                self.watch(
+                    Deferred::NumCheck {
+                        v: out,
+                        what: NumKind::NonModint,
+                        span: pos[0].span,
+                    },
+                    &[],
+                );
+                true
+            }
+            B::Sqrt | B::Sin | B::Cos | B::Log | B::Exp | B::Pow | B::Atan2 => {
+                let n = if matches!(b, B::Pow | B::Atan2) { 2 } else { 1 };
+                if !self.arity(b, &pos, n, n, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                // 結果は float 以上：整数は float に変換して受け、f80 を渡せば f80
+                let f = self.known(Shape::Num(NumTy::Float));
+                self.flow(f, out, None, span);
+                for a in &pos {
+                    self.flow(a.var, out, Some(self.here(a.node)), a.span);
+                }
+                true
+            }
             B::Gcd | B::Lcm | B::FloorDiv | B::CeilDiv => {
                 if !self.arity(b, &pos, 2, 2, span) {
                     self.set_error(out);

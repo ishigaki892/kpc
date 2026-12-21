@@ -1,0 +1,22 @@
+read n: int
+x = abs(-5)
+y: i128 = abs(i128(-7))
+z = abs(-2.5)
+print(x, y, z)
+print(sqrt(2), sqrt(f80(2)))
+print(pow(2, 10), pow(2.0, 0.5))
+print(sin(0), cos(0), atan2(1, 1) * 4.0)
+print(log(E), exp(0))
+p: f80 = PI
+print(PI, p > 3.14)
+r = 3
+print(PI * r * r)
+fn dist(a: (int, int), b: (int, int)) -> float {
+    dx = a.0 - b.0
+    dy = a.1 - b.1
+    return sqrt(dx * dx + dy * dy)
+}
+print(dist((0, 0), (3, 4)))
+read E: int
+print(E + 1)
+print(abs(n))

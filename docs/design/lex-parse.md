@@ -88,7 +88,7 @@ enum TokenKind {
 | 文と式のキーワード | `fn` `let` `const` `mut` `ref` `self` `if` `else` `match` `for` `in` `not` `while` `loop` `break` `continue` `return` `struct` `impl` `enum` `nonlocal` `global` `read` `testcases` `memo` `true` `false` | 予約語。変数名に使えない |
 | 型名 | `int` `i128` `float` `f80` `bool` `char` `str` `mint` `dmint` `range` `deque` `set` `multiset` `ordset` `map` `hashmap` `hashset` `minheap` `maxheap` | 予約語（全体設計書 未決 5 の決定） |
 | 文脈キーワード | `mod` `sample` `gen` `brute` `int1` `line` | 識別子として出し、構文解析が決まった位置でだけキーワードとして読む（6.2・6.10） |
-| 名前解決が決める名前 | `undirected` `directed`、`INF` `INT_MIN` `INT_MAX` `I128_MIN` `I128_MAX`、組み込み関数 | 構文解析では普通の名前。意味は名前解決が決める（12 章の修正 4） |
+| 名前解決が決める名前 | `undirected` `directed`、`INF` `INT_MIN` `INT_MAX` `I128_MIN` `I128_MAX` `PI` `E`、組み込み関数 | 構文解析では普通の名前。意味は名前解決が決める（12 章の修正 4） |
 
 `.` と `::` の直後では、上の 2 種類の予約語もすべてメンバー名として読む（`a.map(...)`、`x.in` も構文上は読める）。このため識別子の表には最初から予約語の綴りも登録しておき、`Kw` から `Sym` をすぐ引けるようにする。
 

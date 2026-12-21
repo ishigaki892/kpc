@@ -344,6 +344,7 @@ C++ で順番が決まっているのは、`&&`・`||`・`?:`・カンマ演算�
 | 整数・`i128` | 64bit に収まれば `(i128)5LL`、収まらなければ `kp_i128(上位, 下位)`。`kp_i128` は `constexpr i128 kp_i128(u64 hi, u64 lo)` で、2 つの `u64` をビットで結合するので `I128_MIN` も未定義動作なしで作れる |
 | 整数・`float` / `f80` | 10 進の綴りに `.0` を付ける（`5.0`、`5.0L`）。16 進・2 進のリテラルは 10 進に直してから書く |
 | 浮動小数点 | 字句解析が保存した綴りのまま（`1e-9`）。`f80` なら `L` を付ける。綴りに `.` も `e` も無い形にはならない |
+| `PI`・`E` | `float` は `std::numbers::pi`・`std::numbers::e`、`f80` は `std::numbers::pi_v<long double>`・`std::numbers::e_v<long double>` |
 | `INF` | `int` は `kp_INF_i64`（2×10^18）、`i128` は `kp_INF_i128`（2×10^36）、`float` / `f80` は `std::numeric_limits<double>::infinity()` / `std::numeric_limits<long double>::infinity()`。`-INF` は畳み込まれた 1 つのリテラルなので `-kp_INF_i64` などと書く |
 | 文字 | `(char)97` の形で書く。値を数で書くので、エスケープも符号の扱いも要らない |
 | 文字列 | `std::string("...", 長さ)`。印字できる ASCII と空白はそのまま、`"` と `\\` はエスケープ、それ以外のバイトは 3 桁の 8 進エスケープ `\ooo` にする（16 進エスケープは後ろの文字を巻き込むので使わない）。長さを渡すので途中の `\0` も保たれる |
@@ -674,7 +675,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `ovf` | デバッグ用の `kp_add_*`・`kp_sub_*`・`kp_mul_*`・`kp_neg_*`・`kp_shl_*`・`kp_shr_*`（`__builtin_*_overflow`） | `fail`。デバッグ用だけ |
 | `pow` | `kp_ipow_i64`・`kp_ipow_i128`、`kp_mpow<M>` | `core`（デバッグ用は `ovf`・`fail`） |
 | `conv` | `kp_to_i64_from_f64` などの狭い変換、`kp_to_char`、`kp_to_int`（ACL の位置）、`kp_len` | `fail`。デバッグ用だけ（提出用ではどれも型変換に置き換わる。3.4） |
-| `num` | `kp_isqrt_*`、`kp_gcd_*`・`kp_lcm_*`、`kp_popcount_i128`、`kp_round_f64` など | `core`（デバッグ用は `fail`） |
+| `num` | `kp_isqrt_*`、`kp_gcd_*`・`kp_lcm_*`、`kp_popcount_i128`、`kp_round_f64`、`kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付きで最小値のオーバーフローを検査）など | `core`（デバッグ用は `fail`） |
 | `modint` | `kp_minv_check`、`kp_dmint_set<K>`（法を設定したか）、`kp_dmint_set_mod<K>(m)`、`kp_dmint_ready<K>` | ACL（デバッグ用は `fail`） |
 | `range` | `kp_range`、`kp_range_excl`・`kp_range_incl`・`kp_range_rev`・`kp_range_step`・`kp_range_contains`・`kp_range_len`・`kp_range_sum`・`kp_range_at` | `core`（デバッグ用は `fail`） |
 | `idx` | `kp_idx`（デバッグ用だけ）、`kp_slice_vec<T>`・`kp_slice_vec_incl<T>`・`kp_slice_vec_range<T>`・`kp_slice_str` とそれぞれの `_c` 版 | `range`（デバッグ用は `fail`） |
@@ -729,6 +730,8 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `prefix(a)`・`compress(a)`・`rle(a)` | `kp_prefix<T>(a)`・`kp_compress<T, L>(a)`・`kp_rle<T, E>(a)`（`L`・`E` は 4.3 の比較と等しさ。標準で足りれば `std::less<T>`・`std::equal_to<T>`）。`[bool]` の `rle` は `kp_rle_vec_bool(a)` で `std::vector<std::pair<bool, i64>>` を作る |
 | `lower_bound(a, x)`・`upper_bound(a, x)` | `(i64)(std::lower_bound(a.begin(), a.end(), x, L{}) - a.begin())` を持つ `kp_lower_bound<T, L>(a, x)`（`L` は 4.3 の比較）。`[bool]` は `x` を `(char)` にして渡す |
 | `gcd`・`lcm`・`floor_div`・`ceil_div`・`isqrt`・`popcount` | `kp_gcd_i64` など。`popcount` の `int` は `__builtin_popcountll((u64)x)` |
+| `abs` | 整数は `kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付き）、浮動小数点は `std::fabs(x)` |
+| `sqrt`・`pow`・`sin`・`cos`・`atan2`・`log`・`exp` | `std::sqrt(x)` など。引数は型変換で結果の型（`double` か `long double`）にそろえてから渡す |
 | `rand(lo, hi)`・`shuffle(a)`・`rand_choice(a)` | `kp_rand(lo, hi)`・`kp_shuffle<T>(a)`・`kp_rand_choice<T>(a)`（デバッグ用は `kp_rand_c`・`kp_rand_choice_c<T>` で、最後に位置を渡す）。`[bool]` の `rand_choice` は戻り値に `(bool)` を挟む |
 | `is_inf(x)`・`yesno(c)`・`utf8_chars(s)` | `kp_is_inf_i64(x)` など・`kp_yesno(c)`・`kp_utf8_chars(s)` |
 | `int(x)`・`char(x)`・`float(x)` など、`str(x)` | 6.3。`str(x)` は `kp_tostr_<型>(x)`（6.8） |

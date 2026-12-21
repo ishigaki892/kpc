@@ -476,10 +476,8 @@ impl<'a> Resolver<'a> {
         for (name, b) in Builtin::ALL {
             push(&mut out, name, VisibleKind::Builtin(*b), 3);
         }
-        for name in ["INF", "INT_MIN", "INT_MAX", "I128_MIN", "I128_MAX"] {
-            if let Some(c) = BuiltinConst::from_name(name) {
-                push(&mut out, name, VisibleKind::BuiltinConst(c), 3);
-            }
+        for (name, c) in BuiltinConst::ALL {
+            push(&mut out, name, VisibleKind::BuiltinConst(*c), 3);
         }
         self.probed = Some(out);
     }
@@ -1436,13 +1434,15 @@ impl<'a> Resolver<'a> {
                 if let Some(c) = BuiltinConst::from_name(self.name(n.sym))
                     && !self.items.contains_key(&n.sym)
                 {
-                    return Ok(Some(match c {
-                        BuiltinConst::Inf => 2_000_000_000_000_000_000,
-                        BuiltinConst::IntMin => i64::MIN as i128,
-                        BuiltinConst::IntMax => i64::MAX as i128,
-                        BuiltinConst::I128Min => i128::MIN,
-                        BuiltinConst::I128Max => i128::MAX,
-                    }));
+                    return Ok(match c {
+                        BuiltinConst::Inf => Some(2_000_000_000_000_000_000),
+                        BuiltinConst::IntMin => Some(i64::MIN as i128),
+                        BuiltinConst::IntMax => Some(i64::MAX as i128),
+                        BuiltinConst::I128Min => Some(i128::MIN),
+                        BuiltinConst::I128Max => Some(i128::MAX),
+                        // 整数でない（浮動小数点の const は実行時に作る）
+                        BuiltinConst::Pi | BuiltinConst::E => None,
+                    });
                 }
                 let Some(Item::Const(c)) = self.items.get(&n.sym).copied() else {
                     return Ok(None);

@@ -471,6 +471,14 @@ pub enum Builtin {
     Floor,
     Ceil,
     Round,
+    Abs,
+    Sqrt,
+    Pow,
+    Sin,
+    Cos,
+    Atan2,
+    Log,
+    Exp,
     Adj,
     Bfs,
     Toposort,
@@ -528,6 +536,14 @@ impl Builtin {
         ("floor", Builtin::Floor),
         ("ceil", Builtin::Ceil),
         ("round", Builtin::Round),
+        ("abs", Builtin::Abs),
+        ("sqrt", Builtin::Sqrt),
+        ("pow", Builtin::Pow),
+        ("sin", Builtin::Sin),
+        ("cos", Builtin::Cos),
+        ("atan2", Builtin::Atan2),
+        ("log", Builtin::Log),
+        ("exp", Builtin::Exp),
         ("adj", Builtin::Adj),
         ("bfs", Builtin::Bfs),
         ("toposort", Builtin::Toposort),
@@ -568,9 +584,24 @@ pub enum BuiltinConst {
     IntMax,
     I128Min,
     I128Max,
+    /// 円周率（`float` か `f80`）。
+    Pi,
+    /// ネイピア数（`float` か `f80`）。
+    E,
 }
 
 impl BuiltinConst {
+    /// 名前と定数の一覧（補完などで使う）。
+    pub const ALL: &[(&str, BuiltinConst)] = &[
+        ("INF", BuiltinConst::Inf),
+        ("INT_MIN", BuiltinConst::IntMin),
+        ("INT_MAX", BuiltinConst::IntMax),
+        ("I128_MIN", BuiltinConst::I128Min),
+        ("I128_MAX", BuiltinConst::I128Max),
+        ("PI", BuiltinConst::Pi),
+        ("E", BuiltinConst::E),
+    ];
+
     pub fn from_name(s: &str) -> Option<BuiltinConst> {
         Some(match s {
             "INF" => BuiltinConst::Inf,
@@ -578,6 +609,8 @@ impl BuiltinConst {
             "INT_MAX" => BuiltinConst::IntMax,
             "I128_MIN" => BuiltinConst::I128Min,
             "I128_MAX" => BuiltinConst::I128Max,
+            "PI" => BuiltinConst::Pi,
+            "E" => BuiltinConst::E,
             _ => return None,
         })
     }
