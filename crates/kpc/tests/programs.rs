@@ -103,6 +103,54 @@ impl Drop for Slot {
     }
 }
 
+/// `<bits/stdc++.h>` をモードごとに 1 回だけプリコンパイルしたヘッダ（`-include` で渡す）。
+/// コンパイルの時間のほとんどはこのヘッダの解析なので、使い回す。作れなければ None で、
+/// 素のコンパイルにする。素の経路は `driver` と samples.rs のテストが通る。
+fn pch(g: &gxx::Gxx, mode: Mode) -> Option<&'static Path> {
+    static DEBUG: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    static SUBMIT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    let (cell, name) = match mode {
+        Mode::Debug => (&DEBUG, "pch-debug"),
+        Mode::Submit => (&SUBMIT, "pch-submit"),
+    };
+    cell.get_or_init(|| {
+        let h = work_dir(name).join("pre.h");
+        std::fs::write(&h, "#include <bits/stdc++.h>\n").ok()?;
+        let ok = Command::new(&g.cmd)
+            .args(g.flags(mode))
+            .args(["-x", "c++-header"])
+            .arg(&h)
+            .arg("-o")
+            .arg(h.with_extension("h.gch"))
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        ok.then_some(h)
+    })
+    .as_deref()
+}
+
+/// [`gxx::Gxx::compile`] と同じフラグで、プリコンパイルしたヘッダを使ってコンパイルする。
+fn compile(g: &gxx::Gxx, cpp: &Path, exe: &Path, mode: Mode) -> Result<(), String> {
+    let Some(h) = pch(g, mode) else {
+        return g.compile(cpp, exe, mode);
+    };
+    let o = Command::new(&g.cmd)
+        .args(g.flags(mode))
+        .arg("-include")
+        .arg(h)
+        .arg(cpp)
+        .arg("-o")
+        .arg(exe)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(s(&o.stderr))
+    }
+}
+
 /// 変換 → コンパイル → 実行。コンパイルに失敗したら g++ のメッセージ付きで panic する。
 fn build_and_run(g: &gxx::Gxx, kp: &Path, mode: Mode, input: &[u8]) -> RunResult {
     build_and_run_root(g, kp, mode, kpc::RootKind::Top, input)
@@ -131,7 +179,13 @@ fn build_and_run_root(
     let src = to_cpp_root(kp, mode, root);
     std::fs::write(&cpp, &src).unwrap();
     let _slot = slot();
-    if let Err(msg) = g.compile(&cpp, &exe, mode) {
+    // ヘッダを -include で渡すので、出力が自分で読み込んでいることは別に確かめる
+    assert!(
+        src.contains("\n#include <bits/stdc++.h>\n"),
+        "{}: <bits/stdc++.h> の include が無い",
+        kp.display()
+    );
+    if let Err(msg) = compile(g, &cpp, &exe, mode) {
         panic!(
             "{} ({tag}): g++ が通らない:\n{msg}\n--- #line を外した C++ ---\n{}",
             kp.display(),
