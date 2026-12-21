@@ -318,3 +318,18 @@ fn math_builtins() {
     err("print(pow(2))", &["T0007@1:7"]);
     err("x: int = PI", &["T0001@1:10"]);
 }
+
+#[test]
+fn string_and_char_methods() {
+    ok(
+        "s = \"ab\"\na: [str] = s.split(',')\nn: int = s.count(\"a\")\nt: str = \",\".join(a)\nprint(n, t, s.upper(), s[0].is_digit(), s.replace('a', \"b\"))",
+    );
+    ok("s = \"ab\"\nt = reversed(s)\na = reversed([1, 2])\nprint(t, a, a.reversed())");
+    // 読み取り専用の引数にも呼べる（書き換えない）
+    ok("fn f(s: str) -> str { return s.upper() }\nprint(f(\"a\"))");
+    err("s = \"ab\"\nprint(s.count(1))", &["T0001@2:15"]);
+    err("print(\",\".join([1, 2]))", &["T0001@1:16"]);
+    err("print(\"ab\".is_digit())", &["T0009@1:12"]);
+    err("print(\"ab\".upper(1))", &["T0007@1:7"]);
+    err("print(reversed(3))", &["T0001@1:16"]);
+}

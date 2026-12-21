@@ -1,0 +1,4 @@
+read s: str
+t = ""
+print(s.count("l"))
+print(s.split(t))

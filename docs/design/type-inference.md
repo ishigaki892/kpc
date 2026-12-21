@@ -672,7 +672,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 - 「`x ⊑ T`」は引数を要素の型へ流入させる（書き込む引数）。「`x ≤ T`」は照会（4.4）で、探すだけの引数は要素の型を広げない（`s.count(1.5)` で `s` の要素が `float` になったりしない）。どちらもリテラルの行き先は `T` になるので、`s.ge(x, INF)` の `INF` は要素の型を受け取る
 - 位置・長さ・個数・添字・頂点の番号を表す引数（`rand(lo, hi)`、`kth(i)`、`dsu(n)` の `n`、`merge(a, b)`、`segtree` の `set(p, x)` の `p`、`bfs(g, s)` の `s` など）は、表に書いていなくても `⊑ Int`。`int` に広げられない型（`float` など）を渡したら T0001
 - 【書】は受け手（または第 1 引数）を書き換える。第 1 引数は書き込みの文脈になる
-- 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
+- 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`reversed`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
 - `enumerate` と `zip` は `for` と内包表記の中だけで使え、型は 5.6 の `for` の規則で決める（この表には載せない）。それ以外の位置は T0022
 
 ### 9.2 組み込み関数
@@ -683,7 +683,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `max(a)` / `min(a)` | 1 つ：`Vec(T)`・`Deque(T)`・`Set(T)`・`MultiSet(T)`・`OrdSet(T)` | `T` |
 | `max(a, b, ...)` / `min(a, b, ...)` | 2 つ以上：各引数 `⊑ J`（`J` は新しい型変数） | `J` |
 | `sum(a)` | `Vec(N)`・`Deque(N)`・`Set(N)`・`MultiSet(N)`・`OrdSet(N)`・`HashSet(N)`・`Range` | 要素の型（`Range` は `Int`） |
-| `sorted(a)` | `Vec(T)`、`Str` | 同じ型 |
+| `sorted(a)` / `reversed(a)` | `Vec(T)`、`Str` | 同じ型 |
 | `all(a)` / `any(a)` | `Vec(Bool)` | `Bool` |
 | `prefix(a)` | `Vec(N)` | `Vec(N)` |
 | `compress(a)` | `Vec(T)` | `Tuple(Vec(Int), Vec(T))` |
@@ -744,6 +744,10 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `Mint(P)`・`Dmint(K)` | `val()`、`inv()` | → `Int`、→ 同じ型 |
 | `Str` | `[i]`・スライス・`len`・`+`・`in` | 5.2・5.5 |
 |  | `rev()` 【書】 | → `Unit` |
+|  | `count(t)`、`starts_with(t)` / `ends_with(t)`、`split(t)` | `t` は `Str` か `Char` → `Int`、`Bool`、`Vec(Str)` |
+|  | `replace(a, b)`、`upper()` / `lower()` | `a`・`b` は `Str` か `Char` → `Str` |
+|  | `join(a)` | `a ≡ Vec(Str)` → `Str` |
+| `Char` | `is_digit()` / `is_alpha()` / `is_upper()` / `is_lower()` | → `Bool` |
 
 `Vec` と `Str` の `rev()` はその場で逆順にし、値を返さない（`sort()` と同じ扱い）。範囲の `.rev()` は新しい範囲を返す（13 章の仮決め）。
 

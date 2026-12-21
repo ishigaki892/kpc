@@ -117,3 +117,8 @@ struct kp_greater_char {
         return (unsigned char)a > (unsigned char)b;
     }
 };
+template <class C>
+inline C kp_reversed(C a) {
+    std::reverse(a.begin(), a.end());
+    return a;
+}

@@ -23,6 +23,7 @@ fn method_form(name: &str) -> Option<Builtin> {
         "min" => Builtin::Min,
         "sum" => Builtin::Sum,
         "sorted" => Builtin::Sorted,
+        "reversed" => Builtin::Reversed,
         "all" => Builtin::All,
         "any" => Builtin::Any,
         "prefix" => Builtin::Prefix,
@@ -416,7 +417,7 @@ impl Infer<'_> {
                 }
                 true
             }
-            B::Sorted => {
+            B::Sorted | B::Reversed => {
                 if !self.arity(b, &pos, 1, 1, span) {
                     self.set_error(out);
                     return true;
@@ -1436,6 +1437,60 @@ impl Infer<'_> {
                     self.set_out(out, Shape::Unit, span);
                     Done(true)
                 }
+                // 探す文字列は str でも char でもよい（char は 1 文字の文字列として扱う）
+                "count" | "starts_with" | "ends_with" | "split" | "replace" => {
+                    let want = if name == "replace" { 2 } else { 1 };
+                    if !self.method_arity(name, n, want, want, span) {
+                        return Bad;
+                    }
+                    for a in args {
+                        self.watch(
+                            Deferred::CharOrStr {
+                                v: a.var,
+                                span: a.span,
+                            },
+                            &[],
+                        );
+                    }
+                    match name {
+                        "count" => self.set_out(out, Shape::Num(NumTy::Int), span),
+                        "replace" => self.set_out(out, Shape::Str, span),
+                        "split" => {
+                            let s = self.known(Shape::Str);
+                            let v = self.vec_of(s);
+                            self.unify(out, v, span);
+                        }
+                        _ => self.set_out(out, Shape::Bool, span),
+                    }
+                    Done(false)
+                }
+                "upper" | "lower" => {
+                    if !self.method_arity(name, n, 0, 0, span) {
+                        return Bad;
+                    }
+                    self.set_out(out, Shape::Str, span);
+                    Done(false)
+                }
+                "join" => {
+                    if !self.method_arity(name, n, 1, 1, span) {
+                        return Bad;
+                    }
+                    let s = self.known(Shape::Str);
+                    let v = self.vec_of(s);
+                    self.unify(args[0].var, v, args[0].span);
+                    self.set_out(out, Shape::Str, span);
+                    Done(false)
+                }
+                _ => Missing,
+            },
+            Shape::Char => match name {
+                "is_digit" | "is_alpha" | "is_upper" | "is_lower" => {
+                    if !self.method_arity(name, n, 0, 0, span) {
+                        return Bad;
+                    }
+                    self.set_out(out, Shape::Bool, span);
+                    Done(false)
+                }
                 _ => Missing,
             },
             Shape::Range => match name {
@@ -1611,55 +1666,9 @@ enum MethodResult {
 
 /// 呼び出し先の表に入れる組み込みのメソッドの名前（`&'static str` にする）。
 fn intern_method(name: &str) -> &'static str {
-    const NAMES: &[&str] = &[
-        "push",
-        "pop",
-        "top",
-        "sort",
-        "rev",
-        "dedup",
-        "sort_by_key",
-        "map",
-        "push_front",
-        "push_back",
-        "pop_front",
-        "pop_back",
-        "insert",
-        "remove",
-        "remove_one",
-        "remove_all",
-        "ge",
-        "gt",
-        "le",
-        "lt",
-        "min",
-        "max",
-        "count",
-        "rank",
-        "kth",
-        "get",
-        "step",
-        "val",
-        "inv",
-        "set",
-        "prod",
-        "all_prod",
-        "apply",
-        "max_right",
-        "min_left",
-        "merge",
-        "same",
-        "leader",
-        "size",
-        "groups",
-        "add",
-        "sum",
-        "add_edge",
-        "scc",
-        "flow",
-        "add_clause",
-        "satisfiable",
-        "answer",
-    ];
-    NAMES.iter().find(|n| **n == name).copied().unwrap_or("?")
+    METHOD_NAMES
+        .iter()
+        .find(|n| **n == name)
+        .copied()
+        .unwrap_or_else(|| panic!("変換器のバグ: メソッド {name} が METHOD_NAMES に無い"))
 }

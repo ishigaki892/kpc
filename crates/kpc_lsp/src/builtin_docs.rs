@@ -55,7 +55,9 @@ fn builtin_cost(b: Builtin) -> &'static str {
         B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
         B::Abs | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => "O(1)",
         B::Max | B::Min => "O(n)（コレクションの要素数 n）。2 つ以上の引数なら O(k)（引数の数 k）",
-        B::Sum | B::All | B::Any | B::Prefix | B::Rle | B::Shuffle | B::Utf8Chars => "O(n)",
+        B::Reversed | B::Sum | B::All | B::Any | B::Prefix | B::Rle | B::Shuffle | B::Utf8Chars => {
+            "O(n)"
+        }
         B::Sorted | B::Compress => "O(n log n)",
         B::Gcd | B::Lcm => "O(log min(a, b))",
         B::LowerBound | B::UpperBound => "O(log n)",
@@ -95,6 +97,10 @@ fn builtin_text(b: Builtin) -> Doc {
         B::Sorted => d(
             "sorted(a: [T] | str) -> 同じ型",
             "ソートした写しを返す（Python と同じ意味）",
+        ),
+        B::Reversed => d(
+            "reversed(a: [T] | str) -> 同じ型",
+            "逆順にした写しを返す。その場で逆順にするのは `a.rev()`",
         ),
         B::All => d("all(a: [bool]) -> bool", "すべて真か（Python と同じ意味）"),
         B::Any => d(
@@ -353,6 +359,7 @@ enum Recv {
     Seg,
     Opaque(OpaqueTy),
     Str,
+    Char,
     Other,
 }
 
@@ -369,6 +376,7 @@ fn recv_of(t: &Ty) -> Recv {
         },
         Ty::Range => Recv::Range,
         Ty::Str => Recv::Str,
+        Ty::Char => Recv::Char,
         Ty::Mint(_) | Ty::Dmint(_) => Recv::Mint,
         Ty::Acl(_) => Recv::Seg,
         Ty::Opaque(o) => Recv::Opaque(*o),
@@ -393,7 +401,13 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::Vec, "push" | "pop")
         | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
         (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
-        (R::Vec, "rev" | "dedup" | "map") | (R::Str, "rev") => "O(n)",
+        (R::Vec, "rev" | "dedup" | "map") | (R::Str, "rev" | "upper" | "lower") => "O(n)",
+        (R::Str, "count" | "split" | "replace") => {
+            "O(n)（文字列の長さ n。最悪は O(n × 探す文字列の長さ)）"
+        }
+        (R::Str, "starts_with" | "ends_with") => "O(len(t))",
+        (R::Str, "join") => "O(結果の長さ)",
+        (R::Char, _) => "O(1)",
         (R::Set(CollTy::HashSet), "insert" | "remove")
         | (R::Map(CollTy::HashMap), "remove" | "get") => "O(1)（平均）",
         (R::Set(CollTy::Set | CollTy::OrdSet), "insert" | "remove" | "ge" | "gt" | "le" | "lt") => {
@@ -402,7 +416,7 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::Set(CollTy::OrdSet), "kth" | "rank") => "O(log n)",
         (R::Set(CollTy::Set | CollTy::OrdSet), "min") => "O(1)",
         (R::Set(CollTy::Set | CollTy::OrdSet), "max") => "O(log n)",
-        (R::MultiSet, "insert") => "O(log n)",
+        (R::MultiSet, "insert" | "ge" | "gt" | "le" | "lt") => "O(log n)",
         (R::MultiSet, "remove_one") => "O(log n)",
         (R::MultiSet, "remove_all" | "count") => "O(log n + k)（k は消す個数・数える個数）",
         (R::MultiSet, "min") => "O(1)",
@@ -438,6 +452,40 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Vec | R::Other, "push") => d("a.push(x: T)", "末尾に足す"),
         (R::Vec | R::Other, "pop") => d("a.pop() -> T", "末尾を取り出す。空ならエラー"),
         (R::Vec | R::Other, "sort") => d("a.sort()", "その場で昇順に並べる"),
+        (R::Str, "count") => d(
+            "s.count(t: str | char) -> int",
+            "s の中に t が重ならずに現れる回数。t が空ならエラー",
+        ),
+        (R::Str | R::Other, "starts_with") => {
+            d("s.starts_with(t: str | char) -> bool", "s が t で始まるか")
+        }
+        (R::Str | R::Other, "ends_with") => {
+            d("s.ends_with(t: str | char) -> bool", "s が t で終わるか")
+        }
+        (R::Str | R::Other, "split") => d(
+            "s.split(t: str | char) -> [str]",
+            "s を t で区切った配列。続いた区切りの間は空文字列になる。t が空ならエラー",
+        ),
+        (R::Str | R::Other, "replace") => d(
+            "s.replace(a: str | char, b: str | char) -> str",
+            "s の中の a をすべて b に置き換えた新しい文字列。a が空ならエラー",
+        ),
+        (R::Str | R::Other, "upper") => d(
+            "s.upper() -> str",
+            "ASCII の英小文字を大文字にした新しい文字列",
+        ),
+        (R::Str | R::Other, "lower") => d(
+            "s.lower() -> str",
+            "ASCII の英大文字を小文字にした新しい文字列",
+        ),
+        (R::Str | R::Other, "join") => d(
+            "sep.join(a: [str]) -> str",
+            "a の要素を sep でつないだ文字列",
+        ),
+        (R::Char | R::Other, "is_digit") => d("c.is_digit() -> bool", "`0`〜`9` か"),
+        (R::Char | R::Other, "is_alpha") => d("c.is_alpha() -> bool", "ASCII の英字か"),
+        (R::Char | R::Other, "is_upper") => d("c.is_upper() -> bool", "ASCII の英大文字か"),
+        (R::Char | R::Other, "is_lower") => d("c.is_lower() -> bool", "ASCII の英小文字か"),
         (R::Str, "rev") => d("s.rev()", "文字列をその場で逆順にする（値を返さない）"),
         (R::Vec | R::Other, "rev") => d("a.rev()", "配列をその場で逆順にする（値を返さない）"),
         (R::Vec | R::Other, "dedup") => d("a.dedup()", "隣り合う同じ要素を 1 つにする"),
@@ -585,57 +633,8 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
     })
 }
 
-/// 型推論の呼び出し先の表に入るメソッドの名前（infer/builtins.rs の intern_method と同じ並び）。
-pub const METHOD_NAMES: &[&str] = &[
-    "push",
-    "pop",
-    "top",
-    "sort",
-    "rev",
-    "dedup",
-    "sort_by_key",
-    "map",
-    "push_front",
-    "push_back",
-    "pop_front",
-    "pop_back",
-    "insert",
-    "remove",
-    "remove_one",
-    "remove_all",
-    "ge",
-    "gt",
-    "le",
-    "lt",
-    "min",
-    "max",
-    "count",
-    "rank",
-    "kth",
-    "get",
-    "step",
-    "val",
-    "inv",
-    "set",
-    "prod",
-    "all_prod",
-    "apply",
-    "max_right",
-    "min_left",
-    "merge",
-    "same",
-    "leader",
-    "size",
-    "groups",
-    "add",
-    "sum",
-    "add_edge",
-    "scc",
-    "flow",
-    "add_clause",
-    "satisfiable",
-    "answer",
-];
+/// 型推論の呼び出し先の表に入るメソッドの名前。
+pub use kpc_sema::hir::METHOD_NAMES;
 
 /// メソッドの形でも呼べる組み込み関数（型推論 9.1）。
 const METHOD_FORM: &[Builtin] = &[
@@ -644,6 +643,7 @@ const METHOD_FORM: &[Builtin] = &[
     Builtin::Min,
     Builtin::Sum,
     Builtin::Sorted,
+    Builtin::Reversed,
     Builtin::All,
     Builtin::Any,
     Builtin::Enumerate,
@@ -675,7 +675,10 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
     );
     for b in METHOD_FORM {
         let ok = match t {
-            Ty::Str => matches!(b, Builtin::Len | Builtin::Sorted | Builtin::Rle),
+            Ty::Str => matches!(
+                b,
+                Builtin::Len | Builtin::Sorted | Builtin::Reversed | Builtin::Rle
+            ),
             Ty::Range => matches!(b, Builtin::Len | Builtin::Sum),
             _ => coll,
         };
@@ -735,60 +738,55 @@ mod tests {
         assert_eq!(method(None, "push").unwrap().cost, "");
     }
 
+    /// 補完に出るメソッドには、受け手のどの型でも計算量がある。
+    #[test]
+    fn every_method_shows_a_cost() {
+        use CollTy as C;
+        let int = || Ty::Int;
+        let mut tys = vec![
+            Ty::Vec(Box::new(Ty::Int)),
+            Ty::Str,
+            Ty::Char,
+            Ty::Range,
+            Ty::Mint(998244353),
+        ];
+        for c in [
+            C::Deque,
+            C::Set,
+            C::OrdSet,
+            C::HashSet,
+            C::MultiSet,
+            C::MinHeap,
+            C::MaxHeap,
+        ] {
+            tys.push(Ty::Coll(c, vec![int()]));
+        }
+        for c in [C::Map, C::HashMap] {
+            tys.push(Ty::Coll(c, vec![int(), int()]));
+        }
+        use OpaqueTy as O;
+        for o in [
+            O::Dsu,
+            O::Fenwick,
+            O::SccGraph,
+            O::MfGraph,
+            O::McfGraph,
+            O::TwoSat,
+        ] {
+            tys.push(Ty::Opaque(o));
+        }
+        for t in &tys {
+            let ms = methods_for(t);
+            assert!(!ms.is_empty(), "{t}");
+            for (n, doc) in ms {
+                assert!(!doc.cost.is_empty(), "{t} の {n} に計算量が無い");
+            }
+        }
+    }
+
     #[test]
     fn every_builtin_method_has_doc() {
-        const NAMES: &[&str] = &[
-            "push",
-            "pop",
-            "top",
-            "sort",
-            "rev",
-            "dedup",
-            "sort_by_key",
-            "map",
-            "push_front",
-            "push_back",
-            "pop_front",
-            "pop_back",
-            "insert",
-            "remove",
-            "remove_one",
-            "remove_all",
-            "ge",
-            "gt",
-            "le",
-            "lt",
-            "min",
-            "max",
-            "count",
-            "rank",
-            "kth",
-            "get",
-            "step",
-            "val",
-            "inv",
-            "set",
-            "prod",
-            "all_prod",
-            "apply",
-            "max_right",
-            "min_left",
-            "merge",
-            "same",
-            "leader",
-            "size",
-            "groups",
-            "add",
-            "sum",
-            "add_edge",
-            "scc",
-            "flow",
-            "add_clause",
-            "satisfiable",
-            "answer",
-        ];
-        assert_eq!(NAMES, METHOD_NAMES);
-        for n in NAMES {
+        for n in METHOD_NAMES {
             assert!(method(None, n).is_some(), "{n} の説明が無い");
         }
         let fw = Ty::Opaque(OpaqueTy::Fenwick);
@@ -805,7 +803,9 @@ mod tests {
         );
         assert_eq!(method(Some(&Ty::Str), "rev").unwrap().sig, "s.rev()");
         let names: Vec<&str> = methods_for(&Ty::Str).iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["rev", "len", "sorted", "rle"]);
+        for n in ["rev", "split", "join", "len", "sorted", "reversed", "rle"] {
+            assert!(names.contains(&n), "{n}: {names:?}");
+        }
         assert!(
             method(Some(&Ty::Range), "rev")
                 .unwrap()

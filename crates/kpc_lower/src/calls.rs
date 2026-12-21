@@ -202,6 +202,10 @@ impl Builder<'_> {
                     None,
                 )
             }
+            Builtin::Reversed => {
+                self.use_rt(RuntimeId::Builtin);
+                call("kp_reversed", vec![self.cty(&atys[0])], vs, None)
+            }
             Builtin::All | Builtin::Any => {
                 self.use_rt(RuntimeId::Builtin);
                 let f = if b == Builtin::All {
@@ -660,6 +664,39 @@ impl Builder<'_> {
             }
             (Ty::Vec(_) | Ty::Str, "rev") => {
                 unit_stmt(pre, CExpr::call("std::reverse", begin_end(&r)))
+            }
+            (Ty::Char, "is_digit" | "is_alpha" | "is_upper" | "is_lower") => {
+                self.use_rt(RuntimeId::Text);
+                value(
+                    pre,
+                    helper(&format!("kp_char_{name}"), vec![], vec![r], None),
+                )
+            }
+            (Ty::Str, "count" | "starts_with" | "ends_with" | "split" | "replace") => {
+                // char の引数は 1 文字の文字列にそろえる
+                for (v, a) in vs.iter_mut().zip(args) {
+                    if self.ty_of(cx, &a.value) == Ty::Char {
+                        *v = CExpr::Construct {
+                            ty: self.cty(&Ty::Str),
+                            args: vec![
+                                CExpr::Raw("(std::size_t)1".into()),
+                                std::mem::replace(v, CExpr::Raw(String::new())),
+                            ],
+                        };
+                    }
+                }
+                if matches!(name, "starts_with" | "ends_with") {
+                    value(pre, mcall(r, name, vs))
+                } else {
+                    self.use_rt(RuntimeId::Text);
+                    vs.insert(0, r);
+                    value(pre, helper(&format!("kp_str_{name}"), vec![], vs, pos))
+                }
+            }
+            (Ty::Str, "upper" | "lower" | "join") => {
+                self.use_rt(RuntimeId::Text);
+                vs.insert(0, r);
+                value(pre, helper(&format!("kp_str_{name}"), vec![], vs, None))
             }
             (Ty::Vec(el), "dedup") => {
                 // 構造体を含む要素は生成した等しさで比べる（4.3）。

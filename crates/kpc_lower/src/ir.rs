@@ -225,6 +225,8 @@ const PURE_HELPERS: &[&str] = &[
     "kp_gcd_",
     "kp_lcm_",
     "kp_popcount_",
+    "kp_abs_",
+    "kp_char_is_",
     "kp_isqrt_",
     "kp_map_cref",
     "kp_i128",
@@ -364,6 +366,7 @@ pub enum RuntimeId {
     Idx,
     Coll,
     Builtin,
+    Text,
     Rng,
     Hash,
     Memo,
@@ -379,7 +382,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 24] = [
+    pub const ALL: [RuntimeId; 25] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -392,6 +395,7 @@ impl RuntimeId {
         RuntimeId::Idx,
         RuntimeId::Coll,
         RuntimeId::Builtin,
+        RuntimeId::Text,
         RuntimeId::Rng,
         RuntimeId::Hash,
         RuntimeId::Memo,
@@ -422,6 +426,7 @@ impl RuntimeId {
             Idx => (&[Range], &[Fail]),
             Coll => (&[Core], &[Fail]),
             Builtin => (&[Coll], &[Fail]),
+            Text => (&[Core], &[Fail]),
             Rng => (&[Core], &[Fail]),
             Hash => (&[Core], &[]),
             Memo => (&[Core], &[Fail]),
