@@ -324,6 +324,27 @@ impl Builder<'_> {
                     let a = self.acl_ints(cx, vs, &[true], &mut pre, pos);
                     unit_stmt(pre, mcall(r, "set", a))
                 }
+                "prod" if vs.len() == 1 => {
+                    // `prod(l..r)`：範囲の値を受けて両端を取り出す
+                    self.use_rt(RuntimeId::Range);
+                    let t = self.fresh(cx, "r");
+                    pre.push(CStmt::Decl {
+                        ty: CType::Range,
+                        name: t.clone(),
+                        init: Some(CExpr::Call {
+                            f: "kp_range_contig".into(),
+                            targs: vec![],
+                            args: vs,
+                            pos: Some(pos),
+                        }),
+                        konst: true,
+                    });
+                    let ends = ["kp_range_lo", "kp_range_hi"]
+                        .map(|f| CExpr::call(f, vec![CExpr::var(&t)]))
+                        .to_vec();
+                    let a = self.acl_ints(cx, ends, &[true, true], &mut pre, pos);
+                    value(pre, mcall(r, name, a))
+                }
                 "get" | "prod" | "all_prod" => {
                     let a = self.acl_ints(cx, vs, &[true, true], &mut pre, pos);
                     value(pre, mcall(r, name, a))

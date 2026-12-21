@@ -96,9 +96,10 @@ i: int
 [19:11-19:15]
 ```kp
 seg.prod(l: int, r: int) -> S
+seg.prod(r: range) -> S
 ```
 
-[l, r) の積
+[l, r) の積。`seg.prod(l..r)`・`seg.prod(l..=r)` とも書ける（歩幅が 1 でない範囲はエラー）
 
 計算量：O(log n)
 

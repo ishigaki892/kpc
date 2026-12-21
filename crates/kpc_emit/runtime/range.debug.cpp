@@ -22,3 +22,9 @@ inline i64 kp_range_sum_c(const kp_range& r, kp_span sp) {
     }
     return (i64)(s / 2);
 }
+inline kp_range kp_range_contig_c(const kp_range& r, kp_span sp) {
+    if (r.step != 1) {
+        kp_fail(sp, "歩幅が 1 でない範囲は区間として渡せません");
+    }
+    return r;
+}

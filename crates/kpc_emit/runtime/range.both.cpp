@@ -59,3 +59,13 @@ inline i64 kp_range_sum(const kp_range& r) {
     i128 last = (i128)r.first + (r.count - 1) * r.step;
     return (i64)(((i128)r.first + last) * r.count / 2);
 }
+// 連続する範囲（歩幅 1）の両端。セグ木の prod(l..r) に使う。
+inline kp_range kp_range_contig(const kp_range& r) {
+    return r;
+}
+inline i64 kp_range_lo(const kp_range& r) {
+    return r.first;
+}
+inline i64 kp_range_hi(const kp_range& r) {
+    return (i64)((i128)r.first + r.count);
+}

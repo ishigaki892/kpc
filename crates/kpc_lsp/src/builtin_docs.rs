@@ -704,7 +704,10 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Mint | R::Other, "inv") => d("x.inv() -> 同じ型", "逆元"),
         (R::Seg | R::Other, "set") => d("seg.set(p: int, x: S)", "p 番目を x にする"),
         (R::Seg, "get") => d("seg.get(p: int) -> S", "p 番目の要素"),
-        (R::Seg | R::Other, "prod") => d("seg.prod(l: int, r: int) -> S", "[l, r) の積"),
+        (R::Seg | R::Other, "prod") => d(
+            "seg.prod(l: int, r: int) -> S\nseg.prod(r: range) -> S",
+            "[l, r) の積。`seg.prod(l..r)`・`seg.prod(l..=r)` とも書ける（歩幅が 1 でない範囲はエラー）",
+        ),
         (R::Seg | R::Other, "all_prod") => d("seg.all_prod() -> S", "全体の積"),
         (R::Seg | R::Other, "apply") => d(
             "seg.apply(p: int, f: F)\nseg.apply(l: int, r: int, f: F)",

@@ -270,12 +270,13 @@ fn helps_fit_the_case() {
         "R0016",
         "列挙子は `Dir::U` のように値として書く",
     );
-    // 範囲を 1 つ渡した位置のメソッド
-    help(
-        "a = [1, 2, 3]\nseg = segtree(a, op = |x, y| x + y, e = 0)\nprint(seg.prod(0..2))",
-        "T0007",
-        "範囲は `prod(l, r)` のように l と r の 2 つの引数で書く（l 以上 r 未満）",
-    );
+    // 範囲を 1 つ渡した位置のメソッド（セグ木の prod だけは範囲も受ける）
+    let seg = "a = [1, 2, 3]\nseg = segtree(a, op = |x, y| x + y, e = 0)\n";
+    ok(&format!(
+        "{seg}x: int = seg.prod(0..2)\nr = 0..=1\nprint(x, seg.prod(r))"
+    ));
+    err(&format!("{seg}print(seg.prod(2))"), &["T0007@3:7"]);
+    err(&format!("{seg}print(seg.prod(\"a\"))"), &["T0001@3:16"]);
     help("f = fenwick(3)\nprint(f.sum(0..2))", "T0007", "`sum(l, r)`");
     help(
         "a = [1, 2, 3]\nseg = lazy_segtree(a, op = |x, y| x + y, e = 0, mapping = |f, x| f + x, composition = |f, g| f + g, id = 0)\nseg.apply(0..2, 1)",

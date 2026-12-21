@@ -1782,6 +1782,13 @@ impl Infer<'_> {
                         self.set_out(out, Shape::Unit, span);
                         Done(true)
                     }
+                    // `prod(l..r)` は `prod(l, r)` と同じ（歩幅が 1 かは実行時に確かめる）
+                    "prod" if n == 1 && self.num_of(args[0].var).is_none() => {
+                        let r = self.known(Shape::Range);
+                        self.flow(args[0].var, r, Some(self.here(args[0].node)), args[0].span);
+                        self.elem_out(s, out, span);
+                        Done(false)
+                    }
                     "get" | "prod" | "all_prod" => {
                         let want = match name {
                             "get" => 1,

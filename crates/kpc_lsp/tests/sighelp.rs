@@ -85,7 +85,10 @@ fn methods_structs_builtins() {
     assert_eq!(sigs("a = [1]\na.push($0)\n"), ["a.push(x: T) @0"]);
     assert_eq!(
         sigs("seg = segtree([1], op = |a, b| a + b, e = 0)\nprint(seg.prod(0, $0))\n"),
-        ["seg.prod(l: int, r: int) -> S @1"]
+        [
+            "seg.prod(l: int, r: int) -> S @1",
+            "seg.prod(r: range) -> S @1"
+        ]
     );
     // 型の変換
     assert_eq!(

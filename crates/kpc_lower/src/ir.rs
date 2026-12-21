@@ -219,6 +219,8 @@ const PURE_HELPERS: &[&str] = &[
     "kp_range_step",
     "kp_range_contains",
     "kp_range_len",
+    "kp_range_lo",
+    "kp_range_hi",
     "kp_range_at",
     "kp_range_sum",
     "kp_is_inf_",
