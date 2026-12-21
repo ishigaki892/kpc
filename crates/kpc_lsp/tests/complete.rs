@@ -89,8 +89,8 @@ fn members() {
         v.contains(&"ge".to_string()) && v.contains(&"insert".to_string()),
         "{v:?}"
     );
-    // 数には組み込みのメソッドが無い
-    assert!(labels("n = 1\nprint(n.$0)\n").is_empty());
+    // 数のメソッド
+    assert_eq!(labels("n = 1\nprint(n.$0)\n"), ["max", "min"]);
 }
 
 #[test]

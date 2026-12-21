@@ -553,7 +553,11 @@ fn edit_log_cap_drops_old_versions() {
     for i in 0..1001u32 {
         c.change(3 + i as i32, edit(2, 5 + i, 2, 5 + i, "1"));
     }
-    let d = c.diags();
+    // 混んでいると送り終わる前に待ち時間が切れ、途中の版の診断が先に届くことがある
+    let mut d = c.diags();
+    while d["version"].as_i64().unwrap() < 1003 {
+        d = c.diags();
+    }
     assert_eq!(d["version"], 1003);
     // 編集が上限を超えたので古い版は捨てた：x の上でも答えない
     assert_eq!(c.request("textDocument/hover", at(1, 6)), Value::Null);

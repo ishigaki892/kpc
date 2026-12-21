@@ -365,3 +365,13 @@ fn array_functions() {
         &["S0014@4:11"],
     );
 }
+
+#[test]
+fn number_max_min_methods() {
+    ok("x = 3\ny: int = x.max(5)\nz: float = x.min(1.5)\nw: i128 = i128(2).max(x)\nprint(y, z, w)");
+    err("x = 3\nprint(x.max())", &["T0007@2:7"]);
+    err("x = 3\nprint(x.max(1, 2))", &["T0007@2:7"]);
+    err("x = 3\nprint(x.max(\"a\"))", &["T0001@2:13"]);
+    err("mod 7\nx = mint(3)\nprint(x.max(2))", &["S0007@3:7"]);
+    err("x = 3\nprint(x.abs())", &["T0009@2:9"]);
+}

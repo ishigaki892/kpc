@@ -385,6 +385,8 @@ enum Recv {
     Opaque(OpaqueTy),
     Str,
     Char,
+    /// `int`・`i128`・`float`・`f80`
+    Num,
     Other,
 }
 
@@ -402,6 +404,7 @@ fn recv_of(t: &Ty) -> Recv {
         Ty::Range => Recv::Range,
         Ty::Str => Recv::Str,
         Ty::Char => Recv::Char,
+        Ty::Int | Ty::I128 | Ty::Float | Ty::F80 => Recv::Num,
         Ty::Mint(_) | Ty::Dmint(_) => Recv::Mint,
         Ty::Acl(_) => Recv::Seg,
         Ty::Opaque(o) => Recv::Opaque(*o),
@@ -426,6 +429,7 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::Vec, "push" | "pop")
         | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
         (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
+        (R::Num, "max" | "min") => "O(1)",
         (R::Vec, "insert" | "remove_at" | "count") => "O(n)",
         (R::Vec, "extend") => "O(足す要素の数)（償却）",
         (R::Vec, "rev" | "dedup" | "map") | (R::Str, "rev" | "upper" | "lower") => "O(n)",
@@ -478,6 +482,14 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
     Some(match (r, name) {
         (R::Vec | R::Other, "push") => d("a.push(x: T)", "末尾に足す"),
         (R::Vec | R::Other, "pop") => d("a.pop() -> T", "末尾を取り出す。空ならエラー"),
+        (R::Num, "max") => d(
+            "x.max(y: J) -> J",
+            "x と y の大きい方（`max(x, y)` と同じ）。型が違えば暗黙の型変換でそろえる",
+        ),
+        (R::Num, "min") => d(
+            "x.min(y: J) -> J",
+            "x と y の小さい方（`min(x, y)` と同じ）。型が違えば暗黙の型変換でそろえる",
+        ),
         (R::Vec, "insert") => d(
             "a.insert(i: int, x: T)",
             "x が a[i] になるように入れ、後ろを 1 つずらす（0 <= i <= len(a)）",
@@ -731,12 +743,16 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
             {
                 false
             }
+            Ty::Int | Ty::I128 | Ty::Float | Ty::F80 => {
+                matches!(b, Builtin::Max | Builtin::Min)
+            }
             Ty::Range => matches!(b, Builtin::Len | Builtin::Sum),
             _ => coll,
         };
         let name = b.name();
         if ok && !out.iter().any(|(m, _)| *m == name) {
-            out.push((name, builtin(*b)));
+            let doc = method(Some(t), name).unwrap_or_else(|| builtin(*b));
+            out.push((name, doc));
         }
     }
     out
@@ -801,6 +817,8 @@ mod tests {
             Ty::Char,
             Ty::Range,
             Ty::Mint(998244353),
+            Ty::Int,
+            Ty::F80,
         ];
         for c in [
             C::Deque,

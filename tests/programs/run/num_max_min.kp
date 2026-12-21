@@ -1,0 +1,15 @@
+read n: int, a: [int; n]
+best = 0
+for x in a {
+    best = best.max(x)
+}
+print(best, a[0].min(a[1]), 1.max(2), (3 - 5).min(0))
+f = 1.5
+print(f.max(2), a[0].max(f), 2.min(f))
+b = i128(10) ** 20
+print(b.max(n), n.min(b))
+g: f80 = 2.5
+print(g.min(1))
+print(a.max(), a.min(), max(a[0], a[1], 7), n.max(3).min(4))
+fn clamp(x, lo, hi) { return x.max(lo).min(hi) }
+print(clamp(15, 0, 10), clamp(0.5, 1, 2))

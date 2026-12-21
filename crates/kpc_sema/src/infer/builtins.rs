@@ -1089,6 +1089,30 @@ impl Infer<'_> {
         if !self.has_shape(recv) {
             return false;
         }
+        // 数値の `x.max(y)`・`x.min(y)` は `max(x, y)`・`min(x, y)` と同じ（9.1）。どの数値でも
+        // 同じ規則なので、下限だけの受け手でも待たない。
+        if self.num_of(recv).is_some()
+            && let Some(b @ (Builtin::Max | Builtin::Min)) =
+                method_form(self.interner.resolve(name))
+        {
+            if !self.method_arity(b.name(), args.len(), 1, 1, span) {
+                self.set_error(out);
+                return true;
+            }
+            for a in [
+                ArgV {
+                    var: recv,
+                    node: recv_node,
+                    span: self.span(recv_node),
+                    name: None,
+                },
+                args[0],
+            ] {
+                self.flow(a.var, out, Some(self.here(a.node)), a.span);
+            }
+            self.callees.insert(self.here(node), CallTarget::Builtin(b));
+            return true;
+        }
         // 数値の下限だけの受け手は、後で modint に広がるかもしれないので待つ
         // （解き終わっても下限のままなら、確定のときに T0009。finish.rs）。
         if let State::Open(l) = self.state(recv)
