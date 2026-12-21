@@ -38,6 +38,7 @@ pub mod codes {
     pub const MEMO_KEY: Code = Code::new(Stage::S, 16);
     pub const GEN_TOUCHES_TOP: Code = Code::new(Stage::S, 17);
     pub const FLOAT_RANGE: Code = Code::new(Stage::S, 18);
+    pub const UNUSED_VALUE: Code = Code::new(Stage::S, 1001);
 }
 
 pub fn check(hir: &Hir, typed: &TypedHir, interner: &Interner, sink: &mut DiagnosticSink) {
@@ -197,6 +198,54 @@ impl Checker<'_> {
         }
     }
 
+    /// 値を返すだけの組み込みを、値を使わない式文で呼んだ（S1001）。ブロックの最後の式は
+    /// `tail` なのでここには来ない。
+    fn unused_value(&mut self, e: &HirExpr) {
+        use Builtin as B;
+        let mut call = e;
+        while let HirExprKind::Paren(x) = &call.kind {
+            call = x;
+        }
+        let name = match self.typed.callees.get(&(self.inst, call.id)) {
+            // 書き換え・出力・乱数の状態を進めるものは、値を捨ててもよい
+            Some(CallTarget::Builtin(
+                B::Print
+                | B::Dbg
+                | B::Chmin
+                | B::Chmax
+                | B::Shuffle
+                | B::NextPermutation
+                | B::Rand
+                | B::RandChoice,
+            )) => return,
+            Some(CallTarget::Builtin(b)) => b.name(),
+            Some(CallTarget::Method {
+                name,
+                mutates: false,
+            }) => name,
+            _ => return,
+        };
+        if matches!(self.ty(call.id), Ty::Unit | Ty::Never | Ty::Error) {
+            return;
+        }
+        let help = match name {
+            "sorted" => "その場で並べ替えるなら `a.sort()`、写しが要るなら `b = sorted(a)`",
+            "reversed" => "その場で逆順にするなら `a.rev()`、写しが要るなら `b = reversed(a)`",
+            "yesno" => "出力するなら `print(yesno(...))`",
+            "replace" | "upper" | "lower" => {
+                "元の文字列は変わらない。書き換えるなら `s = s.upper()` のように代入する"
+            }
+            _ => "値を変数に入れるか使う。要らなければこの文を消す",
+        };
+        let d = Diagnostic::new(
+            codes::UNUSED_VALUE,
+            self.span(e.id),
+            format!("`{name}` は値を返すだけなのに、その値を使っていない"),
+        )
+        .help(help);
+        self.push(d);
+    }
+
     fn stmt(&mut self, s: &HirStmt) {
         match &s.kind {
             HirStmtKind::Assign { lhs, rhs, .. } => {
@@ -230,7 +279,10 @@ impl Checker<'_> {
                     self.read_ty(&it.ty);
                 }
             }
-            HirStmtKind::Expr(e) => self.expr(e),
+            HirStmtKind::Expr(e) => {
+                self.expr(e);
+                self.unused_value(e);
+            }
             HirStmtKind::Testcases(t) => {
                 if let Some(c) = &self.hir.testcases[t.index()].count {
                     self.expr(c);

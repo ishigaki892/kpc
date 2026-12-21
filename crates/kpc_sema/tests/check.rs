@@ -423,3 +423,25 @@ fn enumeration_loops() {
     // 同名の宣言で隠せる
     ok("fn product(a: [int]) -> int { return a[0] }\nprint(product([1, 2]))");
 }
+
+#[test]
+fn s1001_unused_value() {
+    err("a = [2, 1]\nsorted(a)\nprint(a)", &["S1001@2:1"]);
+    err("yesno(true)", &["S1001@1:1"]);
+    err("a = [2, 1]\n(a.sum())\nlen(a)", &["S1001@2:1", "S1001@3:1"]);
+    err(
+        "s = \"ab\"\ns.upper()\nmax(1, 2)\nfind([1], |x| x == 1)",
+        &["S1001@2:1", "S1001@3:1", "S1001@4:1"],
+    );
+    // ブロックの中でも、`;` を付けた最後の式でも出す。インスタンスごとには重ねない
+    err(
+        "fn f(a) { reversed(a); print(1) }\nf([1])\nf([true])",
+        &["S1001@1:11"],
+    );
+    err("if true { len([1]); }", &["S1001@1:11"]);
+    // ブロックの最後の式、書き換えるもの、出力、乱数、利用者の関数は対象外
+    ok("fn f(a: [int]) -> int { len(a) }\nf([1])\nif true { len([1]) }");
+    ok(
+        "a = [1, 2]\na.pop()\nshuffle(a)\nnext_permutation(a)\nchmin(a[0], 1)\nrand(1, 2)\nprint(a)\nh = minheap[1]\nh.pop()\nd = dsu(2)\nd.merge(0, 1)",
+    );
+}

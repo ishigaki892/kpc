@@ -599,7 +599,9 @@ fn visible_item(views: &Views, snap: &Snapshot, ins: &Inserted, v: &Visible) -> 
         VisibleKind::Fn(f) => {
             let d = hir.and_then(|h| sym(h.func(f).sym));
             let call = hir.map(|h| fn_has_args(h, f));
-            Item::new(&v.name, K::FUNCTION, v.group).detail(d).call(call)
+            Item::new(&v.name, K::FUNCTION, v.group)
+                .detail(d)
+                .call(call)
         }
         VisibleKind::Struct(_) => {
             Item::new(&v.name, K::STRUCT, v.group).detail(Some(format!("struct {}", v.name)))
