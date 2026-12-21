@@ -168,6 +168,14 @@ impl<'a> Parser<'a> {
 
     fn let_stmt(&mut self) -> StmtKind {
         self.bump(); // let
+        let many = match self.peek() {
+            TokenKind::Punct(Punct::LParen) | TokenKind::Underscore => true,
+            TokenKind::Ident(_) => self.peek_n(1) == TokenKind::Punct(Punct::Comma),
+            _ => false,
+        };
+        if many {
+            return self.let_many();
+        }
         let name = self.expect_ident("変数名");
         let ty = if self.is(Punct::Colon) {
             self.bump_op();
@@ -183,6 +191,82 @@ impl<'a> Parser<'a> {
             self.error_expr_here()
         };
         StmtKind::Let { name, ty, value }
+    }
+
+    /// `let (a, b) = v`・`let a, b = 1, 2`（`let` は読んだ後）。
+    fn let_many(&mut self) -> StmtKind {
+        let mut exprs = vec![self.expr()];
+        while self.is(Punct::Comma) {
+            self.bump_op();
+            exprs.push(self.expr());
+        }
+        if self.is(Punct::Colon) {
+            let at = self.bump_op().span;
+            let ty = self.ty();
+            let d = self
+                .diag(
+                    34,
+                    at.to(self.spans[ty.id.index()]),
+                    "`let` のタプルの左辺に型注釈は付けられない",
+                )
+                .help("型を書くなら 1 つずつ `let a: int = ...` と書く");
+            self.error(d);
+        }
+        let rhs = if self.is(Punct::Eq) {
+            self.bump_op();
+            self.assign_rhs(&exprs)
+        } else {
+            self.unexpected("`=`");
+            vec![self.error_expr_here()]
+        };
+        let lhs: Vec<Place> = exprs
+            .into_iter()
+            .map(|e| self.expr_to_place(e, false))
+            .collect();
+        for p in &lhs {
+            self.let_place(p);
+        }
+        StmtKind::LetMany { lhs, rhs }
+    }
+
+    /// `let` の左辺は新しい変数の名前と `_`、それらのタプルだけ（P0034）。
+    fn let_place(&mut self, p: &Place) {
+        match &p.kind {
+            PlaceKind::Name(_) | PlaceKind::Wild | PlaceKind::Error => {}
+            PlaceKind::Tuple(ps) => ps.iter().for_each(|q| self.let_place(q)),
+            PlaceKind::Index { .. } | PlaceKind::Field { .. } | PlaceKind::TupleIndex { .. } => {
+                let d = self
+                    .diag(
+                        34,
+                        self.spans[p.id.index()],
+                        "`let` の左辺には新しい変数の名前だけを書く",
+                    )
+                    .help("要素やフィールドに代入するなら `let` を外す");
+                self.error(d);
+            }
+        }
+    }
+
+    /// `=` の後の右辺。左辺の数と合わなければ P0028（7.7）。
+    fn assign_rhs(&mut self, lhs: &[Expr]) -> Vec<Expr> {
+        let mut rhs = vec![self.expr()];
+        while self.is(Punct::Comma) {
+            self.bump_op();
+            rhs.push(self.expr());
+        }
+        let (n, m) = (lhs.len(), rhs.len());
+        if m >= 2 && n != m {
+            let sp = rhs[0].id;
+            let span = self.spans[sp.index()].to(self.spans[rhs[m - 1].id.index()]);
+            let d = if n == 1 {
+                self.diag(28, span, "左辺が 1 つで右辺が複数ある")
+                    .help("タプルを入れるなら右辺を括弧で囲む（`x = (1, 2)`）")
+            } else {
+                self.diag(28, span, format!("左辺が {n} つで右辺が {m} つある"))
+            };
+            self.error(d);
+        }
+        rhs
     }
 
     pub(super) fn expect_ident(&mut self, what: &str) -> Ident {
@@ -278,23 +362,7 @@ impl<'a> Parser<'a> {
         let k = self.peek();
         if k == TokenKind::Punct(Punct::Eq) {
             self.bump_op();
-            let mut rhs = vec![self.expr()];
-            while self.is(Punct::Comma) {
-                self.bump_op();
-                rhs.push(self.expr());
-            }
-            let (n, m) = (exprs.len(), rhs.len());
-            if m >= 2 && n != m {
-                let sp = rhs[0].id;
-                let span = self.spans[sp.index()].to(self.spans[rhs[m - 1].id.index()]);
-                let d = if n == 1 {
-                    self.diag(28, span, "左辺が 1 つで右辺が複数ある")
-                        .help("タプルを入れるなら右辺を括弧で囲む（`x = (1, 2)`）")
-                } else {
-                    self.diag(28, span, format!("左辺が {n} つで右辺が {m} つある"))
-                };
-                self.error(d);
-            }
+            let rhs = self.assign_rhs(&exprs);
             let lhs = exprs
                 .into_iter()
                 .map(|e| self.expr_to_place(e, false))

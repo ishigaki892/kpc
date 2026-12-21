@@ -1711,6 +1711,11 @@ impl<'a> Resolver<'a> {
                     rhs: vec![rhs],
                 }
             }
+            ast::StmtKind::LetMany { lhs, rhs } => {
+                let rhs: Vec<HirExpr> = rhs.iter().map(|e| self.expr(e, true)).collect();
+                let lhs: Vec<HirPlace> = lhs.iter().map(|p| self.let_place(p)).collect();
+                HirStmtKind::Assign { lhs, ty: None, rhs }
+            }
             ast::StmtKind::Assign { lhs, rhs } => {
                 // 右辺が先（未決事項 29。名前の判定も右辺を読んでから）。
                 let rhs: Vec<HirExpr> = rhs.iter().map(|e| self.expr(e, true)).collect();
@@ -1931,6 +1936,25 @@ impl<'a> Resolver<'a> {
         // 4. 新しく宣言する。
         let s = self.declare_var(name.sym, sp);
         Self::name_place(name.id, s, true)
+    }
+
+    /// `let` の左辺：名前はどれも新しく宣言する。
+    fn let_place(&mut self, p: &'a ast::Place) -> HirPlace {
+        match &p.kind {
+            ast::PlaceKind::Name(n) => {
+                let sym = self.declare_var(n.sym, self.span(n.id));
+                Self::name_place(n.id, sym, true)
+            }
+            ast::PlaceKind::Tuple(ps) => HirPlace {
+                id: p.id,
+                kind: HirPlaceKind::Tuple(ps.iter().map(|q| self.let_place(q)).collect()),
+            },
+            ast::PlaceKind::Wild => HirPlace {
+                id: p.id,
+                kind: HirPlaceKind::Wild,
+            },
+            _ => unreachable!("構文解析が P0034 で弾く"),
+        }
     }
 
     fn assign_place(&mut self, p: &'a ast::Place) -> HirPlace {

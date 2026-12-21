@@ -795,14 +795,7 @@ impl<'a> Builder<'a> {
     }
 
     /// 分割代入 `(i, j) = e`（6.4 の 3）：1 つの一時変数に受けて要素ごとに代入する。
-    fn unpack(
-        &mut self,
-        cx: &mut FnCx,
-        ps: &[HirPlace],
-        ty: &Ty,
-        v: CExpr,
-        out: &mut Vec<CStmt>,
-    ) {
+    fn unpack(&mut self, cx: &mut FnCx, ps: &[HirPlace], ty: &Ty, v: CExpr, out: &mut Vec<CStmt>) {
         let Ty::Tuple(ts) = ty else {
             panic!("変換器のバグ: タプルでない分割代入 {ty}")
         };

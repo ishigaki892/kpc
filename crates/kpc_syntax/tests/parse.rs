@@ -291,6 +291,15 @@ fn literals_and_calls_11_4() {
 fn statements_and_items() {
     ok("let x = 1", &["(let x 1)"]);
     ok("let x: int = 1", &["(let x :ty int 1)"]);
+    ok("let (a, _) = f()", &["(let-many ((tuple-place a _)) ((call f)))"]);
+    ok(
+        "let a, (b, c) = 1, (2, 3)",
+        &["(let-many (a (tuple-place b c)) (1 (tuple 2 3)))"],
+    );
+    ok("let _ = 1", &["(let-many (_) (1))"]);
+    err("let (a, b[0]) = v", &["P0034@1:9"]);
+    err("let (a, b): (int, int) = v", &["P0034@1:11"]);
+    err("let a, b = 1, 2, 3", &["P0028@1:12"]);
     ok("a: [int] = []", &["(annot-assign a (vec int) (array))"]);
     ok(
         "fn f(mut a, ref b: [int], c = 1) -> int { a }",

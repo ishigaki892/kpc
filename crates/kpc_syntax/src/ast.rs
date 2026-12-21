@@ -206,6 +206,12 @@ pub enum StmtKind {
         ty: Option<TypeExpr>,
         value: Expr,
     },
+    /// `let (a, b) = v`、`let a, b = 1, 2`。左辺は名前・`_`・それらのタプルだけで、数の扱いは
+    /// `Assign` と同じ（7.7）。
+    LetMany {
+        lhs: Vec<Place>,
+        rhs: Vec<Expr>,
+    },
     /// 7.7 の表のどの形かは数で分かる。
     Assign {
         lhs: Vec<Place>,

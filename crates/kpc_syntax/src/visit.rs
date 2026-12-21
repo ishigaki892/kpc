@@ -157,7 +157,7 @@ pub fn walk_stmt_kind<V: Visitor>(v: &mut V, kind: &StmtKind) {
             }
             v.visit_expr(value);
         }
-        StmtKind::Assign { lhs, rhs } => {
+        StmtKind::Assign { lhs, rhs } | StmtKind::LetMany { lhs, rhs } => {
             for p in lhs {
                 v.visit_place(p);
             }

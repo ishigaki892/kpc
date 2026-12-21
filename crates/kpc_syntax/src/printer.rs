@@ -272,7 +272,10 @@ impl Printer<'_> {
                 self.w(" = ");
                 self.expr(value);
             }
-            StmtKind::Assign { lhs, rhs } => {
+            StmtKind::Assign { lhs, rhs } | StmtKind::LetMany { lhs, rhs } => {
+                if matches!(s.kind, StmtKind::LetMany { .. }) {
+                    self.w("let ");
+                }
                 self.sep_list(lhs, ", ", |p, x| p.place(x));
                 self.w(" = ");
                 self.sep_list(rhs, ", ", |p, x| p.expr(x));

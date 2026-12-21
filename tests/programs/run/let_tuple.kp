@@ -1,0 +1,40 @@
+fn f() { return ([1, 2], "a") }
+t = 3
+s = 'x'
+if true {
+    let (t, s) = f()
+    print(t, s)
+}
+print(t, s)
+let (t, s) = f()          // 型の違う値で作り直す
+t.push(9)
+print(t, s)
+let a, b = 1, 2
+let a, b = b, a
+print(a, b)
+let (x, (y, _)), z = (1, (2.5, 3)), "z"
+print(x, y, z)
+total = 0
+for i in 0..3 {
+    let (total, k) = (i * 10, i)
+    total += k
+    print(total)
+}
+print(total)
+fn g(n) {
+    let (n, m) = (str(n), n + 1)
+    fn h() { return m }
+    return n + "!" + str(h())
+}
+print(g(5))
+c = 0
+fn no_touch() {
+    let (c, d) = (5, 6)
+    c += d
+    return c
+}
+print(no_touch(), c)
+testcases(2) {
+    let (c, d) = (c + 1, c)
+    print(c, d)
+}
