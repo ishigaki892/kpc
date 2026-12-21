@@ -18,7 +18,7 @@ fn cursor(src: &str) -> (String, lt::Position) {
 fn items(src: &str) -> Vec<String> {
     let (text, pos) = cursor(src);
     let snap = analyze(text.as_bytes(), 1, Encoding::Utf16);
-    match complete::complete(&Views::current(&snap), pos) {
+    match complete::complete(&Views::current(&snap), pos, false) {
         None => Vec::new(),
         Some(lt::CompletionResponse::List(l)) => l
             .items
@@ -116,4 +116,45 @@ fn fixed_contexts() {
     // 構造体リテラルの `:` の後は式の位置
     let e = labels("struct P { x: int }\nv = 1\np = P { x: $0 }\n");
     assert!(e.contains(&"v".to_string()), "{e:?}");
+}
+
+/// 候補 `label` を選んだときに入る文字列（スニペットなら `$0` 付き）。
+fn insert(src: &str, label: &str, snippets: bool) -> String {
+    let (text, pos) = cursor(src);
+    let snap = analyze(text.as_bytes(), 1, Encoding::Utf16);
+    let Some(lt::CompletionResponse::List(l)) =
+        complete::complete(&Views::current(&snap), pos, snippets)
+    else {
+        panic!("候補が無い: {src}")
+    };
+    let it = l.items.iter().find(|i| i.label == label).unwrap();
+    let snippet = it.insert_text_format == Some(lt::InsertTextFormat::SNIPPET);
+    assert_eq!(snippet, it.insert_text.is_some());
+    it.insert_text.clone().unwrap_or(it.label.clone())
+}
+
+#[test]
+fn calls_insert_parens() {
+    let ins = |src: &str, l: &str| insert(src, l, true);
+    let f = "fn go(a: int) { print(a) }\nfn run() { print(1) }\n";
+    assert_eq!(ins(&format!("{f}g$0\n"), "go"), "go($0)");
+    assert_eq!(ins(&format!("{f}r$0\n"), "run"), "run()$0");
+    // 組み込みの関数・変数・キーワード
+    assert_eq!(ins("x = 1\ny = $0\n", "len"), "len($0)");
+    assert_eq!(ins("x = 1\ny = $0\n", "x"), "x");
+    assert_eq!(ins("x = 1\ny = $0\n", "if"), "if");
+    // メソッド：受け手は引数に数えない
+    let a = "a = [3, 1]\n";
+    assert_eq!(ins(&format!("{a}a.$0\n"), "push"), "push($0)");
+    assert_eq!(ins(&format!("{a}a.$0\n"), "pop"), "pop()$0");
+    assert_eq!(ins(&format!("{a}a.$0\n"), "sum"), "sum()$0");
+    assert_eq!(ins(&format!("{a}a.$0\n"), "fold"), "fold($0)");
+    assert_eq!(ins("x = 1\nprint(x.$0)\n", "max"), "max($0)");
+    let p = "struct P {\n    x: int\n}\nimpl P {\n    fn norm(self) -> int { return self.x }\n    fn add(self, d: int) -> int { return self.x + d }\n}\np = P(1)\n";
+    assert_eq!(ins(&format!("{p}print(p.$0)\n"), "norm"), "norm()$0");
+    assert_eq!(ins(&format!("{p}print(p.$0)\n"), "add"), "add($0)");
+    assert_eq!(ins(&format!("{p}print(p.$0)\n"), "x"), "x");
+    // すでに `(` があるときと、スニペットを受け取れないクライアント
+    assert_eq!(ins(&format!("{a}a.pu$0(1)\n"), "push"), "push");
+    assert_eq!(insert(&format!("{a}a.$0\n"), "push", false), "push");
 }

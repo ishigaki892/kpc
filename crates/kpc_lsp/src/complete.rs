@@ -47,6 +47,8 @@ struct Item {
     detail: Option<String>,
     doc: Option<String>,
     group: u8,
+    /// 呼び出す名前なら、引数があるか。
+    call: Option<bool>,
 }
 
 impl Item {
@@ -57,7 +59,13 @@ impl Item {
             detail: None,
             doc: None,
             group,
+            call: None,
         }
+    }
+
+    fn call(mut self, has_args: Option<bool>) -> Item {
+        self.call = has_args;
+        self
     }
 
     fn detail(mut self, d: Option<String>) -> Item {
@@ -72,7 +80,12 @@ impl Item {
 }
 
 /// `textDocument/completion`。
-pub fn complete(views: &Views, pos: lt::Position) -> Option<lt::CompletionResponse> {
+/// `snippets` はクライアントがスニペットを受け取れるか。
+pub fn complete(
+    views: &Views,
+    pos: lt::Position,
+    snippets: bool,
+) -> Option<lt::CompletionResponse> {
     let cur = views.cur;
     let text = cur.index.text();
     let off = cur.index.offset(pos);
@@ -101,7 +114,8 @@ pub fn complete(views: &Views, pos: lt::Position) -> Option<lt::CompletionRespon
         Ctx::Dmint => vec![
             Item::new("set_mod", lt::CompletionItemKind::FUNCTION, G_INNER)
                 .detail(Some("dmint<K>::set_mod(m: int)".into()))
-                .doc("動的 modint の法を決める"),
+                .doc("動的 modint の法を決める")
+                .call(Some(true)),
         ],
         Ctx::Variant(e) => variants(&cur.front.ast, &cur.interner, e),
         Ctx::Member { recv } => member(views, text, word, *recv),
@@ -118,13 +132,25 @@ pub fn complete(views: &Views, pos: lt::Position) -> Option<lt::CompletionRespon
     if items.is_empty() {
         return None;
     }
+    // すぐ後ろに `(` があれば括弧は足さない（名前だけを打ち直しているとき）
+    let parens = snippets && text.get(word.hi as usize) != Some(&b'(');
     let mut seen = BTreeSet::new();
     let mut out: Vec<lt::CompletionItem> = Vec::new();
     for it in items {
         if !seen.insert(it.label.clone()) {
             continue;
         }
+        // 引数があればカーソルを括弧の中、無ければ括弧の後ろに置く
+        let insert = it.call.filter(|_| parens).map(|has_args| {
+            if has_args {
+                format!("{}($0)", it.label)
+            } else {
+                format!("{}()$0", it.label)
+            }
+        });
         out.push(lt::CompletionItem {
+            insert_text_format: insert.as_ref().map(|_| lt::InsertTextFormat::SNIPPET),
+            insert_text: insert,
             sort_text: Some(format!("{}{}", it.group, it.label)),
             label: it.label,
             kind: Some(it.kind),
@@ -564,11 +590,16 @@ fn visible_item(views: &Views, snap: &Snapshot, ins: &Inserted, v: &Visible) -> 
                 Some(SymbolKind::Fn(_)) => K::FUNCTION,
                 _ => K::VARIABLE,
             };
-            Item::new(&v.name, kind, v.group).detail(sym(s))
+            let call = hir.and_then(|h| match h.sym(s).kind {
+                SymbolKind::Fn(f) => Some(fn_has_args(h, f)),
+                _ => None,
+            });
+            Item::new(&v.name, kind, v.group).detail(sym(s)).call(call)
         }
         VisibleKind::Fn(f) => {
             let d = hir.and_then(|h| sym(h.func(f).sym));
-            Item::new(&v.name, K::FUNCTION, v.group).detail(d)
+            let call = hir.map(|h| fn_has_args(h, f));
+            Item::new(&v.name, K::FUNCTION, v.group).detail(d).call(call)
         }
         VisibleKind::Struct(_) => {
             Item::new(&v.name, K::STRUCT, v.group).detail(Some(format!("struct {}", v.name)))
@@ -585,6 +616,7 @@ fn visible_item(views: &Views, snap: &Snapshot, ins: &Inserted, v: &Visible) -> 
             Item::new(&v.name, K::FUNCTION, v.group)
                 .detail(d.sig.lines().next().map(str::to_string))
                 .doc(&d.text())
+                .call(Some(builtin_docs::sig_has_args(d.sig)))
         }
         VisibleKind::BuiltinConst(c) => {
             let d = builtin_docs::constant(c);
@@ -647,11 +679,24 @@ fn old_names(views: &Views, off: u32) -> Vec<Item> {
             SymbolKind::Const(_) => K::CONSTANT,
             _ => continue,
         };
-        out.push(Item::new(hir_name(v, s.name), kind, G_TOP).detail(nav::sym_detail(v.snap, id)));
+        let call = match s.kind {
+            SymbolKind::Fn(f) => Some(fn_has_args(hir, f)),
+            _ => None,
+        };
+        out.push(
+            Item::new(hir_name(v, s.name), kind, G_TOP)
+                .detail(nav::sym_detail(v.snap, id))
+                .call(call),
+        );
     }
     out.extend(builtins_only());
     out.extend(keywords());
     out
+}
+
+/// 呼び出しに書く引数があるか（`self` は数えない）。
+fn fn_has_args(hir: &Hir, f: FnId) -> bool {
+    hir.func(f).params.iter().any(|p| !p.is_self)
 }
 
 fn hir_name(v: &View, s: kpc_base::Sym) -> String {
@@ -666,6 +711,7 @@ fn builtins_only() -> Vec<Item> {
             Item::new(*n, lt::CompletionItemKind::FUNCTION, G_BUILTIN)
                 .detail(d.sig.lines().next().map(str::to_string))
                 .doc(&d.text())
+                .call(Some(builtin_docs::sig_has_args(d.sig)))
         })
         .collect()
 }
@@ -737,7 +783,8 @@ fn member_items(snap: &Snapshot, tys: &[Ty]) -> Vec<Item> {
             }
             out.push(
                 Item::new(snap.interner.resolve(func.name), K::METHOD, G_INNER)
-                    .detail(nav::fn_detail(snap, *f)),
+                    .detail(nav::fn_detail(snap, *f))
+                    .call(Some(fn_has_args(hir, *f))),
             );
         }
     };
@@ -760,7 +807,8 @@ fn member_items(snap: &Snapshot, tys: &[Ty]) -> Vec<Item> {
             out.push(
                 Item::new(n, K::METHOD, G_BUILTIN)
                     .detail(d.sig.lines().next().map(str::to_string))
-                    .doc(&d.text()),
+                    .doc(&d.text())
+                    .call(Some(builtin_docs::method_has_args(n, &d))),
             );
         }
     }

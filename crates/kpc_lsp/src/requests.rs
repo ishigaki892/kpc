@@ -11,6 +11,8 @@ use serde_json::Value;
 pub struct ClientCaps {
     /// セマンティックトークンの `multilineTokenSupport`。
     pub multiline_tokens: bool,
+    /// 補完の `snippetSupport`（関数・メソッドの候補を括弧付きで入れる。7.9）。
+    pub snippets: bool,
     /// 型のインレイヒントを出すか（設定 `kpc.inlayHints.types`。既定は出す。7.11）。
     pub type_hints: bool,
     /// 暗黙の型変換のインレイヒントを出すか（設定 `kpc.inlayHints.coercions`。既定は出さない）。
@@ -26,8 +28,17 @@ impl ClientCaps {
             .and_then(|t| t.semantic_tokens.as_ref())
             .and_then(|s| s.multiline_token_support)
             .unwrap_or(false);
+        let snippets = init
+            .capabilities
+            .text_document
+            .as_ref()
+            .and_then(|t| t.completion.as_ref())
+            .and_then(|c| c.completion_item.as_ref())
+            .and_then(|i| i.snippet_support)
+            .unwrap_or(false);
         ClientCaps {
             multiline_tokens,
+            snippets,
             type_hints: true,
             coercion_hints: false,
         }
@@ -168,7 +179,11 @@ pub fn answer(
         }
         "textDocument/completion" => {
             let p: lt::CompletionParams = parse(params)?;
-            json(complete::complete(views, p.text_document_position.position))
+            json(complete::complete(
+                views,
+                p.text_document_position.position,
+                caps.snippets,
+            ))
         }
         "textDocument/prepareRename" => {
             let p: lt::TextDocumentPositionParams = parse(params)?;

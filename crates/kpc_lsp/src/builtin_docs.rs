@@ -854,6 +854,24 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
     out
 }
 
+/// 説明の書き方のどれかに引数があるか（`a.pop() -> T` なら無い）。
+pub fn sig_has_args(sig: &str) -> bool {
+    sig.lines()
+        .any(|l| l.split_once('(').is_some_and(|(_, r)| !r.starts_with(')')))
+}
+
+/// `受け手.名前(…)` と呼ぶときに引数があるか。組み込み関数のメソッドの形（`a.sum()`）は、受け手が
+/// 第 1 引数なので、説明の書き方（`sum(a: …)`）からは決められない。
+pub fn method_has_args(name: &str, doc: &Doc) -> bool {
+    match METHOD_FORM.iter().find(|b| b.name() == name) {
+        Some(b) if doc.sig.starts_with(name) => matches!(
+            b,
+            Builtin::MaxByKey | Builtin::MinByKey | Builtin::Find | Builtin::Fold
+        ),
+        _ => sig_has_args(doc.sig),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
