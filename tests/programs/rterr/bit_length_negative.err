@@ -1,1 +1,1 @@
-main.kp:1:7: 実行時エラー: bit_length の引数が負です (-1)
+main.kp:1:7: 実行時エラー[X0019]: bit_length の引数が負です (-1)

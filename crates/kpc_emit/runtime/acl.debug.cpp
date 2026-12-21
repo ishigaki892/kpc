@@ -2,7 +2,7 @@
 template <class T>
 inline T& kp_opt_get(std::optional<T>& x, kp_span sp) {
     if (!x.has_value()) {
-        kp_fail(sp, "まだ作っていないセグ木を使っています");
+        kp_fail(sp, "X0018", "まだ作っていないセグ木を使っています");
     }
     return *x;
 }

@@ -423,7 +423,7 @@ AST から作る、定義の入れ子の木。関数（ネストした関数を�
 - **引数と結果の形**：引数の先頭は文書の URI（文字列か `{uri}`）。`kpc.showCpp` は 2 つ目に `"debug"`（既定）か `"submit"`、`kpc.runSamples` は 2 つ目に 1 始まりの sample の番号（省略ですべて）。変換の結果は `{ok: true, cpp, warnings}` か `{ok: false, diagnostics}`（`warnings` に 512 KiB 超えの警告も入れる）。sample の結果は `{ok, passed, total, samples: [{number, verdict, message, input, expected, actual, stderr, runtimeError: {line, column, message} | null}]}`（`verdict` は `ok`・`wrong`・`runtimeError`・`timeout`・`exit`・`signal`）。入力無しの実行の結果は `{ok, verdict, message, stdout, stderr, runtimeError}`（正常に終われば `ok`）で、実行時エラーの診断のメッセージは `入力無しの実行: 実行時エラー: <中身>`
 - **誤りの返し方**：知らないコマンド・開いていない文書・読めない番号は `InvalidParams`。ドライバが無い・g++ が無い・無い番号・変換のエラーは `RequestFailed` と `showMessage`（変換の診断の全文は `logMessage`）。g++ がコンパイルできないのは変換器のバグとして 4.5 と同じに知らせる
 - **進み具合**：`$/progress` はクライアントが `workDoneToken` を付けたときだけ出す（サーバーから `window/workDoneProgress/create` は送らない）。begin（コンパイル中）→ report（`k / n`）→ end
-- **実行時エラーの診断**：範囲は位置から始まる名前・数（無ければ 1 文字）。メッセージは `sample <番号>: 実行時エラー: <中身>`、`source` は `kpc test`。同じ位置・同じメッセージは 1 つにまとめる。実行した版が今の版のままなら、終わった時点でコンパイルの診断と合わせてすぐ送る。文書を書き換えたら消す
+- **実行時エラーの診断**：範囲は位置から始まる名前・数（無ければ 1 文字）。メッセージは `sample <番号>: 実行時エラー: <中身>`、`source` は `kpc test`、`code` は実行時エラーの番号（`X0001` など。全体 8 章）。同じ位置・同じメッセージは 1 つにまとめる。実行した版が今の版のままなら、終わった時点でコンパイルの診断と合わせてすぐ送る。文書を書き換えたら消す
 - **作業ディレクトリ**：`<OS の一時ディレクトリ>/kpc-lsp-<プロセス番号>/<開いた順の番号>/` に `main.kp`・`main.cpp`・`main` を書く。文書を閉じたときとサーバーが終わるときに消す。1 回の実行の時間の上限は `kpc test` と同じ 10 秒
 
 ### 7.13 設定

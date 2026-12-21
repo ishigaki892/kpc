@@ -724,7 +724,7 @@ impl Driver for Fake {
             s(
                 2,
                 Verdict::RuntimeError,
-                "main.kp:2:7: 実行時エラー: 添字 5 が範囲外です (len = 3)\n",
+                "main.kp:2:7: 実行時エラー[X0001]: 添字 5 が範囲外です (len = 3)\n",
             ),
         ])
     }
@@ -745,7 +745,7 @@ impl Driver for Fake {
             input: String::new(),
             expected: String::new(),
             actual: "out\n".into(),
-            stderr: "main.kp:2:7: 実行時エラー: 入力の終わりに達しました\n".into(),
+            stderr: "main.kp:2:7: 実行時エラー[X0014]: 入力の終わりに達しました\n".into(),
         })
     }
 }
@@ -841,7 +841,7 @@ fn commands_convert_run_and_lenses() {
     assert_eq!(v["samples"][1]["verdict"], "runtimeError");
     assert_eq!(
         v["samples"][1]["runtimeError"],
-        json!({"line": 2, "column": 7, "message": "添字 5 が範囲外です (len = 3)"})
+        json!({"line": 2, "column": 7, "code": "X0001", "message": "添字 5 が範囲外です (len = 3)"})
     );
     let kinds: Vec<String> = ns
         .iter()
@@ -868,6 +868,7 @@ fn commands_convert_run_and_lenses() {
         d["message"],
         "sample 2: 実行時エラー: 添字 5 が範囲外です (len = 3)"
     );
+    assert_eq!(d["code"], "X0001");
     assert_eq!(
         d["range"],
         json!({"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 7}})

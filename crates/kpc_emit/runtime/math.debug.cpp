@@ -1,7 +1,7 @@
 [[noreturn]] inline void kp_math_domain(const char* f, long double x, kp_span sp) {
     char b[64];
     std::snprintf(b, sizeof b, "%.15Lg", x);
-    kp_fail(sp, std::string(f) + " の引数が定義域の外です (" + b + ")");
+    kp_fail(sp, "X0019", std::string(f) + " の引数が定義域の外です (" + b + ")");
 }
 template <class T> inline T kp_sqrt(T x, kp_span sp) {
     if (x < 0) {
@@ -43,7 +43,7 @@ template <class T> inline T kp_pow(T x, T y, kp_span sp) {
     if ((x < 0 && std::floor(y) != y) || (x == 0 && y < 0)) {
         char b[128];
         std::snprintf(b, sizeof b, "%.15Lg, %.15Lg", (long double)x, (long double)y);
-        kp_fail(sp, std::string("pow の引数が定義域の外です (") + b + ")");
+        kp_fail(sp, "X0019", std::string("pow の引数が定義域の外です (") + b + ")");
     }
     return std::pow(x, y);
 }

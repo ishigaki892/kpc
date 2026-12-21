@@ -1,1 +1,1 @@
-main.kp:1:10: 実行時エラー: combinations の個数が負です (-1)
+main.kp:1:10: 実行時エラー[X0016]: combinations の個数が負です (-1)

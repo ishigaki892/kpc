@@ -1,17 +1,17 @@
 inline i64 kp_idx(i64 i, std::size_t n, kp_span sp) {
     if (i < 0 || (u64)i >= (u64)n) {
-        kp_fail(sp, "添字 " + std::to_string(i) + " が範囲外です (len = " + std::to_string(n) + ")");
+        kp_fail(sp, "X0001", "添字 " + std::to_string(i) + " が範囲外です (len = " + std::to_string(n) + ")");
     }
     return i;
 }
 inline void kp_slice_check(i64 l, i64 r, std::size_t n, kp_span sp) {
     if (l < 0 || r < l || (u64)r > (u64)n) {
-        kp_fail(sp, "スライス " + std::to_string(l) + ".." + std::to_string(r) + " が範囲外です (len = " + std::to_string(n) + ")");
+        kp_fail(sp, "X0002", "スライス " + std::to_string(l) + ".." + std::to_string(r) + " が範囲外です (len = " + std::to_string(n) + ")");
     }
 }
 inline void kp_slice_check_incl(i64 l, i64 r, std::size_t n, kp_span sp) {
     if (l < 0 || (u64)l > (u64)n || r < l - 1 || (r >= 0 && (u64)r >= (u64)n)) {
-        kp_fail(sp, "スライス " + std::to_string(l) + "..=" + std::to_string(r) + " が範囲外です (len = " + std::to_string(n) + ")");
+        kp_fail(sp, "X0002", "スライス " + std::to_string(l) + "..=" + std::to_string(r) + " が範囲外です (len = " + std::to_string(n) + ")");
     }
 }
 template <class T>

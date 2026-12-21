@@ -2,7 +2,9 @@
 //! 子プロセスと版の扱いは server.rs。
 
 use crate::analysis::Snapshot;
-use crate::driver::{Converted, RunFailure, SampleOutcome, Verdict, runtime_error_at};
+use crate::driver::{
+    Converted, RunFailure, RuntimeError, SampleOutcome, Verdict, runtime_error_at,
+};
 use crate::line_index::LineIndex;
 use kpc_base::{Severity, SourceFile, Span};
 use kpc_syntax::ast::ItemKind;
@@ -92,6 +94,10 @@ pub fn verdict_text(v: &Verdict) -> String {
     }
 }
 
+fn runtime_error_json(e: &RuntimeError) -> Value {
+    json!({"line": e.line, "column": e.col, "code": e.code, "message": e.message})
+}
+
 /// `kpc.runSamples` の結果。
 pub fn samples_json(rs: &[SampleOutcome]) -> Value {
     let passed = rs.iter().filter(|r| r.verdict == Verdict::Ok).count();
@@ -101,7 +107,7 @@ pub fn samples_json(rs: &[SampleOutcome]) -> Value {
             let at = (r.verdict == Verdict::RuntimeError)
                 .then(|| runtime_error_at(&r.stderr))
                 .flatten()
-                .map(|(line, col, msg)| json!({"line": line, "column": col, "message": msg}));
+                .map(|e| runtime_error_json(&e));
             json!({
                 "number": r.number,
                 "verdict": verdict_name(&r.verdict),
@@ -122,7 +128,7 @@ pub fn no_input_json(r: &SampleOutcome) -> Value {
     let at = (r.verdict == Verdict::RuntimeError)
         .then(|| runtime_error_at(&r.stderr))
         .flatten()
-        .map(|(line, col, msg)| json!({"line": line, "column": col, "message": msg}));
+        .map(|e| runtime_error_json(&e));
     json!({
         "ok": r.verdict == Verdict::Ok,
         "verdict": verdict_name(&r.verdict),
@@ -225,17 +231,17 @@ pub fn runtime_diagnostics(
     let src = SourceFile::new("main.kp", text.to_vec());
     let mut out: Vec<lt::Diagnostic> = Vec::new();
     for r in rs.iter().filter(|r| r.verdict == Verdict::RuntimeError) {
-        let Some((line, col, msg)) = runtime_error_at(&r.stderr) else {
+        let Some(e) = runtime_error_at(&r.stderr) else {
             continue;
         };
-        let Some(lo) = byte_of(&src, line, col) else {
+        let Some(lo) = byte_of(&src, e.line, e.col) else {
             continue;
         };
         let hi = word_end(text, lo);
         let message = if r.number == 0 {
-            format!("入力無しの実行: 実行時エラー: {msg}")
+            format!("入力無しの実行: 実行時エラー: {}", e.message)
         } else {
-            format!("sample {}: 実行時エラー: {msg}", r.number)
+            format!("sample {}: 実行時エラー: {}", r.number, e.message)
         };
         let range = index.range(Span::new(lo, hi));
         if out.iter().any(|d| d.range == range && d.message == message) {
@@ -244,6 +250,7 @@ pub fn runtime_diagnostics(
         out.push(lt::Diagnostic {
             range,
             severity: Some(lt::DiagnosticSeverity::ERROR),
+            code: e.code.map(lt::NumberOrString::String),
             source: Some("kpc test".into()),
             message,
             ..Default::default()

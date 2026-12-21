@@ -1,1 +1,1 @@
-main.kp:1:12: 実行時エラー: dmint の法を set_mod で設定する前に comb を呼んでいます
+main.kp:1:12: 実行時エラー[X0011]: dmint の法を set_mod で設定する前に comb を呼んでいます

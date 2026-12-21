@@ -2,10 +2,10 @@ inline void kp_memo_size_check(std::initializer_list<i64> ns, kp_span sp) {
     i64 total = 1;
     for (i64 n : ns) {
         if (n < 0) {
-            kp_fail(sp, "memo の大きさ " + std::to_string(n) + " が負です");
+            kp_fail(sp, "X0013", "memo の大きさ " + std::to_string(n) + " が負です");
         }
         if (n != 0 && total > (i64)1e18 / n) {
-            kp_fail(sp, "memo の大きさが大きすぎます");
+            kp_fail(sp, "X0013", "memo の大きさが大きすぎます");
         }
         total *= n;
     }
@@ -27,7 +27,7 @@ inline void kp_memo_alloc3_c(kp_memo_arr<V>& m, i64 a, i64 b, i64 c, kp_span sp)
 }
 inline void kp_memo_dim_check(i64 i, i64 n, kp_span sp) {
     if (i < 0 || i >= n) {
-        kp_fail(sp, "memo の添字 " + std::to_string(i) + " が範囲外です (大きさ " + std::to_string(n) + ")");
+        kp_fail(sp, "X0013", "memo の添字 " + std::to_string(i) + " が範囲外です (大きさ " + std::to_string(n) + ")");
     }
 }
 template <class V>

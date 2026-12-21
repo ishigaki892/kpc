@@ -79,7 +79,7 @@ fn run_samples_with_gxx() {
     );
     assert_eq!(rs[1].actual, "2\n");
     assert!(
-        rs[2].stderr.contains("main.kp:3:7: 実行時エラー: "),
+        rs[2].stderr.contains("main.kp:3:7: 実行時エラー[X0001]: "),
         "{}",
         rs[2].stderr
     );

@@ -1,6 +1,6 @@
 inline void kp_str_check_pat(const std::string& t, const char* what, kp_span sp) {
     if (t.empty()) {
-        kp_fail(sp, std::string(what) + " に空の文字列は渡せません");
+        kp_fail(sp, "X0019", std::string(what) + " に空の文字列は渡せません");
     }
 }
 inline i64 kp_str_count_c(const std::string& s, const std::string& t, kp_span sp) {
@@ -23,7 +23,7 @@ inline i64 kp_str_index_c(const std::string& s, const std::string& t, kp_span sp
     kp_str_check_pat(t, "index", sp);
     i64 i = kp_str_index(s, t);
     if (i < 0) {
-        kp_fail(sp, "index で探した文字列 \"" + t + "\" がありません");
+        kp_fail(sp, "X0009", "index で探した文字列 \"" + t + "\" がありません");
     }
     return i;
 }

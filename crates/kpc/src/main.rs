@@ -286,7 +286,18 @@ fn failure(r: &kpc::judge::Run) -> Option<String> {
     }
     match r.code {
         Some(0) => None,
-        Some(101) => Some("実行時エラー".into()),
+        Some(101) => {
+            // `実行時エラー[X0001]`（番号は stderr の行から取る）
+            let err = String::from_utf8_lossy(&r.stderr);
+            let code = err.lines().find_map(|l| {
+                let at = l.find("実行時エラー")?;
+                kpc_lsp::driver::split_runtime_error(&l[at..])?.0
+            });
+            Some(match code {
+                Some(c) => format!("実行時エラー[{c}]"),
+                None => "実行時エラー".into(),
+            })
+        }
         Some(c) => Some(format!("終了コード {c}")),
         None => Some("シグナルで止まった".into()),
     }

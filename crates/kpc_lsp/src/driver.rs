@@ -111,25 +111,44 @@ pub trait Driver: Send + Sync {
     ) -> Result<SampleOutcome, RunFailure>;
 }
 
-/// 実行時エラーの位置（`main.kp:12:5: 実行時エラー: ...`）を stderr から取り出す。
-/// 行・列は 1 始まりで、列は UTF-8 の文字数（`SourceFile` の数え方）。
-pub fn runtime_error_at(stderr: &str) -> Option<(u32, u32, String)> {
-    for l in stderr.lines() {
-        let Some(rest) = l.strip_prefix("main.kp:") else {
-            continue;
-        };
-        let mut it = rest.splitn(3, ':');
-        let (Some(line), Some(col), Some(msg)) = (it.next(), it.next(), it.next()) else {
-            continue;
-        };
-        let (Ok(line), Ok(col)) = (line.parse::<u32>(), col.parse::<u32>()) else {
-            continue;
-        };
-        let msg = msg.trim_start();
-        let msg = msg.strip_prefix("実行時エラー:").unwrap_or(msg).trim();
-        return Some((line, col, msg.to_string()));
-    }
-    None
+/// 実行時エラーの位置・番号・メッセージ。行・列は 1 始まりで、列は UTF-8 の文字数
+/// （`SourceFile` の数え方）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeError {
+    pub line: u32,
+    pub col: u32,
+    /// `X0001` など。変換器のバグ（到達しないはずの位置）には無い。
+    pub code: Option<String>,
+    pub message: String,
+}
+
+/// 実行時エラー（`main.kp:12:5: 実行時エラー[X0001]: ...`）を stderr から取り出す。
+/// 警告（`警告[X1001]: ...`）は飛ばす。
+pub fn runtime_error_at(stderr: &str) -> Option<RuntimeError> {
+    stderr.lines().find_map(|l| {
+        let mut it = l.strip_prefix("main.kp:")?.splitn(3, ':');
+        let (line, col) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+        let (code, message) = split_runtime_error(it.next()?)?;
+        Some(RuntimeError {
+            line,
+            col,
+            code,
+            message,
+        })
+    })
+}
+
+/// `実行時エラー[X0001]: 中身` を番号と中身に分ける。
+pub fn split_runtime_error(s: &str) -> Option<(Option<String>, String)> {
+    let rest = s.trim_start().strip_prefix("実行時エラー")?;
+    let (code, msg) = match rest.strip_prefix('[') {
+        Some(r) => {
+            let (c, m) = r.split_once(']')?;
+            (Some(c.to_string()), m)
+        }
+        None => (None, rest),
+    };
+    Some((code, msg.strip_prefix(':')?.trim().to_string()))
 }
 
 #[cfg(test)]
@@ -138,11 +157,19 @@ mod tests {
 
     #[test]
     fn parse_runtime_error() {
-        let e = "out\nmain.kp:12:5: 実行時エラー: 添字 5 が範囲外です (len = 3)\n";
+        // 前に警告があっても、エラーの行を取り出す
+        let e = "out\nmain.kp:3:1: 警告[X1001]: int1 の入力が 0 です\nmain.kp:12:5: 実行時エラー[X0001]: 添字 5 が範囲外です (len = 3)\n";
         assert_eq!(
             runtime_error_at(e),
-            Some((12, 5, "添字 5 が範囲外です (len = 3)".into()))
+            Some(RuntimeError {
+                line: 12,
+                col: 5,
+                code: Some("X0001".into()),
+                message: "添字 5 が範囲外です (len = 3)".into()
+            })
         );
+        let bug = runtime_error_at("main.kp:1:1: 実行時エラー: 到達しない\n").unwrap();
+        assert_eq!((bug.code, bug.message.as_str()), (None, "到達しない"));
         assert_eq!(runtime_error_at("AddressSanitizer: ...\n"), None);
     }
 }

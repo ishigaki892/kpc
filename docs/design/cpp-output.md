@@ -146,28 +146,30 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 
 検査ノードは「検査付きの形」と「検査なしの形」を 1 つのノードに持つ。式の検査ノード `Check { kind, inner, args, span }` は、デバッグ用では `kind` ごとの補助関数の呼び出し（`args` と位置を渡し、`inner` の値を返す）になり、提出用では `inner` だけになる。文の検査ノード `CheckStmt` は、提出用では丸ごと消える。
 
-| 検査 | デバッグ用の形 | 提出用の形 |
-| --- | --- | --- |
-| 添字の範囲（`[T]`・`str`・`deque`） | `a[kp_idx(i, a.size(), 位置)]` | `a[i]` |
-| 末尾からの添字 | `a[kp_idx((i64)a.size() - k, a.size(), 位置)]` | `a[(i64)a.size() - k]` |
-| スライスの範囲 | `kp_slice_vec_c<T>(a, l, r, 位置)` が中で検査 | `kp_slice_vec<T>(a, l, r)` |
-| 整数の `+` `-` `*` と単項 `-` のオーバーフロー | `kp_add_i64(a, b, 位置)` など（`__builtin_add_overflow`） | `a + b` |
-| 0 での `/` `/^` `%`（`b == -1` の判定は両方に残る） | `kp_floor_div_i64_c(a, b, 位置)` | `kp_floor_div_i64(a, b)` |
-| `**` の負の指数とオーバーフロー | `kp_ipow_i64_c(a, b, 位置)` | `kp_ipow_i64(a, b)` |
-| シフト量 | `kp_shl_i64(a, k, 位置)` | `a << k` |
-| 狭い型への変換（`int(x)`、`char(x)`、`floor(x)` など） | `kp_to_i64_from_f64(x, 位置)` など | `(i64)x` など |
-| 空のコレクションへの `pop`・`top`・`min`・`max`・`rand_choice` など、`rand(lo, hi)` の `lo > hi` | `kp_vec_pop_c<T>(a, 位置)` が中で検査 | `kp_vec_pop<T>(a)` |
-| modint の逆元が無い | `kp_minv_check(b, 位置)` を割る数に通す | `b` |
-| `dmint` の法の未設定、`set_mod(M)` の M の範囲 | `kp_dmint_ready<K>(位置)` を値を作る式に通す | 何もしない |
-| 範囲の歩幅（`.step(k)` の `k <= 0`、スライスの `step != 1`） | 範囲の補助関数が中で検査 | 検査なしの版 |
-| memo の配列の範囲、配列版の大きさ | `kp_memo_idx2_c<V>(m, i, j, 位置)` | `kp_memo_idx2<V>(m, i, j)`（`i * m.n1 + j` を返すだけの `inline` 関数） |
-| 入力の誤り（値が型に収まらない、数でない、入力の終わり） | 読み込みの補助関数が中で検査 | 検査なしの版 |
-| ACL の位置の引数が `int` に収まるか | `kp_to_int(x, 位置)` | `(int)x` |
-| 長さの引数が負（`[x; n]` の `n` など） | `kp_len(n, 位置)` | `(size_t)n` |
-| まだ代入されていないクロージャの呼び出し | `(kp_chk_init(f.kp_init, 位置), f(x))` | `f(x)` |
-| 構築前の ACL の変数（`optional` が空）の使用 | `kp_opt_get<T>(seg, 位置)`。読むだけの場所（`const` の `optional` から）は `kp_opt_cget<T>(seg, 位置)` | `*seg` |
-| 警告（`int1` の 0、再帰の深さ 10^5） | 読み込みの補助関数と `kp_depth_guard`（文の検査ノード） | 何もしない |
-| `dbg(x)` | `kp_dbg_…("x", x)`（文の検査ノード） | 何もしない |
+| 検査 | デバッグ用の形 | 提出用の形 | 番号 |
+| --- | --- | --- | --- |
+| 添字の範囲（`[T]`・`str`・`deque`） | `a[kp_idx(i, a.size(), 位置)]` | `a[i]` | X0001 |
+| 末尾からの添字 | `a[kp_idx((i64)a.size() - k, a.size(), 位置)]` | `a[(i64)a.size() - k]` | X0001 |
+| スライスの範囲 | `kp_slice_vec_c<T>(a, l, r, 位置)` が中で検査 | `kp_slice_vec<T>(a, l, r)` | X0002 |
+| 整数の `+` `-` `*` と単項 `-` のオーバーフロー | `kp_add_i64(a, b, 位置)` など（`__builtin_add_overflow`） | `a + b` | X0003 |
+| 0 での `/` `/^` `%`（`b == -1` の判定は両方に残る） | `kp_floor_div_i64_c(a, b, 位置)` | `kp_floor_div_i64(a, b)` | X0004・X0003 |
+| `**` の負の指数とオーバーフロー | `kp_ipow_i64_c(a, b, 位置)` | `kp_ipow_i64(a, b)` | X0005・X0003 |
+| シフト量 | `kp_shl_i64(a, k, 位置)` | `a << k` | X0006 |
+| 狭い型への変換（`int(x)`、`char(x)`、`floor(x)` など） | `kp_to_i64_from_f64(x, 位置)` など | `(i64)x` など | X0007 |
+| 空のコレクションへの `pop`・`top`・`min`・`max`・`rand_choice` など、`rand(lo, hi)` の `lo > hi` | `kp_vec_pop_c<T>(a, 位置)` が中で検査 | `kp_vec_pop<T>(a)` | X0008・X0019 |
+| modint の逆元が無い | `kp_minv_check(b, 位置)` を割る数に通す | `b` | X0010 |
+| `dmint` の法の未設定、`set_mod(M)` の M の範囲 | `kp_dmint_ready<K>(位置)` を値を作る式に通す | 何もしない | X0011 |
+| 範囲の歩幅（`.step(k)` の `k <= 0`、スライスの `step != 1`） | 範囲の補助関数が中で検査 | 検査なしの版 | X0012 |
+| memo の配列の範囲、配列版の大きさ | `kp_memo_idx2_c<V>(m, i, j, 位置)` | `kp_memo_idx2<V>(m, i, j)`（`i * m.n1 + j` を返すだけの `inline` 関数） | X0013 |
+| 入力の誤り（値が型に収まらない、数でない、入力の終わり） | 読み込みの補助関数が中で検査 | 検査なしの版 | X0014 |
+| ACL の位置の引数が `int` に収まるか | `kp_to_int(x, 位置)` | `(int)x` | X0015 |
+| 長さの引数が負（`[x; n]` の `n` など） | `kp_len(n, 位置)` | `(size_t)n` | X0016 |
+| まだ代入されていないクロージャの呼び出し | `(kp_chk_init(f.kp_init, 位置), f(x))` | `f(x)` | X0017 |
+| 構築前の ACL の変数（`optional` が空）の使用 | `kp_opt_get<T>(seg, 位置)`。読むだけの場所（`const` の `optional` から）は `kp_opt_cget<T>(seg, 位置)` | `*seg` | X0018 |
+| 警告（`int1` の 0、再帰の深さ 10^5） | 読み込みの補助関数と `kp_depth_guard`（文の検査ノード） | 何もしない | X1001・X1002 |
+| `dbg(x)` | `kp_dbg_…("x", x)`（文の検査ノード） | 何もしない | — |
+
+番号は `docs/errors.md` の「X：実行時エラー」。表に無い組み込み関数の引数の検査は X0009（探したものが無い）・X0019（引数が決まりの外）・X0020（グラフ）。`kp_unreachable`（変換器のバグ）には番号を付けない。
 
 **補助関数の名前**：両方のモードにある補助関数は、提出用を素の名前、デバッグ用を末尾に `_c` を付けた名前にし、`_c` 版は最後の引数に位置を受け取る（`kp_floor_div_i64` / `kp_floor_div_i64_c`、`kp_slice_vec` / `kp_slice_vec_c`、`kp_read_int` / `kp_read_int_c`、`kp_adj_unw` / `kp_adj_unw_c`）。デバッグ用にしか無い検査の関数（`kp_idx`・`kp_add_i64`・`kp_to_int`・`kp_len`・`kp_chk_init`・`kp_opt_get` など）は `_c` を付けない。どれもオーバーロードにはせず、段階 C は `_c` 版の呼び出しを素の名前の呼び出しに置き換えて位置の引数を落とすだけでよい。
 
@@ -176,7 +178,7 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 - **検査のためだけの引数は純粋**：`args` に入れるのは `a.size()` のような純粋な式だけ。副作用のある部分式は B が先に一時変数へ評価し、その変数を `args` と `inner` の両方から参照する。これで検査を消しても評価される式が変わらない
 - **`dbg` の引数は消える**：`dbg(f(x))` は提出用では `f(x)` も呼ばれない。仕様書のとおり `dbg` は提出用で消えるので、その引数の副作用も消えることを利用者向けの文書に書く
 
-検査に失敗すると `kp_fail(位置, メッセージ)` が標準出力を flush してから標準エラー出力に `main.kp:12:5: 実行時エラー: 添字 5 が範囲外です (len = 3)` を書き、終了コード 101 で終える（14 章の仮案 10）。
+検査に失敗すると `kp_fail(位置, 番号, メッセージ)` が標準出力を flush してから標準エラー出力に `main.kp:12:5: 実行時エラー[X0001]: 添字 5 が範囲外です (len = 3)` を書き、終了コード 101 で終える（14 章の仮案 10）。
 
 ### 3.5 段階 D：出力に要るものをそろえる
 
@@ -678,7 +680,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | ID | 中身 | 依存 |
 | --- | --- | --- |
 | `core` | 型の別名（`i64`・`i128`・`u64`）、`kp_INT_MIN`・`kp_INT_MAX`・`kp_I128_MIN`・`kp_I128_MAX`、`kp_i128(u64 hi, u64 lo)` | なし（常に出す） |
-| `fail` | `kp_fail(位置, メッセージ)`、`kp_warn`、`kp_unreachable`、位置の型 `kp_span`（ファイル名・行・列） | `core` |
+| `fail` | `kp_fail(位置, 番号, メッセージ)`、`kp_warn`、`kp_unreachable`、位置の型 `kp_span`（ファイル名・行・列） | `core` |
 | `inf` | `kp_INF_i64`・`kp_INF_i128`、`kp_is_inf_i64`・`kp_is_inf_i128`・`kp_is_inf_f64`・`kp_is_inf_f80` | `core` |
 | `div` | `kp_floor_div_*`・`kp_ceil_div_*`・`kp_mod_floor_*`（`i64`・`i128`。`b == -1` を先に判定）とデバッグ用の `_c` 版 | `core`（デバッグ用は `fail`） |
 | `ovf` | デバッグ用の `kp_add_*`・`kp_sub_*`・`kp_mul_*`・`kp_neg_*`・`kp_shl_*`・`kp_shr_*`（`__builtin_*_overflow`） | `fail`。デバッグ用だけ |

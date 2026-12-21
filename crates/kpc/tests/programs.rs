@@ -412,7 +412,10 @@ fn driver() {
             &[],
             |c, out, err| {
                 assert_eq!((c, out), (Some(101), "hello\n"));
-                assert!(err.contains("run_read.kp:2:6: 実行時エラー"), "{err}");
+                assert!(
+                    err.contains("run_read.kp:2:6: 実行時エラー[X0014]"),
+                    "{err}"
+                );
             },
         ),
     ];

@@ -88,3 +88,35 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// 断片の `kp_fail`・`kp_warn` が渡す番号と、`docs/errors.md` の X の一覧が一致する。
+    #[test]
+    fn runtime_error_codes_are_documented() {
+        let mut used = BTreeSet::new();
+        for id in RuntimeId::ALL {
+            let (both, debug) = fragment(id);
+            for l in both.lines().chain(debug.lines()) {
+                for f in ["kp_fail(sp, ", "kp_warn(sp, "] {
+                    if let Some((_, r)) = l.split_once(f) {
+                        let code = r.get(1..6).unwrap_or("");
+                        let class = if f.contains("warn") { "X1" } else { "X0" };
+                        assert!(code.starts_with(class), "番号が無い: {l}");
+                        used.insert(code.to_string());
+                    }
+                }
+            }
+        }
+        let doc = include_str!("../../../docs/errors.md");
+        let listed: BTreeSet<String> = doc
+            .lines()
+            .filter_map(|l| l.strip_prefix("| X"))
+            .map(|l| format!("X{}", &l[..4]))
+            .collect();
+        assert_eq!(used, listed);
+    }
+}

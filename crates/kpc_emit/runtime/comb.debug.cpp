@@ -14,7 +14,7 @@ template <class M>
 inline void kp_comb_check(i64 n, const char* what, kp_span sp) {
     static i64 checked = 0;
     if (!kp_mod_ready<M>::get()) {
-        kp_fail(sp, "dmint の法を set_mod で設定する前に " + std::string(what) + " を呼んでいます");
+        kp_fail(sp, "X0011", "dmint の法を set_mod で設定する前に " + std::string(what) + " を呼んでいます");
     }
     i64 m = (i64)M::mod();
     if (checked != m) {
@@ -23,12 +23,12 @@ inline void kp_comb_check(i64 n, const char* what, kp_span sp) {
             prime = m % p != 0;
         }
         if (!prime) {
-            kp_fail(sp, std::string(what) + " の法は素数でなければなりません (法 " + std::to_string(m) + ")");
+            kp_fail(sp, "X0011", std::string(what) + " の法は素数でなければなりません (法 " + std::to_string(m) + ")");
         }
         checked = m;
     }
     if (n >= m) {
-        kp_fail(sp, std::string(what) + " の第 1 引数 " + std::to_string(n) + " が法 " + std::to_string(m) + " 以上です");
+        kp_fail(sp, "X0011", std::string(what) + " の第 1 引数 " + std::to_string(n) + " が法 " + std::to_string(m) + " 以上です");
     }
 }
 template <class M>

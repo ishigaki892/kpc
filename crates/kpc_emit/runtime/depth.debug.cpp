@@ -6,7 +6,7 @@ struct kp_depth_guard {
         kp_depth += 1;
         if (kp_depth > 100000 && !kp_depth_warned) {
             kp_depth_warned = true;
-            kp_warn(sp, "再帰の深さが 10^5 を超えました（@stack でスタックを広げられます）");
+            kp_warn(sp, "X1002", "再帰の深さが 10^5 を超えました（@stack でスタックを広げられます）");
         }
     }
     ~kp_depth_guard() {
