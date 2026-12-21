@@ -1323,7 +1323,9 @@ impl<'a> Builder<'a> {
                     }
                     (BuiltinConst::IntMin, _) => CExpr::Lit(CLit::Named("kp_INT_MIN".into())),
                     (BuiltinConst::IntMax, _) => CExpr::Lit(CLit::Named("kp_INT_MAX".into())),
-                    _ => panic!("変換器のバグ: INF の型 {ty}"),
+                    (BuiltinConst::I128Min, _) => CExpr::Lit(CLit::Named("kp_I128_MIN".into())),
+                    (BuiltinConst::I128Max, _) => CExpr::Lit(CLit::Named("kp_I128_MAX".into())),
+                    (BuiltinConst::Inf, _) => panic!("変換器のバグ: INF の型 {ty}"),
                 };
                 Self::val(if *neg {
                     CExpr::Unary("-", Box::new(base))

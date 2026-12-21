@@ -59,6 +59,9 @@ pub fn build_debug(
         out_name: format!("{tag}.cpp"),
     };
     let outcome = convert(text, &opts);
+    if outcome.internal.is_some() {
+        return Err(BuildError::Internal(outcome.diagnostics));
+    }
     let Some(emitted) = outcome.emitted else {
         return Err(BuildError::Diagnostics(outcome.diagnostics));
     };
@@ -120,6 +123,10 @@ impl Driver for LspDriver {
             out_name: "main.cpp".into(),
         };
         let outcome = convert(text, &opts);
+        // 変換器のバグは言語サーバーの受け止め（再現用の本文を残す。LSP 4.5）に任せる
+        if let Some(msg) = outcome.internal {
+            std::panic::resume_unwind(Box::new(msg));
+        }
         match outcome.emitted {
             Some(e) => {
                 let mut warnings = outcome.diagnostics;

@@ -26,6 +26,7 @@ const RUN_LIMIT: std::time::Duration = kpc::samples::RUN_LIMIT;
 const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>";
 
 fn main() -> ExitCode {
+    kpc::install_panic_hook();
     std::thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(run)

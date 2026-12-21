@@ -292,3 +292,16 @@ fn str_rev_is_a_writing_method() {
     ok("fn f(mut s: str) { s.rev(); print(s) }\nf(\"ab\")");
     err("s = \"abc\"\nt = s.rev()\nprint(t)", &["T0016@2:5"]);
 }
+
+#[test]
+fn builtin_constants_in_each_context() {
+    // INF は文脈の型（int・i128・float・f80）に合わせ、INT_* は int、I128_* は i128
+    ok("x: int = INF\ny: i128 = -INF\nz: float = INF\nw: f80 = -INF");
+    ok("a: i128 = INT_MAX\nb: float = INT_MIN\nc: f80 = I128_MAX\nd = I128_MIN");
+    // 狭い型・別の種類の型には入らない
+    err("x: int = I128_MAX", &["T0001@1:10"]);
+    err("x: int = -I128_MIN", &["T0001@1:10"]);
+    err("c: char = INF", &["T0004@1:11"]);
+    err("c: char = INT_MAX", &["T0004@1:11"]);
+    err("b: bool = INF", &["T0001@1:11"]);
+}

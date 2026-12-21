@@ -1,0 +1,15 @@
+x: int = INF
+y: i128 = INF
+z: float = INF
+w: f80 = INF
+print(x, y, z > 1.0e300, w > 1.0e300)
+print(-INF < x, -y)
+a: i128 = INT_MAX
+b: float = INT_MIN
+print(a + 1, b < 0.0)
+c = I128_MAX
+d = I128_MIN
+print(c, d)
+e: float = I128_MAX
+print(e > 1.0e38)
+print(INT_MAX, INT_MIN)
