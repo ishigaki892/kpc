@@ -1,0 +1,50 @@
+// 書き換える場所（受け手・ref・chmin）は、後ろの実引数に副作用があっても写しにならない（C++出力 6.1）
+struct P { v: [int] }
+i = 0
+fn bump() {
+    global i
+    i += 1
+    return i
+}
+fn addto(ref v, x) { v.push(x) }
+a = [[0], [0], [0]]
+a[i].push(bump())
+print(a)
+a[i][0] += bump()
+print(a, i)
+i = 0
+addto(a[i], bump())
+print(a)
+b = [5]
+addto(b, bump())
+print(b)
+x = 10
+x <?= bump()
+chmin(x, bump())
+print(x)
+c = [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+i = 0
+chmin(c[i], bump())
+print(c)
+i = 0
+c[i] <?= bump()
+print(c)
+p = P { v: [] }
+p.v.push(bump())
+m = map[]
+m[3].push(bump())
+m[bump()].push(bump())
+print(p.v, m[3], len(m))
+q = [minheap[3]]
+q[0].push(bump())
+print(len(q[0]))
+i = 0
+seg = segtree([0, 0, 0], op = |a, b| a + b, e = 0)
+seg.set(bump(), bump())
+print(seg.all_prod())
+fw = fenwick(12)
+fw.add(bump(), bump())
+print(fw.sum(0, 12))
+uf = dsu(20)
+uf.merge(bump(), bump())
+print(uf.size(5))

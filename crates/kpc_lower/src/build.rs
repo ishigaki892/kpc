@@ -933,7 +933,7 @@ impl<'a> Builder<'a> {
             }
             let bl = self.lvalue_expr(cx, base);
             let parts = vec![(bl, bt.clone()), self.part(cx, index)];
-            let Some(mut vs) = self.sequence(cx, parts, out, false) else {
+            let Some(mut vs) = self.sequence_place(cx, parts, out) else {
                 return;
             };
             vs.push(rv);

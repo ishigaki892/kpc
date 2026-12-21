@@ -78,6 +78,28 @@ impl Builder<'_> {
         pre: &mut Vec<CStmt>,
         ordered: bool,
     ) -> Option<Vec<CExpr>> {
+        self.sequence_in(cx, parts, pre, ordered, false)
+    }
+
+    /// [`Self::sequence`] と同じ。ただし先頭は書き換える場所（書き換えるメソッドの受け手や
+    /// `chmin` の第 1 引数）なので、守るときは値の写しでなく参照に取る（`ref` の実引数と同じ）。
+    pub(crate) fn sequence_place(
+        &mut self,
+        cx: &mut FnCx,
+        parts: Vec<(Lowered, Ty)>,
+        pre: &mut Vec<CStmt>,
+    ) -> Option<Vec<CExpr>> {
+        self.sequence_in(cx, parts, pre, false, true)
+    }
+
+    fn sequence_in(
+        &mut self,
+        cx: &mut FnCx,
+        parts: Vec<(Lowered, Ty)>,
+        pre: &mut Vec<CStmt>,
+        ordered: bool,
+        place_first: bool,
+    ) -> Option<Vec<CExpr>> {
         let mut done: Vec<(Vec<CStmt>, CExpr, bool, bool, Ty)> = Vec::new();
         for (l, t) in parts {
             match l.val {
@@ -107,7 +129,22 @@ impl Builder<'_> {
         let mut vals = Vec::new();
         for (i, (p, v, _, _, t)) in done.into_iter().enumerate() {
             pre.extend(p);
-            if matches!(last, Some(k) if i < k) && !self.is_stable(&v, cx) {
+            let guard = matches!(last, Some(k) if i < k) && !self.is_stable(&v, cx);
+            if place_first && i == 0 {
+                // 変数そのもの（とそのフィールド）は、後ろの式が何をしても場所が変わらない
+                if !guard || is_fixed_place(&v) {
+                    vals.push(v);
+                    continue;
+                }
+                let r = self.fresh(cx, "r");
+                pre.push(CStmt::Decl {
+                    ty: CType::Named(format!("{}&", self.cty(&t).cpp())),
+                    name: r.clone(),
+                    init: Some(v),
+                    konst: false,
+                });
+                vals.push(CExpr::Var(r));
+            } else if guard {
                 let tmp = self.fresh(cx, "t");
                 pre.push(CStmt::Decl {
                     ty: self.cty(&t),
@@ -1483,5 +1520,14 @@ impl Builder<'_> {
                 }
             }
         }
+    }
+}
+
+/// 添字を含まない場所（変数と、そのフィールド・タプルの要素）か。
+fn is_fixed_place(v: &CExpr) -> bool {
+    match v {
+        CExpr::Var(_) => true,
+        CExpr::Member(b, _) | CExpr::Get(b, _) | CExpr::Unary("*", b) => is_fixed_place(b),
+        _ => false,
     }
 }

@@ -67,7 +67,12 @@ impl Builder<'_> {
                 parts.push(self.part(cx, a));
             }
         }
-        let Some(mut vs) = self.sequence(cx, parts, &mut pre, false) else {
+        let vs = if mutates_first {
+            self.sequence_place(cx, parts, &mut pre)
+        } else {
+            self.sequence(cx, parts, &mut pre, false)
+        };
+        let Some(mut vs) = vs else {
             return never(pre);
         };
         let call = |f: &str, targs: Vec<CType>, args: Vec<CExpr>, pos: Option<Pos>| CExpr::Call {
@@ -536,7 +541,7 @@ impl Builder<'_> {
         let mut pre = Vec::new();
         let bl = self.lvalue_expr(cx, base);
         let parts = vec![(bl, bt.clone()), self.part(cx, index), self.part(cx, rhs)];
-        let vs = self.sequence(cx, parts, &mut pre, false);
+        let vs = self.sequence_place(cx, parts, &mut pre);
         let Some(vs) = vs else {
             return Some(never(pre));
         };
@@ -685,7 +690,12 @@ impl Builder<'_> {
         };
         let mut parts = vec![(recv_l, rt.clone())];
         parts.extend(args.iter().map(|a| self.part(cx, &a.value)));
-        let Some(mut vs) = self.sequence(cx, parts, &mut pre, false) else {
+        let vs = if mutates {
+            self.sequence_place(cx, parts, &mut pre)
+        } else {
+            self.sequence(cx, parts, &mut pre, false)
+        };
+        let Some(mut vs) = vs else {
             return never(pre);
         };
         let r = vs.remove(0);
