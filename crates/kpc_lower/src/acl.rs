@@ -345,7 +345,7 @@ impl Builder<'_> {
         rt: &Ty,
         name: &str,
         r: CExpr,
-        vs: Vec<CExpr>,
+        mut vs: Vec<CExpr>,
         args: &[HirArg],
         mut pre: Vec<CStmt>,
     ) -> Lowered {
@@ -370,23 +370,7 @@ impl Builder<'_> {
                     unit_stmt(pre, mcall(r, "set", a))
                 }
                 "prod" if vs.len() == 1 => {
-                    // `prod(l..r)`：範囲の値を受けて両端を取り出す
-                    self.use_rt(RuntimeId::Range);
-                    let t = self.fresh(cx, "r");
-                    pre.push(CStmt::Decl {
-                        ty: CType::Range,
-                        name: t.clone(),
-                        init: Some(CExpr::Call {
-                            f: "kp_range_contig".into(),
-                            targs: vec![],
-                            args: vs,
-                            pos: Some(pos),
-                        }),
-                        konst: true,
-                    });
-                    let ends = ["kp_range_lo", "kp_range_hi"]
-                        .map(|f| CExpr::call(f, vec![CExpr::var(&t)]))
-                        .to_vec();
+                    let ends = self.range_ends(cx, vs.pop().unwrap(), &mut pre, pos);
                     let a = self.acl_ints(cx, ends, &[true, true], &mut pre, pos);
                     value(pre, mcall(r, name, a))
                 }
@@ -395,6 +379,11 @@ impl Builder<'_> {
                     value(pre, mcall(r, name, a))
                 }
                 "apply" => {
+                    if self.ty_of(cx, &args[0].value) == Ty::Range {
+                        let f = vs.pop().unwrap();
+                        vs = self.range_ends(cx, vs.pop().unwrap(), &mut pre, pos);
+                        vs.push(f);
+                    }
                     let k = vs.len();
                     let mut which = vec![true; k - 1];
                     which.push(false);
@@ -404,7 +393,6 @@ impl Builder<'_> {
                 "max_right" | "min_left" => {
                     let ft = self.ty(cx, args[1].value.id);
                     let fct = self.cty(&ft);
-                    let mut vs = vs;
                     let f = vs.pop().unwrap();
                     let t = self.fresh(cx, "t");
                     pre.push(CStmt::Decl {
@@ -439,6 +427,9 @@ impl Builder<'_> {
                         unit_stmt(pre, mcall(r, "add", a))
                     }
                     (OpaqueTy::Fenwick, "sum") => {
+                        if vs.len() == 1 {
+                            vs = self.range_ends(cx, vs.pop().unwrap(), &mut pre, pos);
+                        }
                         let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
                         value(pre, mcall(r, "sum", a))
                     }
@@ -471,6 +462,33 @@ impl Builder<'_> {
             }
             _ => unreachable!(),
         }
+    }
+
+    /// 区間として渡された範囲（`prod(l..r)` など）の両端を取り出す。歩幅が 1 かは
+    /// デバッグ用で確かめる。
+    fn range_ends(
+        &mut self,
+        cx: &mut FnCx,
+        range: CExpr,
+        pre: &mut Vec<CStmt>,
+        pos: Pos,
+    ) -> Vec<CExpr> {
+        self.use_rt(RuntimeId::Range);
+        let t = self.fresh(cx, "r");
+        pre.push(CStmt::Decl {
+            ty: CType::Range,
+            name: t.clone(),
+            init: Some(CExpr::Call {
+                f: "kp_range_contig".into(),
+                targs: vec![],
+                args: vec![range],
+                pos: Some(pos),
+            }),
+            konst: true,
+        });
+        ["kp_range_lo", "kp_range_hi"]
+            .map(|f| CExpr::call(f, vec![CExpr::var(&t)]))
+            .to_vec()
     }
 
     /// 位置の引数（`which` が真のもの）を `kp_to_int` に通す。

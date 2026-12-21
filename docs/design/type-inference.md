@@ -777,9 +777,9 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | --- | --- |
 | `segtree(A, op = f, e = x)` | 新しい AclSiteId `s` を作る（作った場所とインスタンスの組ごとに 1 つ）。`A ≡ Vec(S)`、`op` の 2 つの仮引数と戻り値 `≡ S`、`x ⊑ S`（`e = -INF` は `S` が `float` なら負の無限大）。結果は `Acl(s)` |
 | `lazy_segtree(A, op, e, mapping, composition, id)` | 上に加えて `id ⊑ F`（作用素の型 `F` は `id` から）、`mapping` の仮引数 `≡ (F, S)` と戻り値 `≡ S`、`composition` の仮引数 `≡ (F, F)` と戻り値 `≡ F` |
-| `Acl(s)` のメソッド | 位置の引数 `p`・`l`・`r` は `⊑ Int`。`set(p, x)` 【書】：`x ⊑ S`。`get(p)` / `prod(l, r)` / `all_prod()`：→ `S`。`prod(r)`（引数が 1 個で数値でないとき）：`r ⊑ Range` → `S`。`apply(p, f)` / `apply(l, r, f)` 【書】：`f ⊑ F`。`max_right(l, g)` / `min_left(r, g)`：`g` の仮引数 `≡ S`、戻り値 `≡ Bool` → `Int` |
+| `Acl(s)` のメソッド | 位置の引数 `p`・`l`・`r` は `⊑ Int`。`set(p, x)` 【書】：`x ⊑ S`。`get(p)` / `prod(l, r)` / `all_prod()`：→ `S`。`prod(r)`（引数が 1 個で数値でないとき）：`r ⊑ Range` → `S`。`apply(p, f)` / `apply(l, r, f)` 【書】：`f ⊑ F`。`apply(r, f)`（第 1 引数が `Range`）【書】：`f ⊑ F`。`max_right(l, g)` / `min_left(r, g)`：`g` の仮引数 `≡ S`、戻り値 `≡ Bool` → `Int` |
 | `dsu(n)` | `Dsu`。`n` と各メソッドの頂点の引数は `⊑ Int`。`merge` 【書】 → `Int`、`same` → `Bool`、`leader` / `size` → `Int`、`groups()` → `Vec(Vec(Int))` |
-| `fenwick(n)` | `Fenwick`。`n`・`p`・`l`・`r` は `⊑ Int`。`add(p, x)` 【書】：`x ⊑ Int`、`sum(l, r)` → `Int` |
+| `fenwick(n)` | `Fenwick`。`n`・`p`・`l`・`r` は `⊑ Int`。`add(p, x)` 【書】：`x ⊑ Int`、`sum(l, r)` → `Int`、`sum(r)`（引数が 1 個で数値でないとき）：`r ⊑ Range` → `Int` |
 | `scc_graph(n)` | `SccGraph`。`add_edge` 【書】、`scc()` → `Vec(Vec(Int))` |
 | `max_flow(n)` | `MfGraph`。`add_edge(a, b, cap)` 【書】 → `Int`、`flow(s, t)` 【書】 → `Int` |
 | `mcf_graph(n)` | `McfGraph`。`add_edge(a, b, cap, cost)` 【書】 → `Int`、`flow(s, t)` 【書】 → `Tuple(Int, Int)` |

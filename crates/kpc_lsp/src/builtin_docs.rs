@@ -729,8 +729,8 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         ),
         (R::Seg | R::Other, "all_prod") => d("seg.all_prod() -> S", "全体の積"),
         (R::Seg | R::Other, "apply") => d(
-            "seg.apply(p: int, f: F)\nseg.apply(l: int, r: int, f: F)",
-            "作用素 f を作用させる（遅延セグ木）",
+            "seg.apply(p: int, f: F)\nseg.apply(l: int, r: int, f: F)\nseg.apply(r: range, f: F)",
+            "作用素 f を p 番目か [l, r) に作用させる（遅延セグ木）。`seg.apply(l..r, f)`・`seg.apply(l..=r, f)` とも書ける（歩幅が 1 でない範囲はエラー）",
         ),
         (R::Seg | R::Other, "max_right") => d(
             "seg.max_right(l: int, g: |x: S| -> bool) -> int",
@@ -759,9 +759,10 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Opaque(OpaqueTy::Fenwick) | R::Other, "add") => {
             d("fw.add(p: int, x: int)", "p 番目に x を足す")
         }
-        (R::Opaque(OpaqueTy::Fenwick) | R::Other, "sum") => {
-            d("fw.sum(l: int, r: int) -> int", "[l, r) の和")
-        }
+        (R::Opaque(OpaqueTy::Fenwick) | R::Other, "sum") => d(
+            "fw.sum(l: int, r: int) -> int\nfw.sum(r: range) -> int",
+            "[l, r) の和。`fw.sum(l..r)`・`fw.sum(l..=r)` とも書ける（歩幅が 1 でない範囲はエラー）",
+        ),
         (R::Opaque(OpaqueTy::SccGraph), "add_edge") => {
             d("g.add_edge(a: int, b: int)", "辺 a → b を足す")
         }
@@ -1002,7 +1003,7 @@ mod tests {
         let fw = Ty::Opaque(OpaqueTy::Fenwick);
         assert_eq!(
             method(Some(&fw), "sum").unwrap().sig,
-            "fw.sum(l: int, r: int) -> int"
+            "fw.sum(l: int, r: int) -> int\nfw.sum(r: range) -> int"
         );
         let mcf = Ty::Opaque(OpaqueTy::McfGraph);
         assert!(

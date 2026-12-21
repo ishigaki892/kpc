@@ -1818,16 +1818,17 @@ impl Infer<'_> {
                         Done(false)
                     }
                     "apply" if f.is_some() => {
-                        // `apply(l..r, f)` は数は合うが、範囲を 2 つに分ける案内を出す
-                        let ranged = n == 2 && self.is_range_arg(&args[0]);
-                        if ranged || !self.pos_arity(name, args, 2, 3, span) {
-                            if ranged {
-                                self.range_arity_error(name, n, "2〜3 個", span);
-                            }
+                        if !self.pos_arity(name, args, 2, 3, span) {
                             return Bad;
                         }
-                        for a in &args[..n - 1] {
-                            self.flow_int(a);
+                        // `apply(l..r, f)` は `apply(l, r, f)` と同じ
+                        if n == 2 && self.is_range_arg(&args[0]) {
+                            let r = self.known(Shape::Range);
+                            self.flow(args[0].var, r, Some(self.here(args[0].node)), args[0].span);
+                        } else {
+                            for a in &args[..n - 1] {
+                                self.flow_int(a);
+                            }
                         }
                         let last = args[n - 1];
                         self.flow(last.var, f.unwrap(), Some(self.here(last.node)), last.span);
@@ -1854,6 +1855,15 @@ impl Infer<'_> {
                     }
                     _ => Missing,
                 }
+            }
+            // `sum(l..r)` は `sum(l, r)` と同じ
+            Shape::Opaque(OpaqueTy::Fenwick)
+                if name == "sum" && n == 1 && self.num_of(args[0].var).is_none() =>
+            {
+                let r = self.known(Shape::Range);
+                self.flow(args[0].var, r, Some(self.here(args[0].node)), args[0].span);
+                self.set_out(out, Shape::Num(NumTy::Int), span);
+                Done(false)
             }
             Shape::Opaque(o) => {
                 let (want, mutates, result): (usize, bool, Option<Shape>) = match (o, name) {
