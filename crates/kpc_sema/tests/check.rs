@@ -288,6 +288,32 @@ fn helps_fit_the_case() {
 }
 
 #[test]
+fn search_and_digit_builtins() {
+    ok(
+        "a = [1, 2]\nx: int = a.index(2)\ny = a.index(3, -1)\nz: int = a.remove_at(0)\na.remove_at(0)\nprint(x, y, z)",
+    );
+    ok(
+        "s = \"abc\"\nprint(s.index(\"b\"), s.index('c', -1), a_max([1, 2]))\nfn a_max(a) { return argmax(a) + a.argmin() }",
+    );
+    ok(
+        "x: [int] = digits(10, 2) + digits(5, base = 3)\ny: int = from_digits(x, base = 2)\nz: [int] = lis([1.5, 2.5], strict = false)\nprint(y, z, ctz(y))",
+    );
+    ok(
+        "for (dx, dy) in DIR4 { print(dx + dy) }\nd: [(int, int)] = DIR8\nd.push((0, 0))\nDIR4 = 3\nprint(DIR4 + 1)",
+    );
+    err("DIR4[0] = (1, 1)", &["S0002@1:1"]);
+    err("DIR4.push((1, 1))", &["S0002@1:1"]);
+    err("for mut d in DIR4 { d.0 = 1 }", &["S0002@1:14"]);
+    err("print(digits(5, 2, base = 3))", &["T0008@1:20"]);
+    err("print(digits(5, bas = 3))", &["T0008@1:17"]);
+    err("print([1].index(\"a\"))", &["T0001@1:17"]);
+    err("print(argmax(set[1]))", &["T0001@1:14"]);
+    ok("struct P { x: int }\nprint(argmax([P(1)]))");
+    err("mod 998244353\nprint(argmax([mint(1)]))", &["S0007@2:7"]);
+    err("mod 998244353\nprint(lis([mint(1)]))", &["S0007@2:7"]);
+}
+
+#[test]
 fn let_tuple_annotation() {
     ok("let (a, b): (int, float) = (1, 2)\nlet c, d: (float, [int]) = 1, []\nprint(a, b, c, d)");
     err(

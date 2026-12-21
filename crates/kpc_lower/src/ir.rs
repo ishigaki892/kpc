@@ -232,6 +232,7 @@ const PURE_HELPERS: &[&str] = &[
     "kp_isqrt_",
     "kp_icbrt_",
     "kp_bit_",
+    "kp_ctz_",
     "kp_is_prime",
     "kp_map_cref",
     "kp_i128",
@@ -368,6 +369,7 @@ pub enum RuntimeId {
     Conv,
     Num,
     Math,
+    Dir,
     Nt,
     Range,
     Idx,
@@ -392,7 +394,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 30] = [
+    pub const ALL: [RuntimeId; 31] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -402,6 +404,7 @@ impl RuntimeId {
         RuntimeId::Conv,
         RuntimeId::Num,
         RuntimeId::Math,
+        RuntimeId::Dir,
         RuntimeId::Nt,
         RuntimeId::Range,
         RuntimeId::Idx,
@@ -439,6 +442,7 @@ impl RuntimeId {
             Conv => (&[Fail], &[]),
             Num => (&[Core], &[Fail]),
             Math => (&[Fail], &[]),
+            Dir => (&[Core], &[]),
             Nt => (&[Core], &[Fail]),
             Range => (&[Core], &[Fail]),
             Idx => (&[Range], &[Fail]),

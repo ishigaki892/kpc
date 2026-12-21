@@ -7,6 +7,13 @@ inline i64 kp_str_count(const std::string& s, const std::string& t) {
     }
     return n;
 }
+inline i64 kp_str_index_or(const std::string& s, const std::string& t, i64 d) {
+    std::size_t i = s.find(t);
+    return i == std::string::npos ? d : (i64)i;
+}
+inline i64 kp_str_index(const std::string& s, const std::string& t) {
+    return kp_str_index_or(s, t, -1);
+}
 inline std::string kp_str_replace(const std::string& s, const std::string& a, const std::string& b) {
     if (a.empty()) {
         return s;

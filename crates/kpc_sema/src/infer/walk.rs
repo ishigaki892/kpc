@@ -552,6 +552,11 @@ impl Infer<'_> {
                 BuiltinConst::I128Min | BuiltinConst::I128Max => {
                     self.known(Shape::Num(NumTy::I128))
                 }
+                BuiltinConst::Dir4 | BuiltinConst::Dir8 => {
+                    let (a, b) = (self.int(), self.int());
+                    let t = self.known(Shape::Tuple(vec![a, b]));
+                    self.vec_of(t)
+                }
                 // 浮動小数点リテラルと同じく、行き先の型（float か f80）を受け取る
                 BuiltinConst::Pi | BuiltinConst::E => {
                     self.new_var(State::Open(Lower::FloatLit), true)

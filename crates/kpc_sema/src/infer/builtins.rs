@@ -27,6 +27,8 @@ fn method_form(name: &str) -> Option<Builtin> {
         "sum" => Builtin::Sum,
         "sorted" => Builtin::Sorted,
         "reversed" => Builtin::Reversed,
+        "argmax" => Builtin::ArgMax,
+        "argmin" => Builtin::ArgMin,
         "max_by_key" => Builtin::MaxByKey,
         "min_by_key" => Builtin::MinByKey,
         "find" => Builtin::Find,
@@ -49,6 +51,12 @@ pub(super) fn builtin_fixed_result(b: Builtin) -> bool {
             | Builtin::Any
             | Builtin::Popcount
             | Builtin::BitLength
+            | Builtin::Ctz
+            | Builtin::Digits
+            | Builtin::FromDigits
+            | Builtin::Lis
+            | Builtin::ArgMax
+            | Builtin::ArgMin
             | Builtin::IsPrime
             | Builtin::Primes
             | Builtin::Factorize
@@ -121,6 +129,8 @@ impl Infer<'_> {
         }
         let allowed: &[&str] = match b {
             Builtin::Print => &["sep", "end"],
+            Builtin::Digits | Builtin::FromDigits => &["base"],
+            Builtin::Lis => &["strict"],
             Builtin::Segtree => &["op", "e"],
             Builtin::LazySegtree => &["op", "e", "mapping", "composition", "id"],
             _ => &[],
@@ -597,13 +607,73 @@ impl Infer<'_> {
                 self.unify(out, v, span);
                 true
             }
-            B::Popcount | B::BitLength => {
+            B::Popcount | B::BitLength | B::Ctz => {
                 if !self.arity(b, &pos, 1, 1, span) {
                     self.set_error(out);
                     return true;
                 }
                 self.set_out(out, Shape::Num(NumTy::Int), span);
                 self.int_check(&pos[0]);
+                true
+            }
+            // 第 2 引数は省略でき、名前付きでも書ける
+            B::Digits | B::FromDigits | B::Lis => {
+                if !self.arity(b, &pos, 1, 2, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                if let Some((n, ns)) = args.get(2).and_then(|a| a.name) {
+                    let n = self.interner.resolve(n);
+                    self.error(
+                        codes::NAMED_ARG,
+                        ns,
+                        format!("`{n}` を位置の引数と名前付き引数の両方で渡している"),
+                        "どちらか 1 つにする",
+                    );
+                    self.set_error(out);
+                    return true;
+                }
+                if let Some(o) = args.get(1) {
+                    if b == B::Lis {
+                        let bl = self.known(Shape::Bool);
+                        self.flow(o.var, bl, Some(self.here(o.node)), o.span);
+                    } else {
+                        self.flow_int(o);
+                    }
+                }
+                match b {
+                    B::Digits => {
+                        self.flow_int(&pos[0]);
+                        let v = self.vec_int();
+                        self.unify(out, v, span);
+                    }
+                    B::FromDigits => {
+                        let v = self.vec_int();
+                        self.flow(pos[0].var, v, Some(self.here(pos[0].node)), pos[0].span);
+                        self.set_out(out, Shape::Num(NumTy::Int), span);
+                    }
+                    _ => {
+                        let t = self.open();
+                        let v = self.vec_of(t);
+                        self.unify(pos[0].var, v, pos[0].span);
+                        let r = self.vec_int();
+                        self.unify(out, r, span);
+                    }
+                }
+                true
+            }
+            B::ArgMax | B::ArgMin => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                self.set_out(out, Shape::Num(NumTy::Int), span);
+                let Some(s) = self.shape_or_wait(pos[0].var) else {
+                    return false;
+                };
+                if !matches!(s, Shape::Coll(CollTy::Vec, _)) {
+                    self.builtin_bad(b, &pos[0], "配列");
+                }
                 true
             }
             B::IsPrime | B::Primes | B::Factorize | B::Divisors => {
@@ -1513,8 +1583,25 @@ impl Infer<'_> {
                             return Bad;
                         }
                         self.flow_int(&args[0]);
-                        self.set_out(out, Shape::Unit, span);
+                        self.elem_out(t, out, span);
                         Done(true)
+                    }
+                    (CollTy::Vec, "index") => {
+                        if !self.method_arity(name, n, 1, 2, span) {
+                            return Bad;
+                        }
+                        self.lookup(
+                            args[0].var,
+                            t,
+                            Some(self.here(args[0].node)),
+                            args[0].span,
+                            false,
+                        );
+                        if let Some(d) = args.get(1) {
+                            self.flow_int(d);
+                        }
+                        self.set_out(out, Shape::Num(NumTy::Int), span);
+                        Done(false)
                     }
                     (CollTy::Vec, "extend") => {
                         if !self.method_arity(name, n, 1, 1, span) {
@@ -1739,6 +1826,23 @@ impl Infer<'_> {
                         }
                         _ => self.set_out(out, Shape::Bool, span),
                     }
+                    Done(false)
+                }
+                "index" => {
+                    if !self.method_arity(name, n, 1, 2, span) {
+                        return Bad;
+                    }
+                    self.watch(
+                        Deferred::CharOrStr {
+                            v: args[0].var,
+                            span: args[0].span,
+                        },
+                        &[],
+                    );
+                    if let Some(d) = args.get(1) {
+                        self.flow_int(d);
+                    }
+                    self.set_out(out, Shape::Num(NumTy::Int), span);
                     Done(false)
                 }
                 "upper" | "lower" => {

@@ -1348,6 +1348,11 @@ impl<'a> Builder<'a> {
                     (BuiltinConst::IntMax, _) => CExpr::Lit(CLit::Named("kp_INT_MAX".into())),
                     (BuiltinConst::I128Min, _) => CExpr::Lit(CLit::Named("kp_I128_MIN".into())),
                     (BuiltinConst::I128Max, _) => CExpr::Lit(CLit::Named("kp_I128_MAX".into())),
+                    // 断片 `dir` の定数。写しを作らないよう名前のまま使う
+                    (BuiltinConst::Dir4 | BuiltinConst::Dir8, _) => {
+                        self.use_rt(RuntimeId::Dir);
+                        CExpr::Raw(format!("kp_{}", which.name()))
+                    }
                     (BuiltinConst::Pi | BuiltinConst::E, Ty::Float | Ty::F80) => {
                         let n = if *which == BuiltinConst::Pi {
                             "pi"

@@ -15,3 +15,15 @@ inline std::vector<std::string> kp_str_split_c(const std::string& s, const std::
     kp_str_check_pat(t, "split", sp);
     return kp_str_split(s, t);
 }
+inline i64 kp_str_index_or_c(const std::string& s, const std::string& t, i64 d, kp_span sp) {
+    kp_str_check_pat(t, "index", sp);
+    return kp_str_index_or(s, t, d);
+}
+inline i64 kp_str_index_c(const std::string& s, const std::string& t, kp_span sp) {
+    kp_str_check_pat(t, "index", sp);
+    i64 i = kp_str_index(s, t);
+    if (i < 0) {
+        kp_fail(sp, "index で探した文字列 \"" + t + "\" がありません");
+    }
+    return i;
+}

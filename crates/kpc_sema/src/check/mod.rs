@@ -346,6 +346,8 @@ impl Checker<'_> {
             | HirPlaceKind::TupleIndex { base, .. } => {
                 if let Some(s) = root_sym(base) {
                     self.read_only(s, self.span(p.id), w);
+                } else if let Some(c) = root_const(base) {
+                    self.builtin_const_write(c, self.span(p.id), w);
                 }
             }
             HirPlaceKind::Tuple(ps) => {
@@ -360,7 +362,23 @@ impl Checker<'_> {
     fn write_expr(&mut self, e: &HirExpr, w: Write) {
         if let Some(s) = root_sym(e) {
             self.read_only(s, self.span(e.id), w);
+        } else if let Some(c) = root_const(e) {
+            self.builtin_const_write(c, self.span(e.id), w);
         }
+    }
+
+    fn builtin_const_write(&mut self, c: BuiltinConst, at: Span, w: Write) {
+        let n = c.name();
+        let d = Diagnostic::new(
+            codes::READ_ONLY,
+            at,
+            format!(
+                "`{n}` は書き換えられない（組み込み定数）ので、{}はできない",
+                w.text()
+            ),
+        )
+        .help(format!("書き換えるなら `d = {n}` のように変数に入れる"));
+        self.push(d);
     }
 
     fn read_only(&mut self, sym: SymbolId, at: Span, w: Write) {
@@ -398,7 +416,7 @@ impl Checker<'_> {
             codes::READ_ONLY,
             at,
             format!(
-                "`{name}` は書き換えられない（{reason}）ので{}できない",
+                "`{name}` は書き換えられない（{reason}）ので、{}はできない",
                 w.text()
             ),
         )
@@ -859,7 +877,13 @@ impl Checker<'_> {
                     self.needs(b.name(), &t, true, at);
                 }
             }
-            Builtin::Sorted | Builtin::Compress | Builtin::LowerBound | Builtin::UpperBound => {
+            Builtin::Sorted
+            | Builtin::Compress
+            | Builtin::LowerBound
+            | Builtin::UpperBound
+            | Builtin::ArgMax
+            | Builtin::ArgMin
+            | Builtin::Lis => {
                 if let Some(t) = first_ty.as_ref().and_then(Self::elem_ty) {
                     self.needs(b.name(), &t, true, at);
                 }
@@ -904,7 +928,9 @@ impl Checker<'_> {
                         "sort" | "sorted" | "max" | "min" | "compress" => {
                             self.needs(name, &el, true, self.span(e.id))
                         }
-                        "dedup" | "rle" | "count" => self.needs(name, &el, false, self.span(e.id)),
+                        "dedup" | "rle" | "count" | "index" => {
+                            self.needs(name, &el, false, self.span(e.id))
+                        }
                         _ => {}
                     }
                 }
@@ -1251,6 +1277,19 @@ fn strip_paren(e: &HirExpr) -> &HirExpr {
 }
 
 /// 式が指す変数（要素・フィールド・スライスはその土台）。
+/// 書き換えの対象の根が組み込み定数か（`DIR4[0]` など）。
+fn root_const(e: &HirExpr) -> Option<BuiltinConst> {
+    match &e.kind {
+        HirExprKind::Const { which, .. } => Some(*which),
+        HirExprKind::Index { base, .. }
+        | HirExprKind::Field { base, .. }
+        | HirExprKind::TupleIndex { base, .. }
+        | HirExprKind::Slice { base, .. }
+        | HirExprKind::Paren(base) => root_const(base),
+        _ => None,
+    }
+}
+
 fn root_sym(e: &HirExpr) -> Option<SymbolId> {
     match &e.kind {
         HirExprKind::Var(s) => Some(*s),

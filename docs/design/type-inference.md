@@ -101,7 +101,7 @@ Dec 19, 2026 · @石垣
 | `FloatLit` |  |  | `FloatLit` | `Num(Float ⊔ U)` |
 | `Num(T)` |  |  |  | `Num(T ⊔ U)` |
 
-`IntLit` は `Int`、`I128Lit` は `I128`、`FloatLit` は `Float` として 3.4 の束に当てはめる。`INF` の印は下限ではなく、リテラルのノードに付ける（5.1）。組み込み定数の `PI`・`E` は浮動小数点リテラルと同じく `FloatLit` の下限で受け取れる型変数にする。
+`IntLit` は `Int`、`I128Lit` は `I128`、`FloatLit` は `Float` として 3.4 の束に当てはめる。`INF` の印は下限ではなく、リテラルのノードに付ける（5.1）。組み込み定数の `PI`・`E` は浮動小数点リテラルと同じく `FloatLit` の下限で受け取れる型変数にする。`DIR4`・`DIR8` は `Vec(Tuple(Int, Int))`。
 
 未確定の同値類はさらに次の 4 つの属性を持つ。
 
@@ -677,7 +677,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 - 「`x ⊑ T`」は引数を要素の型へ流入させる（書き込む引数）。「`x ≤ T`」は照会（4.4）で、探すだけの引数は要素の型を広げない（`s.count(1.5)` で `s` の要素が `float` になったりしない）。どちらもリテラルの行き先は `T` になるので、`s.ge(x, INF)` の `INF` は要素の型を受け取る
 - 位置・長さ・個数・添字・頂点の番号を表す引数（`rand(lo, hi)`、`kth(i)`、`dsu(n)` の `n`、`merge(a, b)`、`segtree` の `set(p, x)` の `p`、`bfs(g, s)` の `s` など）は、表に書いていなくても `⊑ Int`。`int` に広げられない型（`float` など）を渡したら T0001
 - 【書】は受け手（または第 1 引数）を書き換える。第 1 引数は書き込みの文脈になる
-- 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`reversed`・`max_by_key`・`min_by_key`・`find`・`fold`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
+- 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`reversed`・`argmax`・`argmin`・`max_by_key`・`min_by_key`・`find`・`fold`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
 - 数値（`int`・`i128`・`float`・`f80`）には `x.max(y)`・`x.min(y)` の形がある。`max(x, y)`・`min(x, y)` と同じ規則（`x ⊑ J`、`y ⊑ J`）で、引数は 1 個だけ。受け手が数値の下限だけのときも待たずに解く
 - 整数（`int`・`i128`）には `x.bit(i)`（`i ⊑ Int` → `Bool`）がある。整数かは `NumCheck` で型の確定時に確かめる
 - `comb`・`perm` の値は保留の制約 `ModCtx` で見張る。落ち着いた呼び出しが無くなったところで（未確定のインスタンスを作る前）、ソースの早いものから 1 つずつ、同じインスタンスの中の流入の先・演算の相手と結果・複合代入の左辺・比較の相手を値の型変数から順にたどり、最初に見つかった modint にする。見つからなければ `mod` の値の `Mint`、`mod` も無ければ T0024
@@ -692,6 +692,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `max(a, b, ...)` / `min(a, b, ...)` | 2 つ以上：各引数 `⊑ J`（`J` は新しい型変数） | `J` |
 | `sum(a)` | `Vec(N)`・`Deque(N)`・`Set(N)`・`MultiSet(N)`・`OrdSet(N)`・`HashSet(N)`・`Range` | 要素の型（`Range` は `Int`） |
 | `sorted(a)` / `reversed(a)` | `Vec(T)`、`Str` | 同じ型 |
+| `argmax(a)` / `argmin(a)` | `Vec(T)`（`T` は大小を比べられる型。意味検査） | `Int` |
 | `max_by_key(a, f)` / `min_by_key(a, f)` | `Vec(T)`、`f` の仮引数 `≡ T`（戻り値は大小を比べられる型。意味検査） | `T` |
 | `find(a, f[, d])` | `Vec(T)`、`f` の仮引数 `≡ T`、戻り値 `≡ Bool`、`d ≤ T` | `T` |
 | `fold(a, init, f)` | `Vec(T)`、`init ⊑ J`、`f` の仮引数 `≡ J`・`≡ T`、`f` の戻り値 `⊑ J`（`J` は新しい型変数） | `J` |
@@ -700,6 +701,10 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `compress(a)` | `Vec(T)` | `Tuple(Vec(Int), Vec(T))` |
 | `rle(a)` | `Vec(T)`、`Str` | `Vec(Tuple(T, Int))`、`Vec(Tuple(Char, Int))` |
 | `popcount(x)` | `Z` | `Int` |
+| `ctz(x)` | `Z` | `Int` |
+| `digits(n[, base])` | `n ⊑ Int`、`base ⊑ Int`（名前付きでも位置でもよい） | `Vec(Int)` |
+| `from_digits(a[, base])` | `a ⊑ Vec(Int)`、`base ⊑ Int` | `Int` |
+| `lis(a[, strict])` | `Vec(T)`（`T` は大小を比べられる型。意味検査）、`strict ⊑ Bool` | `Vec(Int)` |
 | `isqrt(x)` / `icbrt(x)` | `Z` | 同じ型 |
 | `bit_length(x)` | `Z` | `Int` |
 | `comb(n, r)` / `perm(n, r)` | `n ⊑ Int`、`r ⊑ Int` | modint（下の段落） |
@@ -742,7 +747,9 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `Vec(T)` | `push(x)` 【書】 | `x ⊑ T` → `Unit` |
 |  | `pop()` 【書】 | → `T` |
 |  | `sort()` 【書】、`rev()` 【書】、`dedup()` 【書】 | → `Unit` |
-|  | `insert(i, x)` 【書】、`remove_at(i)` 【書】 | `i ⊑ Int`、`x ⊑ T` → `Unit` |
+|  | `insert(i, x)` 【書】 | `i ⊑ Int`、`x ⊑ T` → `Unit` |
+|  | `remove_at(i)` 【書】 | `i ⊑ Int` → `T`（消した値） |
+|  | `index(x[, d])` | `x ≤ T`、`d ⊑ Int` → `Int` |
 |  | `extend(b)` 【書】 | `b ⊑ Vec(T)` → `Unit` |
 |  | `count(x)` | `x ≤ T` → `Int` |
 |  | `sort_by_key(f)` 【書】 | `f` の仮引数 `≡ T` → `Unit` |
@@ -765,6 +772,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `Mint(P)`・`Dmint(K)` | `val()`、`inv()` | → `Int`、→ 同じ型 |
 | `Str` | `[i]`・スライス・`len`・`+`・`in` | 5.2・5.5 |
 |  | `rev()` 【書】 | → `Unit` |
+|  | `index(t[, d])` | `t` は `Str` か `Char`、`d ⊑ Int` → `Int` |
 |  | `count(t)`、`starts_with(t)` / `ends_with(t)`、`split(t)` | `t` は `Str` か `Char` → `Int`、`Bool`、`Vec(Str)` |
 |  | `replace(a, b)`、`upper()` / `lower()` | `a`・`b` は `Str` か `Char` → `Str` |
 |  | `join(a)` | `a ≡ Vec(Str)` → `Str` |

@@ -48,11 +48,57 @@ inline void kp_vec_insert_c(std::vector<T>& a, i64 i, const T& x, kp_span sp) {
     kp_vec_insert<T>(a, i, x);
 }
 template <class T>
-inline void kp_vec_remove_at_c(std::vector<T>& a, i64 i, kp_span sp) {
+inline T kp_vec_remove_at_c(std::vector<T>& a, i64 i, kp_span sp) {
     if (i < 0 || i >= (i64)a.size()) {
         kp_fail(sp, "添字 " + std::to_string(i) + " が範囲外です (len = " + std::to_string(a.size()) + ")");
     }
-    kp_vec_remove_at<T>(a, i);
+    return kp_vec_remove_at<T>(a, i);
+}
+template <class T, class E>
+inline i64 kp_vec_index_c(const std::vector<T>& a, const T& x, kp_span sp) {
+    i64 i = kp_vec_index_or<T, E>(a, x, -1);
+    if (i < 0) {
+        kp_fail(sp, "index で探した値が配列にありません (len = " + std::to_string(a.size()) + ")");
+    }
+    return i;
+}
+template <class T, class L>
+inline i64 kp_argmax_c(const std::vector<T>& a, kp_span sp) {
+    if (a.empty()) {
+        kp_fail(sp, "空の配列の argmax です");
+    }
+    return kp_argmax<T, L>(a);
+}
+template <class T, class L>
+inline i64 kp_argmin_c(const std::vector<T>& a, kp_span sp) {
+    if (a.empty()) {
+        kp_fail(sp, "空の配列の argmin です");
+    }
+    return kp_argmin<T, L>(a);
+}
+inline std::vector<i64> kp_digits_c(i64 n, i64 b, kp_span sp) {
+    if (b < 2) {
+        kp_fail(sp, "digits の基数が 2 より小さいです (" + std::to_string(b) + ")");
+    }
+    if (n < 0) {
+        kp_fail(sp, "digits の引数が負です (" + std::to_string(n) + ")");
+    }
+    return kp_digits(n, b);
+}
+inline i64 kp_from_digits_c(const std::vector<i64>& a, i64 b, kp_span sp) {
+    if (b < 2) {
+        kp_fail(sp, "from_digits の基数が 2 より小さいです (" + std::to_string(b) + ")");
+    }
+    i64 r = 0;
+    for (i64 x : a) {
+        if (x < 0 || x >= b) {
+            kp_fail(sp, "from_digits の桁 " + std::to_string(x) + " が範囲外です (基数 " + std::to_string(b) + ")");
+        }
+        if (__builtin_mul_overflow(r, b, &r) || __builtin_add_overflow(r, x, &r)) {
+            kp_fail(sp, "int のオーバーフローです (from_digits)");
+        }
+    }
+    return r;
 }
 template <class T, class K, class F, class L>
 inline T kp_max_by_key_c(const std::vector<T>& a, const F& f, kp_span sp) {

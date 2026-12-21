@@ -55,7 +55,10 @@ fn builtin_cost(b: Builtin) -> &'static str {
         B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
         B::Abs | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => "O(1)",
         B::Tan | B::Asin | B::Acos | B::Atan | B::Hypot | B::Log2 | B::Log10 => "O(1)",
-        B::BitLength | B::Icbrt => "O(1)",
+        B::BitLength | B::Ctz | B::Icbrt => "O(1)",
+        B::Digits | B::FromDigits => "O(桁数)",
+        B::Lis => "O(n log n)",
+        B::ArgMax | B::ArgMin => "O(n)",
         B::IsPrime => "O(log n)",
         B::Primes => "O(n log log n)",
         B::Factorize => "およそ O(n^(1/4))",
@@ -126,6 +129,14 @@ fn builtin_text(b: Builtin) -> Doc {
             "reversed(a: [T] | str) -> 同じ型",
             "逆順にした写しを返す。その場で逆順にするのは `a.rev()`",
         ),
+        B::ArgMax => d(
+            "argmax(a: [T]) -> int",
+            "最大の要素の添字。同じ値が複数あれば最初のもの。空ならエラー",
+        ),
+        B::ArgMin => d(
+            "argmin(a: [T]) -> int",
+            "最小の要素の添字。同じ値が複数あれば最初のもの。空ならエラー",
+        ),
         B::MaxByKey => d(
             "max_by_key(a: [T], f: |x: T| -> K) -> T",
             "f(x) が最大の要素。同じ値が複数あれば最初のもの。空ならエラー",
@@ -163,6 +174,22 @@ fn builtin_text(b: Builtin) -> Doc {
         B::BitLength => d(
             "bit_length(x: int | i128) -> int",
             "2 進数で書いたときの桁数（最も上の立っているビットの番号 + 1）。0 なら 0、負ならエラー",
+        ),
+        B::Ctz => d(
+            "ctz(x: int | i128) -> int",
+            "下から続く 0 のビットの数（最も下の立っているビットの番号）。`ctz(0)` は 64（`i128` は 128）",
+        ),
+        B::Digits => d(
+            "digits(n: int, base: int = 10) -> [int]",
+            "n を base 進数で書いた各桁を上の桁から並べた配列。`digits(0)` は `[0]`。負ならエラー",
+        ),
+        B::FromDigits => d(
+            "from_digits(a: [int], base: int = 10) -> int",
+            "上の桁から並べた各桁を base 進数として読んだ値（`digits` の逆）。空なら 0。0 以上 base 未満でない桁があればエラー",
+        ),
+        B::Lis => d(
+            "lis(a: [T], strict: bool = true) -> [int]",
+            "最長増加部分列の添字の配列。長さは `len(lis(a))`、値は `[a[i] for i in lis(a)]`。`strict = false` なら同じ値が続いてもよい（広義）",
         ),
         B::Icbrt => d(
             "icbrt(x: int | i128) -> 同じ型",
@@ -445,6 +472,14 @@ fn constant_text(c: BuiltinConst) -> Doc {
             "PI: float | f80",
             "円周率。行き先の型で `float` か `f80` になる。同じ名前の変数を作れば隠せる",
         ),
+        BuiltinConst::Dir4 => d(
+            "DIR4: [(int, int)]",
+            "4 方向の差 `[(-1, 0), (0, 1), (1, 0), (0, -1)]`（行, 列。上から時計回り）。同じ名前の変数を作れば隠せる",
+        ),
+        BuiltinConst::Dir8 => d(
+            "DIR8: [(int, int)]",
+            "8 方向の差 `[(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]`（行, 列。上から時計回り）。同じ名前の変数を作れば隠せる",
+        ),
         BuiltinConst::E => d(
             "E: float | f80",
             "ネイピア数（自然対数の底）。行き先の型で `float` か `f80` になる。同じ名前の変数（辺の数の `E` など）を作れば隠せる",
@@ -469,6 +504,11 @@ pub fn named_arg(b: Builtin, name: &str) -> Option<Doc> {
     Some(match (b, name) {
         (Builtin::Print, "sep") => d("sep: str = \" \"", "値と値の間に出す文字列"),
         (Builtin::Print, "end") => d("end: str = \"\\n\"", "最後に出す文字列"),
+        (Builtin::Digits | Builtin::FromDigits, "base") => d("base: int = 10", "基数（2 以上）"),
+        (Builtin::Lis, "strict") => d(
+            "strict: bool = true",
+            "真なら狭義（同じ値を続けない）、偽なら広義",
+        ),
         (Builtin::Segtree | Builtin::LazySegtree, "op") => {
             d("op = |x: S, y: S| -> S", "モノイドの演算")
         }
@@ -550,10 +590,10 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
         (R::Num, "max" | "min") => "O(1)",
         (R::Num, "bit") => "O(1)",
-        (R::Vec, "insert" | "remove_at" | "count") => "O(n)",
+        (R::Vec, "insert" | "remove_at" | "count" | "index") => "O(n)",
         (R::Vec, "extend") => "O(足す要素の数)（償却）",
         (R::Vec, "rev" | "dedup" | "map") | (R::Str, "rev" | "upper" | "lower") => "O(n)",
-        (R::Str, "count" | "split" | "replace") => {
+        (R::Str, "count" | "index" | "split" | "replace") => {
             "O(n)（文字列の長さ n。最悪は O(n × 探す文字列の長さ)）"
         }
         (R::Str, "starts_with" | "ends_with") => "O(len(t))",
@@ -628,8 +668,12 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
             "x が a[i] になるように入れ、後ろを 1 つずらす（0 <= i <= len(a)）",
         ),
         (R::Vec | R::Other, "remove_at") => d(
-            "a.remove_at(i: int)",
-            "a[i] を消し、後ろを前に詰める（値は返さない）",
+            "a.remove_at(i: int) -> T",
+            "a[i] を消し、後ろを前に詰める。消した値を返す",
+        ),
+        (R::Vec | R::Other, "index") => d(
+            "a.index(x: T) -> int\na.index(x: T, d: int) -> int",
+            "x と等しい最初の要素の添字。無ければ d、d を書いていなければエラー",
         ),
         (R::Vec | R::Other, "extend") => d(
             "a.extend(b: [T])",
@@ -640,6 +684,10 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Str, "count") => d(
             "s.count(t: str | char) -> int",
             "s の中に t が重ならずに現れる回数。t が空ならエラー",
+        ),
+        (R::Str, "index") => d(
+            "s.index(t: str | char) -> int\ns.index(t: str | char, d: int) -> int",
+            "s の中に t が最初に現れる位置。無ければ d、d を書いていなければエラー。t が空ならエラー",
         ),
         (R::Str | R::Other, "starts_with") => {
             d("s.starts_with(t: str | char) -> bool", "s が t で始まるか")
@@ -841,6 +889,8 @@ const METHOD_FORM: &[Builtin] = &[
     Builtin::Sum,
     Builtin::Sorted,
     Builtin::Reversed,
+    Builtin::ArgMax,
+    Builtin::ArgMin,
     Builtin::MaxByKey,
     Builtin::MinByKey,
     Builtin::Find,
@@ -889,7 +939,12 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
             Ty::Vec(_) => true,
             _ if matches!(
                 b,
-                Builtin::MaxByKey | Builtin::MinByKey | Builtin::Find | Builtin::Fold
+                Builtin::MaxByKey
+                    | Builtin::MinByKey
+                    | Builtin::Find
+                    | Builtin::Fold
+                    | Builtin::ArgMax
+                    | Builtin::ArgMin
             ) =>
             {
                 false

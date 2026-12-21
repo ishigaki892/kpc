@@ -137,8 +137,23 @@ inline void kp_vec_insert(std::vector<T>& a, i64 i, const T& x) {
     a.insert(a.begin() + i, x);
 }
 template <class T>
-inline void kp_vec_remove_at(std::vector<T>& a, i64 i) {
+inline T kp_vec_remove_at(std::vector<T>& a, i64 i) {
+    T x = std::move(a[i]);
     a.erase(a.begin() + i);
+    return x;
+}
+template <class T, class E>
+inline i64 kp_vec_index_or(const std::vector<T>& a, const T& x, i64 d) {
+    for (std::size_t i = 0; i < a.size(); i++) {
+        if (E{}(a[i], x)) {
+            return (i64)i;
+        }
+    }
+    return d;
+}
+template <class T, class E>
+inline i64 kp_vec_index(const std::vector<T>& a, const T& x) {
+    return kp_vec_index_or<T, E>(a, x, -1);
 }
 template <class T>
 inline void kp_vec_extend(std::vector<T>& a, const std::vector<T>& b) {
@@ -260,4 +275,72 @@ inline std::vector<std::vector<T>> kp_prefix2d(const std::vector<std::vector<T>>
 template <class T, class L>
 inline bool kp_next_permutation(std::vector<T>& a) {
     return std::next_permutation(a.begin(), a.end(), L{});
+}
+template <class T, class L>
+inline i64 kp_argmax(const std::vector<T>& a) {
+    std::size_t k = 0;
+    for (std::size_t i = 1; i < a.size(); i++) {
+        if (L{}(a[k], a[i])) {
+            k = i;
+        }
+    }
+    return (i64)k;
+}
+template <class T, class L>
+inline i64 kp_argmin(const std::vector<T>& a) {
+    std::size_t k = 0;
+    for (std::size_t i = 1; i < a.size(); i++) {
+        if (L{}(a[i], a[k])) {
+            k = i;
+        }
+    }
+    return (i64)k;
+}
+inline std::vector<i64> kp_digits(i64 n, i64 b) {
+    std::vector<i64> r;
+    do {
+        r.push_back(n % b);
+        n /= b;
+    } while (n > 0);
+    std::reverse(r.begin(), r.end());
+    return r;
+}
+inline i64 kp_from_digits(const std::vector<i64>& a, i64 b) {
+    i64 r = 0;
+    for (i64 x : a) {
+        r = r * b + x;
+    }
+    return r;
+}
+template <class T, class L>
+inline std::vector<i64> kp_lis(const std::vector<T>& a, bool strict) {
+    std::vector<i64> t;
+    std::vector<i64> p(a.size(), -1);
+    for (i64 i = 0; i < (i64)a.size(); i++) {
+        std::size_t lo = 0;
+        std::size_t hi = t.size();
+        while (lo < hi) {
+            std::size_t m = (lo + hi) / 2;
+            if (strict ? L{}(a[t[m]], a[i]) : !L{}(a[i], a[t[m]])) {
+                lo = m + 1;
+            } else {
+                hi = m;
+            }
+        }
+        if (lo > 0) {
+            p[i] = t[lo - 1];
+        }
+        if (lo == t.size()) {
+            t.push_back(i);
+        } else {
+            t[lo] = i;
+        }
+    }
+    std::vector<i64> r(t.size());
+    i64 k = t.empty() ? -1 : t.back();
+    for (std::size_t j = t.size(); j-- > 0;) {
+        r[j] = k;
+        k = p[k];
+    }
+    return r;
 }

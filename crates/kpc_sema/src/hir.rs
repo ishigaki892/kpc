@@ -447,6 +447,8 @@ pub enum Builtin {
     Sum,
     Sorted,
     Reversed,
+    ArgMax,
+    ArgMin,
     MaxByKey,
     MinByKey,
     Find,
@@ -459,6 +461,10 @@ pub enum Builtin {
     Popcount,
     Isqrt,
     BitLength,
+    Ctz,
+    Digits,
+    FromDigits,
+    Lis,
     Icbrt,
     IsPrime,
     Primes,
@@ -544,6 +550,8 @@ impl Builtin {
         ("sum", Builtin::Sum),
         ("sorted", Builtin::Sorted),
         ("reversed", Builtin::Reversed),
+        ("argmax", Builtin::ArgMax),
+        ("argmin", Builtin::ArgMin),
         ("max_by_key", Builtin::MaxByKey),
         ("min_by_key", Builtin::MinByKey),
         ("find", Builtin::Find),
@@ -556,6 +564,10 @@ impl Builtin {
         ("popcount", Builtin::Popcount),
         ("isqrt", Builtin::Isqrt),
         ("bit_length", Builtin::BitLength),
+        ("ctz", Builtin::Ctz),
+        ("digits", Builtin::Digits),
+        ("from_digits", Builtin::FromDigits),
+        ("lis", Builtin::Lis),
         ("icbrt", Builtin::Icbrt),
         ("is_prime", Builtin::IsPrime),
         ("primes", Builtin::Primes),
@@ -719,6 +731,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "is_upper",
     "is_lower",
     "remove_at",
+    "index",
     "extend",
     "bit",
 ];
@@ -734,6 +747,10 @@ pub enum BuiltinConst {
     Pi,
     /// ネイピア数（`float` か `f80`）。
     E,
+    /// 4 方向の差（上から時計回り）。`[(int, int)]`。
+    Dir4,
+    /// 8 方向の差（上から時計回り）。`[(int, int)]`。
+    Dir8,
 }
 
 impl BuiltinConst {
@@ -746,19 +763,16 @@ impl BuiltinConst {
         ("I128_MAX", BuiltinConst::I128Max),
         ("PI", BuiltinConst::Pi),
         ("E", BuiltinConst::E),
+        ("DIR4", BuiltinConst::Dir4),
+        ("DIR8", BuiltinConst::Dir8),
     ];
 
     pub fn from_name(s: &str) -> Option<BuiltinConst> {
-        Some(match s {
-            "INF" => BuiltinConst::Inf,
-            "INT_MIN" => BuiltinConst::IntMin,
-            "INT_MAX" => BuiltinConst::IntMax,
-            "I128_MIN" => BuiltinConst::I128Min,
-            "I128_MAX" => BuiltinConst::I128Max,
-            "PI" => BuiltinConst::Pi,
-            "E" => BuiltinConst::E,
-            _ => return None,
-        })
+        Self::ALL.iter().find(|(n, _)| *n == s).map(|(_, c)| *c)
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(_, c)| *c == self).unwrap().0
     }
 }
 

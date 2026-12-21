@@ -1,0 +1,2 @@
+print(1)
+print(from_digits([1, 2], base = 2))

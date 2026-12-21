@@ -318,6 +318,38 @@ impl Builder<'_> {
                     pos,
                 )
             }
+            Builtin::Ctz => {
+                self.use_rt(RuntimeId::Num);
+                let f = format!("kp_ctz_{}", int_suffix(&atys[0]));
+                call(&f, vec![], vs, None)
+            }
+            Builtin::Digits | Builtin::FromDigits => {
+                self.use_rt(RuntimeId::Builtin);
+                if vs.len() == 1 {
+                    vs.push(CExpr::Lit(CLit::Int(10)));
+                }
+                call(&format!("kp_{}", b.name()), vec![], vs, pos)
+            }
+            Builtin::Lis => {
+                let Ty::Vec(el) = &atys[0] else {
+                    unreachable!()
+                };
+                self.use_rt(RuntimeId::Builtin);
+                if vs.len() == 1 {
+                    vs.push(CExpr::Lit(CLit::Bool(true)));
+                }
+                let l = CType::Named(self.less_ty(el));
+                call("kp_lis", vec![self.elem_storage(el), l], vs, None)
+            }
+            Builtin::ArgMax | Builtin::ArgMin => {
+                let Ty::Vec(el) = &atys[0] else {
+                    unreachable!()
+                };
+                self.use_rt(RuntimeId::Builtin);
+                let l = CType::Named(self.less_ty(el));
+                let f = format!("kp_{}", b.name());
+                call(&f, vec![self.elem_storage(el), l], vs, pos)
+            }
             Builtin::Icbrt | Builtin::BitLength => {
                 self.use_rt(RuntimeId::Num);
                 let f = format!("kp_{}_{}", b.name(), int_suffix(&atys[0]));
@@ -772,6 +804,22 @@ impl Builder<'_> {
                 Ty::Coll(K::Set | K::MultiSet | K::OrdSet | K::OrdMultiSet | K::HashSet, _),
                 "insert",
             ) => unit_stmt(pre, mcall(r, "insert", vs)),
+            (Ty::Vec(el), "index") => {
+                self.use_rt(RuntimeId::Builtin);
+                let eq = if **el == Ty::Bool {
+                    vs[0] = CExpr::Cast(CType::Char, Box::new(vs[0].clone()));
+                    "std::equal_to<char>".into()
+                } else {
+                    self.eq_ty(el)
+                };
+                let targs = vec![self.elem_storage(el), CType::Named(eq)];
+                let (f, pos) = match vs.len() {
+                    1 => ("kp_vec_index", pos),
+                    _ => ("kp_vec_index_or", None),
+                };
+                vs.insert(0, r);
+                value(pre, helper(f, targs, vs, pos))
+            }
             (Ty::Vec(el), "insert" | "remove_at" | "extend" | "count") => {
                 self.use_rt(RuntimeId::Builtin);
                 let mut targs = vec![self.elem_storage(el)];
@@ -787,6 +835,12 @@ impl Builder<'_> {
                         CType::Named(self.eq_ty(el))
                     });
                     return value(pre, helper("kp_vec_count", targs, vs, None));
+                }
+                if name == "remove_at" {
+                    return value(
+                        pre,
+                        bool_cast(el, helper("kp_vec_remove_at", targs, vs, pos)),
+                    );
                 }
                 let pos = if name == "extend" { None } else { pos };
                 unit_stmt(pre, helper(&format!("kp_vec_{name}"), targs, vs, pos))
@@ -831,7 +885,7 @@ impl Builder<'_> {
                     helper(&format!("kp_char_{name}"), vec![], vec![r], None),
                 )
             }
-            (Ty::Str, "count" | "starts_with" | "ends_with" | "split" | "replace") => {
+            (Ty::Str, "count" | "index" | "starts_with" | "ends_with" | "split" | "replace") => {
                 // char の引数は 1 文字の文字列にそろえる
                 for (v, a) in vs.iter_mut().zip(args) {
                     if self.ty_of(cx, &a.value) == Ty::Char {
@@ -848,8 +902,12 @@ impl Builder<'_> {
                     value(pre, mcall(r, name, vs))
                 } else {
                     self.use_rt(RuntimeId::Text);
+                    let f = match (name, vs.len()) {
+                        ("index", 2) => "kp_str_index_or".to_string(),
+                        _ => format!("kp_str_{name}"),
+                    };
                     vs.insert(0, r);
-                    value(pre, helper(&format!("kp_str_{name}"), vec![], vs, pos))
+                    value(pre, helper(&f, vec![], vs, pos))
                 }
             }
             (Ty::Str, "upper" | "lower" | "join") => {

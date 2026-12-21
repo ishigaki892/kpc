@@ -1440,8 +1440,11 @@ impl<'a> Resolver<'a> {
                         BuiltinConst::IntMax => Some(i64::MAX as i128),
                         BuiltinConst::I128Min => Some(i128::MIN),
                         BuiltinConst::I128Max => Some(i128::MAX),
-                        // 整数でない（浮動小数点の const は実行時に作る）
-                        BuiltinConst::Pi | BuiltinConst::E => None,
+                        // 整数でない（浮動小数点と配列の const は実行時に作る）
+                        BuiltinConst::Pi
+                        | BuiltinConst::E
+                        | BuiltinConst::Dir4
+                        | BuiltinConst::Dir8 => None,
                     });
                 }
                 let Some(Item::Const(c)) = self.items.get(&n.sym).copied() else {
