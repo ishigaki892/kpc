@@ -74,6 +74,35 @@ struct RunResult {
     stderr: Vec<u8>,
 }
 
+/// g++ と実行を同時に動かす数をコア数までに抑える（このファイルのテスト全体で共通）。
+/// 全ファイル分を一度に起動すると取り合いになって、かえって遅くなる。
+struct Slots {
+    free: std::sync::Mutex<usize>,
+    cv: std::sync::Condvar,
+}
+
+struct Slot(&'static Slots);
+
+fn slot() -> Slot {
+    static SLOTS: std::sync::OnceLock<Slots> = std::sync::OnceLock::new();
+    let s = SLOTS.get_or_init(|| Slots {
+        free: std::sync::Mutex::new(std::thread::available_parallelism().map_or(4, |n| n.get())),
+        cv: std::sync::Condvar::new(),
+    });
+    let mut n =
+        s.cv.wait_while(s.free.lock().unwrap(), |n| *n == 0)
+            .unwrap();
+    *n -= 1;
+    Slot(s)
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap() += 1;
+        self.0.cv.notify_one();
+    }
+}
+
 /// 変換 → コンパイル → 実行。コンパイルに失敗したら g++ のメッセージ付きで panic する。
 fn build_and_run(g: &gxx::Gxx, kp: &Path, mode: Mode, input: &[u8]) -> RunResult {
     build_and_run_root(g, kp, mode, kpc::RootKind::Top, input)
@@ -101,6 +130,7 @@ fn build_and_run_root(
     let exe = dir.join("main");
     let src = to_cpp_root(kp, mode, root);
     std::fs::write(&cpp, &src).unwrap();
+    let _slot = slot();
     if let Err(msg) = g.compile(&cpp, &exe, mode) {
         panic!(
             "{} ({tag}): g++ が通らない:\n{msg}\n--- #line を外した C++ ---\n{}",
@@ -139,28 +169,28 @@ fn s(b: &[u8]) -> String {
 }
 
 /// 全部の組を並べて動かし、失敗をまとめて報告する。
-fn run_all<F>(files: Vec<PathBuf>, f: F)
+fn run_all<T, F>(jobs: Vec<T>, f: F)
 where
-    F: Fn(&Path) -> Result<(), String> + Sync,
+    T: Sync,
+    F: Fn(&T) -> Result<(), String> + Sync,
 {
     let errors: Vec<String> = std::thread::scope(|sc| {
-        let hs: Vec<_> = files
-            .iter()
-            .map(|p| {
-                let f = &f;
-                sc.spawn(move || {
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(p))).unwrap_or_else(
-                        |e| {
-                            Err(e
-                                .downcast_ref::<String>()
-                                .cloned()
-                                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
-                                .unwrap_or_default())
-                        },
-                    )
+        let hs: Vec<_> =
+            jobs.iter()
+                .map(|p| {
+                    let f = &f;
+                    sc.spawn(move || {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(p)))
+                            .unwrap_or_else(|e| {
+                                Err(e
+                                    .downcast_ref::<String>()
+                                    .cloned()
+                                    .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                                    .unwrap_or_default())
+                            })
+                    })
                 })
-            })
-            .collect();
+                .collect();
         hs.into_iter()
             .filter_map(|h| h.join().unwrap().err())
             .collect()
@@ -242,27 +272,34 @@ fn runtime_errors() {
 #[test]
 fn roots() {
     let Some(g) = gxx_or_skip() else { return };
-    run_all(kp_files("roots"), |kp| {
-        let input = read_or_empty(&kp.with_extension("in"));
-        for (root, ext, inp) in [
-            (kpc::RootKind::Top, "out", &input[..]),
-            (kpc::RootKind::Gen, "gen.out", &[][..]),
-            (kpc::RootKind::Brute, "brute.out", &input[..]),
+    let mut jobs = Vec::new();
+    for kp in kp_files("roots") {
+        for (root, ext) in [
+            (kpc::RootKind::Top, "out"),
+            (kpc::RootKind::Gen, "gen.out"),
+            (kpc::RootKind::Brute, "brute.out"),
         ] {
-            let expected = read_or_empty(&kp.with_extension(ext));
             for mode in [Mode::Debug, Mode::Submit] {
-                let r = build_and_run_root(g, kp, mode, root, inp);
-                if r.code != Some(0) || r.stdout != expected {
-                    return Err(format!(
-                        "{} ({root:?} {mode:?}): 終了コード {:?}\n--- 期待 ---\n{}--- 実際 ---\n{}--- stderr ---\n{}",
-                        kp.display(),
-                        r.code,
-                        s(&expected),
-                        s(&r.stdout),
-                        s(&r.stderr)
-                    ));
-                }
+                jobs.push((kp.clone(), root, ext, mode));
             }
+        }
+    }
+    run_all(jobs, |(kp, root, ext, mode)| {
+        let input = match root {
+            kpc::RootKind::Gen => Vec::new(),
+            _ => read_or_empty(&kp.with_extension("in")),
+        };
+        let expected = read_or_empty(&kp.with_extension(ext));
+        let r = build_and_run_root(g, kp, *mode, *root, &input);
+        if r.code != Some(0) || r.stdout != expected {
+            return Err(format!(
+                "{} ({root:?} {mode:?}): 終了コード {:?}\n--- 期待 ---\n{}--- 実際 ---\n{}--- stderr ---\n{}",
+                kp.display(),
+                r.code,
+                s(&expected),
+                s(&r.stdout),
+                s(&r.stderr)
+            ));
         }
         Ok(())
     });
@@ -274,71 +311,75 @@ fn driver() {
     if gxx_or_skip().is_none() {
         return;
     }
-    let kpc = env!("CARGO_BIN_EXE_kpc");
-    let run = |args: &[&str]| {
-        let o = Command::new(kpc).args(args).output().unwrap();
-        (o.status.code(), s(&o.stdout))
-    };
-    let p = |sub: &str| programs_dir(sub).to_string_lossy().into_owned();
-    let (c, out) = run(&["test", &p("driver/samples_ok.kp")]);
-    assert_eq!(c, Some(0), "{out}");
-    assert!(out.contains("2 / 2 通過"), "{out}");
-    let (c, out) = run(&["test", &p("driver/samples_ng.kp")]);
-    assert_eq!(c, Some(1), "{out}");
-    assert!(
-        out.contains("sample 2: 不一致") && out.contains("1 / 2 通過"),
-        "{out}"
+    // どれも別のプロセス（作業用のディレクトリも別）なので並べて動かす
+    type Case = (
+        &'static [&'static str],
+        &'static str,
+        &'static [&'static str],
+        fn(Option<i32>, &str, &str),
     );
-    let (c, out) = run(&[
-        "stress",
-        &p("roots/stress.kp"),
-        "--iter",
-        "5",
-        "--seed",
-        "1",
-    ]);
-    assert_eq!(c, Some(0), "{out}");
-    let (c, out) = run(&[
-        "stress",
-        &p("driver/stress_bug.kp"),
-        "--iter",
-        "200",
-        "--seed",
-        "1",
-    ]);
-    assert_eq!(c, Some(1), "{out}");
-    assert!(
-        out.contains("（シード 4）: 本体と brute の出力が違う"),
-        "{out}"
-    );
-    // kpc run：標準入力はそのまま渡し、--no-input なら空。終了コードはプログラムのもの
-    let rr = p("driver/run_read.kp");
-    let mut child = Command::new(kpc)
-        .args(["run", &rr])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    use std::io::Write;
-    child.stdin.take().unwrap().write_all(b"21\n").unwrap();
-    let o = child.wait_with_output().unwrap();
-    assert_eq!(
-        (o.status.code(), s(&o.stdout)),
-        (Some(0), "hello\n42\n".into())
-    );
-    let o = Command::new(kpc)
-        .args(["run", "--no-input", &rr])
-        .output()
-        .unwrap();
-    assert_eq!(
-        (o.status.code(), s(&o.stdout)),
-        (Some(101), "hello\n".into())
-    );
-    assert!(
-        s(&o.stderr).contains("run_read.kp:2:6: 実行時エラー"),
-        "{}",
-        s(&o.stderr)
-    );
+    let cases: Vec<Case> = vec![
+        (&["test"], "driver/samples_ok.kp", &[], |c, out, _| {
+            assert_eq!(c, Some(0), "{out}");
+            assert!(out.contains("2 / 2 通過"), "{out}");
+        }),
+        (&["test"], "driver/samples_ng.kp", &[], |c, out, _| {
+            assert_eq!(c, Some(1), "{out}");
+            assert!(
+                out.contains("sample 2: 不一致") && out.contains("1 / 2 通過"),
+                "{out}"
+            );
+        }),
+        (
+            &["stress"],
+            "roots/stress.kp",
+            &["--iter", "5", "--seed", "1"],
+            |c, out, _| assert_eq!(c, Some(0), "{out}"),
+        ),
+        (
+            &["stress"],
+            "driver/stress_bug.kp",
+            &["--iter", "200", "--seed", "1"],
+            |c, out, _| {
+                assert_eq!(c, Some(1), "{out}");
+                assert!(
+                    out.contains("（シード 4）: 本体と brute の出力が違う"),
+                    "{out}"
+                );
+            },
+        ),
+        // kpc run：標準入力はそのまま渡し、--no-input なら空。終了コードはプログラムのもの
+        (&["run"], "driver/run_read.kp", &[], |c, out, _| {
+            assert_eq!((c, out), (Some(0), "hello\n42\n"));
+        }),
+        (
+            &["run", "--no-input"],
+            "driver/run_read.kp",
+            &[],
+            |c, out, err| {
+                assert_eq!((c, out), (Some(101), "hello\n"));
+                assert!(err.contains("run_read.kp:2:6: 実行時エラー"), "{err}");
+            },
+        ),
+    ];
+    run_all(cases, |(before, file, after, check)| {
+        use std::io::Write;
+        let _slot = slot();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kpc"))
+            .args(*before)
+            .arg(programs_dir(file))
+            .args(*after)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // 標準入力を読まないコマンドが先に終わっていても、ここでは問題にしない
+        let _ = child.stdin.take().unwrap().write_all(b"21\n");
+        let o = child.wait_with_output().unwrap();
+        check(o.status.code(), &s(&o.stdout), &s(&o.stderr));
+        Ok(())
+    });
 }
 
 fn all_programs() -> Vec<PathBuf> {
