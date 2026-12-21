@@ -26,6 +26,7 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/pow.debug.cpp"),
         ),
         RuntimeId::Conv => ("", include_str!("../runtime/conv.debug.cpp")),
+        RuntimeId::Math => ("", include_str!("../runtime/math.debug.cpp")),
         RuntimeId::Num => (
             include_str!("../runtime/num.both.cpp"),
             include_str!("../runtime/num.debug.cpp"),

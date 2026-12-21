@@ -50,9 +50,10 @@ impl Infer<'_> {
                 span,
             } => self.try_cmp(op, l, r, l_node, r_node, node, chain, span),
             Deferred::In { l, r, l_node, span } => self.try_in(l, r, l_node, span),
-            Deferred::CharOrStr { .. } | Deferred::NumCheck { .. } | Deferred::ModCtx { .. } => {
-                false
-            }
+            Deferred::CharOrStr { .. }
+            | Deferred::NumCheck { .. }
+            | Deferred::PowInts { .. }
+            | Deferred::ModCtx { .. } => false,
             Deferred::Unary {
                 op,
                 e,

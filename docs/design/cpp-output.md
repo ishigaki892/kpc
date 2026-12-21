@@ -683,6 +683,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `ovf` | デバッグ用の `kp_add_*`・`kp_sub_*`・`kp_mul_*`・`kp_neg_*`・`kp_shl_*`・`kp_shr_*`（`__builtin_*_overflow`） | `fail`。デバッグ用だけ |
 | `pow` | `kp_ipow_i64`・`kp_ipow_i128`、`kp_mpow<M>` | `core`（デバッグ用は `ovf`・`fail`） |
 | `conv` | `kp_to_i64_from_f64` などの狭い変換、`kp_to_char`、`kp_to_int`（ACL の位置）、`kp_len` | `fail`。デバッグ用だけ（提出用ではどれも型変換に置き換わる。3.4） |
+| `math` | 定義域を確かめる `kp_sqrt<T>`・`kp_pow<T>`・`kp_asin<T>`・`kp_acos<T>`・`kp_log<T>`・`kp_log2<T>`・`kp_log10<T>`（`T` は `double` か `long double`） | `fail`。デバッグ用だけ（提出用は `std::sqrt` など） |
 | `num` | `kp_isqrt_*`、`kp_icbrt_*`、`kp_bit_length_*`、`kp_bit_*`、`kp_gcd_*`・`kp_lcm_*`、`kp_popcount_i128`、`kp_round_f64`、`kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付きで最小値のオーバーフローを検査）など | `core`（デバッグ用は `fail`） |
 | `nt` | `kp_is_prime`（ミラー・ラビン。底は最初の 12 個の素数）、`kp_factorize`（ポラード・ロー法）、`kp_divisors`、`kp_primes`（奇数だけの篩）。`factorize`・`divisors` はデバッグ用の `_c` 版で `n >= 1` を検査 | `core`（デバッグ用は `fail`） |
 | `iter` | `kp_combinations<T>`・`kp_permutations<T>`・`kp_subsets`（`next()` と `cur`）、作る関数 `kp_make_*`（デバッグ用の `_c` 版で個数・範囲を検査）、`kp_windows_count`、`kp_items<T, C>`・`kp_range_items` | `range`・`idx`（デバッグ用は `fail`） |
@@ -744,7 +745,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `lower_bound(a, x)`・`upper_bound(a, x)` | `(i64)(std::lower_bound(a.begin(), a.end(), x, L{}) - a.begin())` を持つ `kp_lower_bound<T, L>(a, x)`（`L` は 4.3 の比較）。`[bool]` は `x` を `(char)` にして渡す |
 | `gcd`・`lcm`・`floor_div`・`ceil_div`・`isqrt`・`popcount` | `kp_gcd_i64` など。`popcount` の `int` は `__builtin_popcountll((u64)x)` |
 | `abs` | 整数は `kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付き）、浮動小数点は `std::fabs(x)` |
-| `sqrt`・`pow`・`sin`・`cos`・`atan2`・`log`・`exp` | `std::sqrt(x)` など。引数は型変換で結果の型（`double` か `long double`）にそろえてから渡す |
+| `sqrt`・`pow`・`sin`・`cos`・`tan`・`asin`・`acos`・`atan`・`atan2`・`hypot`・`log`・`log2`・`log10`・`exp` | `std::sqrt(x)` など。引数は型変換で結果の型（`double` か `long double`）にそろえてから渡す。`sqrt`・`pow`・`asin`・`acos`・`log`・`log2`・`log10` はデバッグ用では検査ノード `kp_sqrt<double>(x, 位置)` などで定義域を確かめる |
 | `rand(lo, hi)`・`shuffle(a)`・`rand_choice(a)` | `kp_rand(lo, hi)`・`kp_shuffle<T>(a)`・`kp_rand_choice<T>(a)`（デバッグ用は `kp_rand_c`・`kp_rand_choice_c<T>` で、最後に位置を渡す）。`[bool]` の `rand_choice` は戻り値に `(bool)` を挟む |
 | `is_inf(x)`・`yesno(c)`・`utf8_chars(s)` | `kp_is_inf_i64(x)` など・`kp_yesno(c)`・`kp_utf8_chars(s)` |
 | `int(x)`・`char(x)`・`float(x)` など、`str(x)` | 6.3。`str(x)` は `kp_tostr_<型>(x)`（6.8） |

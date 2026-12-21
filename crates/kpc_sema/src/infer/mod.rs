@@ -300,6 +300,11 @@ enum Deferred {
         b: Builtin,
         span: Span,
     },
+    /// `pow` の引数が両方とも整数でないこと（型の確定時に確かめる）。None は整数リテラル。
+    PowInts {
+        args: [Option<TyVar>; 2],
+        span: Span,
+    },
     /// 数値でなければならない（`gcd` の引数など。型の確定時に確かめる）。
     NumCheck {
         v: TyVar,

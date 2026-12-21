@@ -375,20 +375,45 @@ impl Builder<'_> {
             | Builtin::Pow
             | Builtin::Sin
             | Builtin::Cos
+            | Builtin::Tan
+            | Builtin::Asin
+            | Builtin::Acos
+            | Builtin::Atan
             | Builtin::Atan2
+            | Builtin::Hypot
             | Builtin::Log
+            | Builtin::Log2
+            | Builtin::Log10
             | Builtin::Exp => {
                 // 引数は型変換で結果と同じ double か long double にそろっている
-                let f = match b {
-                    Builtin::Sqrt => "std::sqrt",
-                    Builtin::Pow => "std::pow",
-                    Builtin::Sin => "std::sin",
-                    Builtin::Cos => "std::cos",
-                    Builtin::Atan2 => "std::atan2",
-                    Builtin::Log => "std::log",
-                    _ => "std::exp",
-                };
-                call(f, vec![], vs, None)
+                let n = b.name();
+                let partial = matches!(
+                    b,
+                    Builtin::Sqrt
+                        | Builtin::Pow
+                        | Builtin::Asin
+                        | Builtin::Acos
+                        | Builtin::Log
+                        | Builtin::Log2
+                        | Builtin::Log10
+                );
+                let std = format!("std::{n}");
+                if partial {
+                    // 定義域の外はデバッグ用で実行時エラー（提出用は NaN・無限大のまま）
+                    self.use_rt(RuntimeId::Math);
+                    let vs: Vec<CExpr> = vs
+                        .into_iter()
+                        .map(|v| self.pure_or_temp(cx, v, &ty, &mut pre))
+                        .collect();
+                    CExpr::Check {
+                        f: format!("kp_{n}<{}>", self.cty(&ty).cpp()),
+                        inner: Box::new(CExpr::call(std, vs.clone())),
+                        args: vs,
+                        pos: self.pos(self.span(e.id)),
+                    }
+                } else {
+                    call(&std, vec![], vs, None)
+                }
             }
             Builtin::Gcd | Builtin::Lcm => {
                 self.use_rt(RuntimeId::Num);

@@ -698,6 +698,20 @@ impl Infer<'_> {
                         );
                     }
                 }
+                Deferred::PowInts { args, span } => {
+                    let int = args.iter().flatten().all(|v| {
+                        let t = self.fty(fin, *v, span);
+                        t.num().is_some_and(|n| n.is_int())
+                    });
+                    if int {
+                        self.error(
+                            codes::MISMATCH,
+                            span,
+                            "`pow` は浮動小数点の累乗（どちらの引数も整数）".to_string(),
+                            "整数の累乗は `x ** y` と書く。浮動小数点で計算するなら `pow(float(x), y)`",
+                        );
+                    }
+                }
                 Deferred::NumCheck { v, what, span } => {
                     let t = self.fty(fin, v, span);
                     if t.is_error() || t == Ty::Never {

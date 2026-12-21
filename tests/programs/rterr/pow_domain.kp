@@ -1,0 +1,3 @@
+print(1)
+x = -8.0
+print(pow(x, 0.5))

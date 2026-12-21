@@ -719,8 +719,25 @@ impl Infer<'_> {
                 );
                 true
             }
-            B::Sqrt | B::Sin | B::Cos | B::Log | B::Exp | B::Pow | B::Atan2 => {
-                let n = if matches!(b, B::Pow | B::Atan2) { 2 } else { 1 };
+            B::Sqrt
+            | B::Sin
+            | B::Cos
+            | B::Tan
+            | B::Asin
+            | B::Acos
+            | B::Atan
+            | B::Log
+            | B::Log2
+            | B::Log10
+            | B::Exp
+            | B::Pow
+            | B::Atan2
+            | B::Hypot => {
+                let n = if matches!(b, B::Pow | B::Atan2 | B::Hypot) {
+                    2
+                } else {
+                    1
+                };
                 if !self.arity(b, &pos, n, n, span) {
                     self.set_error(out);
                     return true;
@@ -728,6 +745,14 @@ impl Infer<'_> {
                 // 結果は float 以上：整数は float に変換して受け、f80 を渡せば f80
                 let f = self.known(Shape::Num(NumTy::Float));
                 self.flow(f, out, None, span);
+                if b == B::Pow {
+                    // 整数リテラルは行き先の float を受け取るので、流す前に見ておく
+                    let args = [0, 1].map(|i| match self.state(pos[i].var) {
+                        State::Open(Lower::IntLit | Lower::I128Lit) => None,
+                        _ => Some(pos[i].var),
+                    });
+                    self.watch(Deferred::PowInts { args, span }, &[]);
+                }
                 for a in &pos {
                     self.flow(a.var, out, Some(self.here(a.node)), a.span);
                 }

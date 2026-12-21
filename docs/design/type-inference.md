@@ -709,8 +709,8 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `transpose(g)` / `rotate_cw(g)` / `rotate_ccw(g)` | `Vec(R)`（`R` は `Vec(T)` か `Str`） | `Vec(R)` |
 | `prefix2d(g)` | `Vec(Vec(N))`（`N` は modint を除く） | 同じ型 |
 | `abs(x)` | `N`（modint を除く） | 同じ型 |
-| `sqrt(x)` / `sin(x)` / `cos(x)` / `log(x)` / `exp(x)` | `x ⊑ J`、`Float ⊑ J`（`J` は新しい型変数） | `J`（`Float` か `F80`） |
-| `pow(x, y)` / `atan2(y, x)` | 各引数 `⊑ J`、`Float ⊑ J` | `J`（`Float` か `F80`） |
+| `sqrt(x)` / `sin(x)` / `cos(x)` / `tan(x)` / `asin(x)` / `acos(x)` / `atan(x)` / `log(x)` / `log2(x)` / `log10(x)` / `exp(x)` | `x ⊑ J`、`Float ⊑ J`（`J` は新しい型変数） | `J`（`Float` か `F80`） |
+| `pow(x, y)` / `atan2(y, x)` / `hypot(x, y)` | 各引数 `⊑ J`、`Float ⊑ J`。`pow` の引数が両方とも整数（整数リテラルを含む）なら T0001（`x ** y` を案内する。型の確定時に見る） | `J`（`Float` か `F80`） |
 | `gcd(a, b)` / `lcm(a, b)` / `floor_div(a, b)` / `ceil_div(a, b)` | `Z`、各引数 `⊑ J` | `J` |
 | `rand(lo, hi)` | `⊑ Int` | `Int` |
 | `shuffle(a)` 【書】 | `Vec(T)` | `Unit` |

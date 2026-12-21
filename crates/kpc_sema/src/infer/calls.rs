@@ -748,6 +748,7 @@ impl Infer<'_> {
             | Deferred::CharOrStr { .. }
             | Deferred::Conv { .. }
             | Deferred::Look { .. }
+            | Deferred::PowInts { .. }
             | Deferred::NumCheck { .. } => {}
         }
     }

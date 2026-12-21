@@ -331,6 +331,14 @@ fn math_builtins() {
     err("x: int = sqrt(4)", &["T0001@1:10"]);
     err("mod 998244353\nm: mint = 2\nprint(abs(m))", &["T0001@3:11"]);
     err("print(pow(2))", &["T0007@1:7"]);
+    ok(
+        "x = tan(1) + asin(0.5) + acos(0) + atan(1) + hypot(3, 4) + log2(8) + log10(100)\ny: f80 = hypot(f80(3), 4)\nprint(x, y)",
+    );
+    // 両方が整数の pow は `**` を案内する
+    help("print(pow(2, 10))", "T0001", "整数の累乗は `x ** y` と書く");
+    err("n = 3\nprint(pow(n, 2))", &["T0001@2:7"]);
+    err("n: i128 = 3\nprint(pow(2, n))", &["T0001@2:7"]);
+    ok("n = 3\nm = 2\nm = 0.5\nprint(pow(n, 0.5), pow(2.0, n), pow(n, m), pow(float(n), 2))");
     err("x: int = PI", &["T0001@1:10"]);
 }
 

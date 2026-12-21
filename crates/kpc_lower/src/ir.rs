@@ -367,6 +367,7 @@ pub enum RuntimeId {
     Pow,
     Conv,
     Num,
+    Math,
     Nt,
     Range,
     Idx,
@@ -391,7 +392,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 29] = [
+    pub const ALL: [RuntimeId; 30] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -400,6 +401,7 @@ impl RuntimeId {
         RuntimeId::Pow,
         RuntimeId::Conv,
         RuntimeId::Num,
+        RuntimeId::Math,
         RuntimeId::Nt,
         RuntimeId::Range,
         RuntimeId::Idx,
@@ -436,6 +438,7 @@ impl RuntimeId {
             Pow => (&[Core], &[Fail]),
             Conv => (&[Fail], &[]),
             Num => (&[Core], &[Fail]),
+            Math => (&[Fail], &[]),
             Nt => (&[Core], &[Fail]),
             Range => (&[Core], &[Fail]),
             Idx => (&[Range], &[Fail]),
@@ -463,7 +466,12 @@ impl RuntimeId {
     pub fn debug_only(self) -> bool {
         matches!(
             self,
-            RuntimeId::Ovf | RuntimeId::Conv | RuntimeId::Clos | RuntimeId::Dbg | RuntimeId::Depth
+            RuntimeId::Ovf
+                | RuntimeId::Conv
+                | RuntimeId::Math
+                | RuntimeId::Clos
+                | RuntimeId::Dbg
+                | RuntimeId::Depth
         )
     }
 }

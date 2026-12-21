@@ -54,6 +54,7 @@ fn builtin_cost(b: Builtin) -> &'static str {
         }
         B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
         B::Abs | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => "O(1)",
+        B::Tan | B::Asin | B::Acos | B::Atan | B::Hypot | B::Log2 | B::Log10 => "O(1)",
         B::BitLength | B::Icbrt => "O(1)",
         B::IsPrime => "O(log n)",
         B::Primes => "O(n log log n)",
@@ -219,11 +220,11 @@ fn builtin_text(b: Builtin) -> Doc {
         ),
         B::Sqrt => d(
             "sqrt(x: float | f80) -> 同じ型",
-            "平方根。整数は `float` に変換して受ける。整数の平方根の切り捨ては `isqrt`",
+            "平方根。整数は `float` に変換して受ける。負ならエラー。整数の平方根の切り捨ては `isqrt`",
         ),
         B::Pow => d(
             "pow(x: float | f80, y: float | f80) -> float | f80",
-            "x の y 乗（浮動小数点）。整数は `float` に変換して受ける。整数の累乗は `x ** y`",
+            "x の y 乗（浮動小数点）。片方が整数なら `float` に変換する。両方が整数なら `x ** y` を使う（コンパイルエラー）。負の数の整数でない乗と 0 の負の乗はエラー",
         ),
         B::Sin => d("sin(x: float | f80) -> 同じ型", "正弦（ラジアン）"),
         B::Cos => d("cos(x: float | f80) -> 同じ型", "余弦（ラジアン）"),
@@ -231,7 +232,35 @@ fn builtin_text(b: Builtin) -> Doc {
             "atan2(y: float | f80, x: float | f80) -> float | f80",
             "点 (x, y) の偏角（ラジアン、-π〜π）",
         ),
-        B::Log => d("log(x: float | f80) -> 同じ型", "自然対数"),
+        B::Tan => d("tan(x: float | f80) -> 同じ型", "正接（ラジアン）"),
+        B::Asin => d(
+            "asin(x: float | f80) -> 同じ型",
+            "正弦の逆関数（-π/2〜π/2）。-1〜1 の外ならエラー",
+        ),
+        B::Acos => d(
+            "acos(x: float | f80) -> 同じ型",
+            "余弦の逆関数（0〜π）。-1〜1 の外ならエラー",
+        ),
+        B::Atan => d(
+            "atan(x: float | f80) -> 同じ型",
+            "正接の逆関数（-π/2〜π/2）。点の偏角は `atan2`",
+        ),
+        B::Hypot => d(
+            "hypot(x: float | f80, y: float | f80) -> float | f80",
+            "`sqrt(x * x + y * y)`（原点からの距離）",
+        ),
+        B::Log => d(
+            "log(x: float | f80) -> 同じ型",
+            "自然対数。0 以下ならエラー",
+        ),
+        B::Log2 => d(
+            "log2(x: float | f80) -> 同じ型",
+            "2 を底とする対数。0 以下ならエラー",
+        ),
+        B::Log10 => d(
+            "log10(x: float | f80) -> 同じ型",
+            "10 を底とする対数。0 以下ならエラー",
+        ),
         B::Exp => d("exp(x: float | f80) -> 同じ型", "e の x 乗"),
         B::Gcd => d("gcd(a: Z, b: Z) -> Z", "最大公約数"),
         B::Lcm => d("lcm(a: Z, b: Z) -> Z", "最小公倍数"),
