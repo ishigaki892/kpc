@@ -182,13 +182,14 @@ impl SexprPrinter<'_> {
                 v.push(self.expr(value));
                 self.list("let", v)
             }
-            StmtKind::LetMany { lhs, rhs } => self.list(
-                "let-many",
-                vec![
-                    self.paren_list(lhs.iter().map(|p| self.place(p)).collect()),
-                    self.paren_list(rhs.iter().map(|e| self.expr(e)).collect()),
-                ],
-            ),
+            StmtKind::LetMany { lhs, ty, rhs } => {
+                let mut v = vec![self.paren_list(lhs.iter().map(|p| self.place(p)).collect())];
+                if let Some(t) = ty {
+                    v.push(format!(":ty {}", self.ty(t)));
+                }
+                v.push(self.paren_list(rhs.iter().map(|e| self.expr(e)).collect()));
+                self.list("let-many", v)
+            }
             StmtKind::Assign { lhs, rhs } => {
                 if lhs.len() == 1 && rhs.len() == 1 {
                     self.list("assign", vec![self.place(&lhs[0]), self.expr(&rhs[0])])

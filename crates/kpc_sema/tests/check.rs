@@ -288,6 +288,18 @@ fn helps_fit_the_case() {
 }
 
 #[test]
+fn let_tuple_annotation() {
+    ok("let (a, b): (int, float) = (1, 2)\nlet c, d: (float, [int]) = 1, []\nprint(a, b, c, d)");
+    err(
+        "let (a, b): (int, int) = (1, 2.5)\nprint(a, b)",
+        &["T0001@1:26"],
+    );
+    err("let (a, b): int = (1, 2)", &["T0001@1:19"]);
+    err("let (a, b): (int, int, int) = (1, 2, 3)", &["T0015@1:31"]);
+    err("let a, b: (int, [int]) = 1, 2", &["T0001@1:29"]);
+}
+
+#[test]
 fn str_rev_is_a_writing_method() {
     ok("s = \"abc\"\ns.rev()\nprint(s)");
     err("const S = \"ab\"\nS.rev()", &["S0002@2:1"]);

@@ -200,18 +200,10 @@ impl<'a> Parser<'a> {
             self.bump_op();
             exprs.push(self.expr());
         }
-        if self.is(Punct::Colon) {
-            let at = self.bump_op().span;
-            let ty = self.ty();
-            let d = self
-                .diag(
-                    34,
-                    at.to(self.spans[ty.id.index()]),
-                    "`let` のタプルの左辺に型注釈は付けられない",
-                )
-                .help("型を書くなら 1 つずつ `let a: int = ...` と書く");
-            self.error(d);
-        }
+        let ty = self.is(Punct::Colon).then(|| {
+            self.bump_op();
+            self.ty()
+        });
         let rhs = if self.is(Punct::Eq) {
             self.bump_op();
             self.assign_rhs(&exprs)
@@ -226,7 +218,7 @@ impl<'a> Parser<'a> {
         for p in &lhs {
             self.let_place(p);
         }
-        StmtKind::LetMany { lhs, rhs }
+        StmtKind::LetMany { lhs, ty, rhs }
     }
 
     /// `let` の左辺は新しい変数の名前と `_`、それらのタプルだけ（P0034）。

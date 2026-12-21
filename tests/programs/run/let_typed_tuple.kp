@@ -1,0 +1,18 @@
+// `let` のタプルの左辺の型注釈（open-questions Q16）
+let (a, b): (int, float) = (1, 2)
+print(a, b)
+fn f() -> (int, int) { return (3, 4) }
+let (c, (d, _)): (float, (i128, [int])) = (5, (7, []))
+print(c, d)
+let e, g: (float, [int]) = 1, []
+g.push(2)
+print(e, g)
+let h, k: (int, int) = f()
+print(h + k)
+let _: int = 3
+testcases(1) {
+    let (a, s): (float, set<int>) = (1, set[])
+    s.insert(4)
+    print(a, len(s))
+}
+print(a)

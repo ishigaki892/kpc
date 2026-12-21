@@ -157,7 +157,18 @@ pub fn walk_stmt_kind<V: Visitor>(v: &mut V, kind: &StmtKind) {
             }
             v.visit_expr(value);
         }
-        StmtKind::Assign { lhs, rhs } | StmtKind::LetMany { lhs, rhs } => {
+        StmtKind::LetMany { lhs, ty, rhs } => {
+            for p in lhs {
+                v.visit_place(p);
+            }
+            if let Some(t) = ty {
+                v.visit_type(t);
+            }
+            for e in rhs {
+                v.visit_expr(e);
+            }
+        }
+        StmtKind::Assign { lhs, rhs } => {
             for p in lhs {
                 v.visit_place(p);
             }

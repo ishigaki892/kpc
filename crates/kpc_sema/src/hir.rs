@@ -345,7 +345,8 @@ pub struct HirStmt {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum HirStmtKind {
-    /// `x = e`・`a, b = e1, e2`・`let x = e`・`x: T = e`。`let` と型注釈付きは左辺が 1 つ。
+    /// `x = e`・`a, b = e1, e2`・`let x = e`・`x: T = e`。型注釈は左辺全体の型
+    /// （左辺が 2 つ以上ならタプル。`let a, b: (int, float) = 1, 2`）。
     Assign {
         lhs: Vec<HirPlace>,
         ty: Option<HirType>,

@@ -348,7 +348,7 @@ block        = '{' sep_list( stmt, SEP ) '}' ;
 stmt         = let_stmt | const_item | decl_stmt | read_stmt | assign_stmt
              | fn_item | expr_stmt ;
 let_stmt     = 'let' IDENT [ ':' type ] '=' expr
-             | 'let' let_place { ',' let_place } '=' expr { ',' expr } ;   (* 先頭が ( か _、または名前の次が , のとき *)
+             | 'let' let_place { ',' let_place } [ ':' type ] '=' expr { ',' expr } ;   (* 型は左辺全体のタプルの型。 先頭が ( か _、または名前の次が , のとき *)
 let_place    = IDENT | '_' | '(' let_place ',' [ let_place { ',' let_place } [ ',' ] ] ')' ;
 decl_stmt    = ( 'nonlocal' | 'global' ) IDENT { ',' IDENT } ;
 read_stmt    = 'read' read_item { ',' read_item } ;
@@ -365,7 +365,7 @@ expr_stmt    = expr ;
 - `nonlocal` と `global` は、関数・クロージャ・`testcases` の本体の先頭（ほかの文より前）にだけ書ける。後ろに書いたとき、最上位に書いたとき、`if`・`for` などの内側のブロックに書いたときはどれも P0015
 - どの文も、同じ行に次の文を続けるには `;` が要る。`}` で終わる式やネストした関数の定義も同じ（4.7）
 - 代入の読み方は 8.4 で詳しく書く。左辺と右辺の数の扱いは 7.7
-- `let` の左辺は名前 1 つか、名前と `_` のタプル（入れ子も）。`let a, b = 1, 2` のように括弧なしでも書け、左辺と右辺の数の扱いは 7.7 と同じ。左辺は代入と同じく式として読んでから作り直し（8.4）、要素やフィールドが混じっていれば P0034。タプルの左辺に型注釈は付けられない（P0034）
+- `let` の左辺は名前 1 つか、名前と `_` のタプル（入れ子も）。`let a, b = 1, 2` のように括弧なしでも書け、左辺と右辺の数の扱いは 7.7 と同じ。左辺は代入と同じく式として読んでから作り直し（8.4）、要素やフィールドが混じっていれば P0034。型注釈は後ろにまとめて `let (a, b): (int, float) = v` と書く（型は左辺全体のタプルの型。`let a, b: (int, float) = 1, 2` も同じ）
 
 ### 6.5 式
 
@@ -678,7 +678,7 @@ struct Field { id: NodeId, name: Ident, ty: TypeExpr }
 struct Block { id: NodeId, stmts: Vec<Stmt>, tail: Option<P<Expr>> }
 enum StmtKind {
     Let { name: Ident, ty: Option<TypeExpr>, value: Expr },
-    LetMany { lhs: Vec<Place>, rhs: Vec<Expr> },         // let (a, b) = v。左辺は Name・Wild・Tuple だけ
+    LetMany { lhs: Vec<Place>, ty: Option<TypeExpr>, rhs: Vec<Expr> }, // let (a, b): (T, U) = v。左辺は Name・Wild・Tuple だけ
     Assign { lhs: Vec<Place>, rhs: Vec<Expr> },          // 7.7 の表のどの形かは数で分かる
     AnnotAssign { name: Ident, ty: TypeExpr, value: Expr },
     Compound { op: CompoundOp, lhs: Place, rhs: Expr },   // += などと <?=・>?=
@@ -902,7 +902,7 @@ NodeId は構文解析が振り、名前解決も型推論も同じ番号を使�
 | P0031 | 値を使わないクロージャの文 | 行頭の `\|\| b` | 行頭が `\|\|` のときだけ「前の行に続けるなら行末に `\|\|`」と添える（4.6） |
 | P0032 | パターンの整数が `i128` に収まらない | `170141183460469231731687303715884105728 =>` |  |
 | P0033 | 入れ子が深すぎる（128 段まで） | ((((…)))) を 129 段重ねる | 式（単項の位置）・ブロック・型・read の型・パターン・for の束縛の入れ子を数え、128 段を超えたらそこを誤りのノードにする（else if の連鎖も 1 段と数える）。直し方は「途中の値を変数に入れて分ける」。再帰下降のスタックあふれを防ぐため |
-| P0034 | `let` のタプルの左辺の誤り | `let (a, b[0]) = v`、`let (a, b): (int, int) = v` | 要素なら「`let` を外す」、型注釈なら「1 つずつ `let a: int = ...`」 |
+| P0034 | `let` のタプルの左辺の誤り | `let (a, b[0]) = v` | 要素なら「`let` を外す」 |
 | P0036 | ラベルの後にループが無い | `'a: x = 1` |  |
 | P0037 | 空の `memo[]` | `memo[] fn f(i)` |  |
 | P1001（警告） | 行頭の `-` で始まる、値を使わない式文 | `a = b` の次の行の `-c` | 前の行に続けるなら行末に `-` |
@@ -1109,7 +1109,7 @@ main.kp:12:5: エラー[P0013]: 行頭の && は前の行に続かない
 | f 文字列の埋め込み式 | 中に文字列と f 文字列を書ける（`f"{d["k"]}"`、`f"{f"{x}"}"`）。1 行に収め、途中の改行と `"""` は L0012。複数行の f 文字列は無し |
 | 引数なしのクロージャ | `\|\| body` で書ける。空白を挟んだ `\| \| body` も同じ |
 | クロージャの仮引数 | 名前と型注釈だけ。タプルの分解（`\|(a, b)\|`）は初版では無し |
-| `let` の左辺 | 名前 1 つか、名前と `_` のタプル（2026-12-22 の依頼で広げた）。タプルの左辺に型注釈は付けられない |
+| `let` の左辺 | 名前 1 つか、名前と `_` のタプル（2026-12-22 の依頼で広げた）。型注釈は後ろにタプルの型でまとめる（2026-12-22 に決定。open-questions Q16） |
 | `for mut` | `for` の変数 1 つ全体にだけ。`for mut (a, b) in v` は書けない |
 | `impl` の中の `memo` | 書けない（P0022） |
 | 構造体リテラルの省略形 | `P { x, y }`（フィールド名だけ）は初版では無し |

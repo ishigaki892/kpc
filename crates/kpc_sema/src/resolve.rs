@@ -1711,10 +1711,11 @@ impl<'a> Resolver<'a> {
                     rhs: vec![rhs],
                 }
             }
-            ast::StmtKind::LetMany { lhs, rhs } => {
+            ast::StmtKind::LetMany { lhs, ty, rhs } => {
                 let rhs: Vec<HirExpr> = rhs.iter().map(|e| self.expr(e, true)).collect();
+                let ty = ty.as_ref().and_then(|t| self.ty(t));
                 let lhs: Vec<HirPlace> = lhs.iter().map(|p| self.let_place(p)).collect();
-                HirStmtKind::Assign { lhs, ty: None, rhs }
+                HirStmtKind::Assign { lhs, ty, rhs }
             }
             ast::StmtKind::Assign { lhs, rhs } => {
                 // 右辺が先（未決事項 29。名前の判定も右辺を読んでから）。

@@ -177,6 +177,8 @@ impl Infer<'_> {
                 if ty.is_none() {
                     self.note_reassigns(lhs, rhs);
                 }
+                // 型注釈（左辺全体の型）。`(型変数, 位置)`
+                let ann = ty.as_ref().map(|t| (self.ty_var(t), self.span(t.id)));
                 // 右辺が `Never` の式なら、文も到達しない（`x = return 1`。ブロックの型に使う）。
                 let mut never = false;
                 if lhs.len() == rhs.len() {
@@ -184,10 +186,29 @@ impl Infer<'_> {
                     for &rv in &rvs {
                         never |= matches!(self.state(rv), State::Known(Shape::Never));
                     }
+                    // 左辺ごとの注釈の型
+                    let anns: Vec<Option<TyVar>> = match ann {
+                        Some((tv, _)) if lhs.len() == 1 => vec![Some(tv)],
+                        Some((tv, ts)) => {
+                            let vs: Vec<TyVar> = lhs.iter().map(|_| self.open()).collect();
+                            let t = self.known(Shape::Tuple(vs.clone()));
+                            self.unify(t, tv, ts);
+                            vs.into_iter().map(Some).collect()
+                        }
+                        None => vec![None; lhs.len()],
+                    };
                     for (i, (p, rv)) in lhs.iter().zip(rvs).enumerate() {
                         let e = &rhs[i];
                         let sp = self.span(e.id);
                         if let HirPlaceKind::Tuple(_) = p.kind {
+                            // 注釈があれば、その型の変数に入れてから分けるのと同じ
+                            let rv = match anns[i] {
+                                Some(tv) => {
+                                    self.flow(rv, tv, Some(self.here(e.id)), sp);
+                                    tv
+                                }
+                                None => rv,
+                            };
                             let tree = self.place_tree(p);
                             self.watch(
                                 Deferred::Destructure {
@@ -200,11 +221,7 @@ impl Infer<'_> {
                             continue;
                         }
                         let pv = self.place(p);
-                        if i == 0
-                            && let Some(t) = ty
-                        {
-                            let tv = self.ty_var(t);
-                            let ts = self.span(t.id);
+                        if let (Some(tv), Some((_, ts))) = (anns[i], ann) {
                             self.unify(pv, tv, ts);
                         }
                         self.flow(rv, pv, Some(self.here(e.id)), sp);
@@ -215,6 +232,13 @@ impl Infer<'_> {
                     let rv = self.expr(e);
                     never |= matches!(self.state(rv), State::Known(Shape::Never));
                     let sp = self.span(e.id);
+                    let rv = match ann {
+                        Some((tv, _)) => {
+                            self.flow(rv, tv, Some(self.here(e.id)), sp);
+                            tv
+                        }
+                        None => rv,
+                    };
                     let trees: Vec<PTree> = lhs.iter().map(|p| self.place_tree(p)).collect();
                     self.watch(
                         Deferred::Destructure {

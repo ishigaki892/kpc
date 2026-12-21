@@ -61,7 +61,7 @@ impl Visitor for Collect<'_> {
 
     fn visit_stmt(&mut self, s: &ast::Stmt) {
         match &s.kind {
-            ast::StmtKind::Assign { lhs, .. } | ast::StmtKind::LetMany { lhs, .. } => {
+            ast::StmtKind::Assign { lhs, .. } | ast::StmtKind::LetMany { lhs, ty: None, .. } => {
                 for p in lhs {
                     self.place(p);
                 }
