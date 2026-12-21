@@ -1,0 +1,10 @@
+print(bit_length(0), bit_length(1), bit_length(255), bit_length(INT_MAX))
+b = i128(1) << 100
+print(bit_length(b), bit_length(i128(5)), b.bit(100), b.bit(99))
+x = 0b1010
+print([int(x.bit(i)) for i in 0..5], 5.bit(0), (-1).bit(63))
+print(icbrt(0), icbrt(26), icbrt(27), icbrt(INT_MAX), icbrt(10 ** 18), icbrt(10 ** 18 - 1))
+c = i128(10) ** 36
+print(icbrt(c), icbrt(c - 1), isqrt(c), isqrt(c - 1), isqrt(i128(0)), isqrt(I128_MAX), icbrt(I128_MAX))
+y: i128 = isqrt(b)
+print(y)

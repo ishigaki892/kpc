@@ -77,3 +77,31 @@ inline T kp_find_c(const std::vector<T>& a, const F& f, kp_span sp) {
     }
     kp_fail(sp, "find の条件を満たす要素がありません");
 }
+template <class R>
+inline void kp_grid_check(const std::vector<R>& g, const char* what, kp_span sp) {
+    for (std::size_t i = 1; i < g.size(); i++) {
+        if (g[i].size() != g[0].size()) {
+            kp_fail(sp, std::string(what) + " に渡した行の長さがそろっていません (0 行目が " + std::to_string(g[0].size()) + ", " + std::to_string(i) + " 行目が " + std::to_string(g[i].size()) + ")");
+        }
+    }
+}
+template <class R>
+inline std::vector<R> kp_transpose_c(const std::vector<R>& g, kp_span sp) {
+    kp_grid_check<R>(g, "transpose", sp);
+    return kp_transpose<R>(g);
+}
+template <class R>
+inline std::vector<R> kp_rotate_cw_c(const std::vector<R>& g, kp_span sp) {
+    kp_grid_check<R>(g, "rotate_cw", sp);
+    return kp_rotate_cw<R>(g);
+}
+template <class R>
+inline std::vector<R> kp_rotate_ccw_c(const std::vector<R>& g, kp_span sp) {
+    kp_grid_check<R>(g, "rotate_ccw", sp);
+    return kp_rotate_ccw<R>(g);
+}
+template <class T>
+inline std::vector<std::vector<T>> kp_prefix2d_c(const std::vector<std::vector<T>>& g, kp_span sp) {
+    kp_grid_check<std::vector<T>>(g, "prefix2d", sp);
+    return kp_prefix2d<T>(g);
+}

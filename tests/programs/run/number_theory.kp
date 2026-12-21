@@ -1,0 +1,28 @@
+print(is_prime(-7), is_prime(0), is_prime(1), is_prime(2), is_prime(91), is_prime(97))
+print(is_prime(9223372036854775783), is_prime(9223372036854775807), is_prime(3215031751))
+print(primes(30), len(primes(1)), primes(2), len(primes(1000000)))
+print(factorize(1), factorize(360), factorize(97))
+print(factorize(1000000016000000063), factorize(9223372036854775807))
+print(factorize(4611686014132420609), factorize(1 << 62))
+print(divisors(1), divisors(12), divisors(49), len(divisors(897612484786617600)))
+// 素朴な計算と比べる
+ps = primes(3000)
+ok = true
+k = 0
+for n in 1..=3000 {
+    ds = [d for d in 1..=n if n % d == 0]
+    if divisors(n) != ds { ok = false }
+    p = len(ds) == 2
+    if is_prime(n) != p { ok = false }
+    if p {
+        if ps[k] != n { ok = false }
+        k += 1
+    }
+    m = 1
+    for (q, e) in factorize(n) {
+        if !is_prime(q) { ok = false }
+        m *= q ** e
+    }
+    if m != n { ok = false }
+}
+print(ok, k == len(ps))

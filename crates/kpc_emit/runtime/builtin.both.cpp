@@ -206,3 +206,58 @@ inline J kp_fold(const std::vector<T>& a, J r, const F& f) {
     }
     return r;
 }
+inline i64 kp_mex(const std::vector<i64>& a) {
+    std::vector<char> seen(a.size() + 1);
+    for (i64 x : a) {
+        if (0 <= x && x < (i64)seen.size()) {
+            seen[x] = 1;
+        }
+    }
+    i64 r = 0;
+    while (seen[r]) {
+        r++;
+    }
+    return r;
+}
+template <class R>
+inline std::vector<R> kp_transpose(const std::vector<R>& g) {
+    std::vector<R> r(g.empty() ? 0 : g[0].size());
+    for (std::size_t j = 0; j < r.size(); j++) {
+        r[j].resize(g.size());
+        for (std::size_t i = 0; i < g.size(); i++) {
+            r[j][i] = g[i][j];
+        }
+    }
+    return r;
+}
+template <class R>
+inline std::vector<R> kp_rotate_cw(const std::vector<R>& g) {
+    std::vector<R> r = kp_transpose<R>(g);
+    for (R& row : r) {
+        std::reverse(row.begin(), row.end());
+    }
+    return r;
+}
+template <class R>
+inline std::vector<R> kp_rotate_ccw(const std::vector<R>& g) {
+    std::vector<R> r = kp_transpose<R>(g);
+    std::reverse(r.begin(), r.end());
+    return r;
+}
+template <class T>
+inline std::vector<std::vector<T>> kp_prefix2d(const std::vector<std::vector<T>>& g) {
+    std::size_t w = g.empty() ? 0 : g[0].size();
+    std::vector<std::vector<T>> r(g.size() + 1, std::vector<T>(w + 1));
+    for (std::size_t i = 0; i < g.size(); i++) {
+        T s = 0;
+        for (std::size_t j = 0; j < w; j++) {
+            s += g[i][j];
+            r[i + 1][j + 1] = r[i][j + 1] + s;
+        }
+    }
+    return r;
+}
+template <class T, class L>
+inline bool kp_next_permutation(std::vector<T>& a) {
+    return std::next_permutation(a.begin(), a.end(), L{});
+}

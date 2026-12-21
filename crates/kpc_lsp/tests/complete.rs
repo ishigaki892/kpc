@@ -90,7 +90,7 @@ fn members() {
         "{v:?}"
     );
     // 数のメソッド
-    assert_eq!(labels("n = 1\nprint(n.$0)\n"), ["max", "min"]);
+    assert_eq!(labels("n = 1\nprint(n.$0)\n"), ["bit", "max", "min"]);
 }
 
 #[test]

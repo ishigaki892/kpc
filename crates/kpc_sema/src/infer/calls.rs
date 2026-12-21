@@ -735,6 +735,7 @@ impl Infer<'_> {
             }
             Deferred::Destructure { lhs, .. } => ptree_leaves(lhs, seeds),
             Deferred::Compound { place, .. } => seeds.push(*place),
+            Deferred::ModCtx { v, .. } => seeds.push(*v),
             Deferred::ClosureArg { params, ret, .. } => {
                 seeds.extend(params.iter().copied());
                 if let Some((r, _)) = ret {

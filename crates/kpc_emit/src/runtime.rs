@@ -30,6 +30,10 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/num.both.cpp"),
             include_str!("../runtime/num.debug.cpp"),
         ),
+        RuntimeId::Nt => (
+            include_str!("../runtime/nt.both.cpp"),
+            include_str!("../runtime/nt.debug.cpp"),
+        ),
         RuntimeId::Idx => (
             include_str!("../runtime/idx.both.cpp"),
             include_str!("../runtime/idx.debug.cpp"),
@@ -62,6 +66,10 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
         RuntimeId::Modint => (
             include_str!("../runtime/modint.both.cpp"),
             include_str!("../runtime/modint.debug.cpp"),
+        ),
+        RuntimeId::Comb => (
+            include_str!("../runtime/comb.both.cpp"),
+            include_str!("../runtime/comb.debug.cpp"),
         ),
         RuntimeId::Graph => (
             include_str!("../runtime/graph.both.cpp"),

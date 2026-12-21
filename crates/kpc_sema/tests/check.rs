@@ -375,3 +375,28 @@ fn number_max_min_methods() {
     err("mod 7\nx = mint(3)\nprint(x.max(2))", &["S0007@3:7"]);
     err("x = 3\nprint(x.abs())", &["T0009@2:9"]);
 }
+
+#[test]
+fn number_theory_and_grid_functions() {
+    ok(
+        "a: bool = is_prime(7)\nb: [int] = primes(10) + divisors(6)\nc: [(int, int)] = factorize(12)\nd: int = mex([0]) + bit_length(5) + icbrt(9)\ne: bool = 5.bit(1)\nprint(a, b, len(c), d, e)",
+    );
+    ok(
+        "g = [[1, 2]]\nh: [[int]] = transpose(g)\ns: [str] = rotate_cw([\"ab\"])\np: [[int]] = prefix2d(g)\nprint(h, s, p)",
+    );
+    ok("mod 7\nx: mint = comb(3, 1)\ny: mint<5> = perm(3, 1)\nprint(x, y)");
+    // 相手の型で法が決まる（mod は無くてよい）
+    ok(
+        "dmint::set_mod(7)\nx = dmint(2)\nprint(x * comb(3, 1) + perm(3, 2))\nif comb(3, 1) == x { print(1) }",
+    );
+    err("print(comb(3, 1))", &["T0024@1:7"]);
+    err("mod 7\nx: int = comb(3, 1)\nprint(x)", &["T0001@2:10"]);
+    err("fn f(a: [int]) { next_permutation(a) }", &["S0002@1:35"]);
+    err(
+        "mod 7\na = [mint(1)]\nprint(next_permutation(a))",
+        &["S0007@3:7"],
+    );
+    err("print(transpose([1, 2]))", &["T0001@1:17"]);
+    err("print((1.5).bit(0))", &["T0001@1:7"]);
+    err("print(bit_length(1.5))", &["T0001@1:18"]);
+}

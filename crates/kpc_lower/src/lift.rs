@@ -213,7 +213,9 @@ impl Writes<'_> {
                     }
                     self.ref_args(*f, false, args);
                 }
-                Callee::Builtin(Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle) => {
+                Callee::Builtin(
+                    Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle | Builtin::NextPermutation,
+                ) => {
                     if let Some(a) = args.first() {
                         self.root(&a.value);
                     }

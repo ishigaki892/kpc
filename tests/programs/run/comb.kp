@@ -1,0 +1,31 @@
+mod 998244353
+print(comb(5, 2), perm(5, 2), comb(5, 6), comb(5, -1), comb(0, 0), comb(-1, 0), comb(1000000, 500000))
+ans = mint(1)
+ans += comb(10, 3)
+ans *= 2
+print(ans, ans + comb(4, 2) * comb(3, 1), 1 + comb(3, 1))
+a: mint<7> = comb(6, 3)
+print(a)
+read p: int
+dmint::set_mod(p)
+d: dmint = comb(6, 3) * comb(4, 2) + 1
+e = dmint(5)
+print(d, e * comb(6, 3), comb(4, 2) - e, comb(4, 2) - 2 * e)
+dmint::set_mod(13)
+e = comb(12, 6)
+print(e)
+fn f(n) { return comb(n, 2) }
+fn g(n: int) -> dmint { return comb(n, 2) }
+print(f(20), g(12))
+s = sum([comb(10, i) for i in 0..=10])
+print(s)
+// パスカルの三角形と比べる
+ok = true
+t = [[mint(0); 61]; 61]
+for i in 0..=60 {
+    for j in 0..=60 {
+        if j == 0 { t[i][j] = 1 } else if i > 0 { t[i][j] = t[i - 1][j - 1] + t[i - 1][j] }
+        if comb(i, j) != t[i][j] { ok = false }
+    }
+}
+print(ok)

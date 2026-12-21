@@ -57,3 +57,50 @@ inline i64 kp_abs_i64(i64 x) {
 inline i128 kp_abs_i128(i128 x) {
     return x < 0 ? -x : x;
 }
+inline i128 kp_isqrt_i128(i128 n) {
+    u128 r = (u128)std::sqrt((double)n);
+    // 倍精度の近似をニュートン法で直してから、1 ずつ合わせる
+    if (r > 0) {
+        r = (r + (u128)n / r) / 2;
+    }
+    while (r > 0 && r > (u128)n / r) {
+        r--;
+    }
+    while (r + 1 <= (u128)n / (r + 1)) {
+        r++;
+    }
+    return (i128)r;
+}
+inline i64 kp_icbrt_i64(i64 n) {
+    i64 r = (i64)std::cbrt((double)n);
+    while (r > 0 && (i128)r * r * r > n) {
+        r--;
+    }
+    while ((i128)(r + 1) * (r + 1) * (r + 1) <= n) {
+        r++;
+    }
+    return r;
+}
+inline i128 kp_icbrt_i128(i128 n) {
+    u128 r = (u128)std::cbrt((double)n);
+    while (r > 0 && r * r * r > (u128)n) {
+        r--;
+    }
+    while ((r + 1) * (r + 1) * (r + 1) <= (u128)n) {
+        r++;
+    }
+    return (i128)r;
+}
+inline i64 kp_bit_length_i64(i64 x) {
+    return x == 0 ? 0 : 64 - __builtin_clzll((u64)x);
+}
+inline i64 kp_bit_length_i128(i128 x) {
+    u64 hi = (u64)((u128)x >> 64);
+    return hi != 0 ? 128 - __builtin_clzll(hi) : kp_bit_length_i64((i64)(u64)x);
+}
+inline bool kp_bit_i64(i64 x, i64 i) {
+    return ((u64)x >> i & 1) != 0;
+}
+inline bool kp_bit_i128(i128 x, i64 i) {
+    return ((u128)x >> i & 1) != 0;
+}

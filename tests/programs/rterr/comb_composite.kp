@@ -1,0 +1,2 @@
+mod 6
+print(perm(3, 1))

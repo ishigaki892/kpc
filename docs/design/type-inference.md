@@ -638,7 +638,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | T0021 | 見込みの呼び出しで引数の型を決めた後に、広い型が入った | 広い型の入った位置 | キーを決めた呼び出し。変数に型注釈 |
 | T0022 | `enumerate` / `zip` を `for` と内包表記の外で使った | 呼び出し |  |
 | T0023 | memo fn の配列版を `int` 以外で呼んだ | 実引数 | ハッシュ版にする |
-| T0024 | `mod` を書かずに `mint` を使った | `mint` | ファイル先頭に `mod 998244353` |
+| T0024 | `mod` を書かずに `mint` を使った。`comb`・`perm` の法が決まらない | `mint`、`print(comb(5, 2))` | ファイル先頭に `mod 998244353`。`comb` は型注釈でもよい |
 | T0025 | 型注釈の誤り（型引数の数、型でない名前） | 型注釈 |  |
 | T0026 | 関数の戻り値の型を呼び出し側から変えようとした（`a = make(); a[0] = 0.5` で `make` が `[int]` を返す、など） | 変えようとした位置 | 戻り値の型が決まった位置。関数の中で型を決める |
 | T1001（警告） | 型を省いた仮引数を持つ関数が一度も呼ばれないので、本体を検査していない | 関数名 |  |
@@ -674,6 +674,8 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 - 【書】は受け手（または第 1 引数）を書き換える。第 1 引数は書き込みの文脈になる
 - 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`reversed`・`max_by_key`・`min_by_key`・`find`・`fold`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
 - 数値（`int`・`i128`・`float`・`f80`）には `x.max(y)`・`x.min(y)` の形がある。`max(x, y)`・`min(x, y)` と同じ規則（`x ⊑ J`、`y ⊑ J`）で、引数は 1 個だけ。受け手が数値の下限だけのときも待たずに解く
+- 整数（`int`・`i128`）には `x.bit(i)`（`i ⊑ Int` → `Bool`）がある。整数かは `NumCheck` で型の確定時に確かめる
+- `comb`・`perm` の値は保留の制約 `ModCtx` で見張る。落ち着いた呼び出しが無くなったところで（未確定のインスタンスを作る前）、ソースの早いものから 1 つずつ、同じインスタンスの中の流入の先・演算の相手と結果・複合代入の左辺・比較の相手を値の型変数から順にたどり、最初に見つかった modint にする。見つからなければ `mod` の値の `Mint`、`mod` も無ければ T0024
 - `enumerate` と `zip` は `for` と内包表記の中だけで使え、型は 5.6 の `for` の規則で決める（この表には載せない）。それ以外の位置は T0022
 
 ### 9.2 組み込み関数
@@ -693,7 +695,14 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `compress(a)` | `Vec(T)` | `Tuple(Vec(Int), Vec(T))` |
 | `rle(a)` | `Vec(T)`、`Str` | `Vec(Tuple(T, Int))`、`Vec(Tuple(Char, Int))` |
 | `popcount(x)` | `Z` | `Int` |
-| `isqrt(x)` | `Z` | 同じ型 |
+| `isqrt(x)` / `icbrt(x)` | `Z` | 同じ型 |
+| `bit_length(x)` | `Z` | `Int` |
+| `comb(n, r)` / `perm(n, r)` | `n ⊑ Int`、`r ⊑ Int` | modint（下の段落） |
+| `is_prime(n)` / `primes(n)` / `divisors(n)` / `factorize(n)` | `n ⊑ Int` | `Bool` / `Vec(Int)` / `Vec(Int)` / `Vec(Tuple(Int, Int))` |
+| `next_permutation(a)` 【書】 | `Vec(T)`（`T` は大小を比べられる型。意味検査） | `Bool` |
+| `mex(a)` | `Vec(Int)` | `Int` |
+| `transpose(g)` / `rotate_cw(g)` / `rotate_ccw(g)` | `Vec(R)`（`R` は `Vec(T)` か `Str`） | `Vec(R)` |
+| `prefix2d(g)` | `Vec(Vec(N))`（`N` は modint を除く） | 同じ型 |
 | `abs(x)` | `N`（modint を除く） | 同じ型 |
 | `sqrt(x)` / `sin(x)` / `cos(x)` / `log(x)` / `exp(x)` | `x ⊑ J`、`Float ⊑ J`（`J` は新しい型変数） | `J`（`Float` か `F80`） |
 | `pow(x, y)` / `atan2(y, x)` | 各引数 `⊑ J`、`Float ⊑ J` | `J`（`Float` か `F80`） |

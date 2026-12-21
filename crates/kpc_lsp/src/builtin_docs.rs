@@ -54,6 +54,15 @@ fn builtin_cost(b: Builtin) -> &'static str {
         }
         B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
         B::Abs | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => "O(1)",
+        B::BitLength | B::Icbrt => "O(1)",
+        B::IsPrime => "O(log n)",
+        B::Primes => "O(n log log n)",
+        B::Factorize => "およそ O(n^(1/4))",
+        B::Divisors => "およそ O(n^(1/4) + d log d)（約数の数 d）",
+        B::NextPermutation => "O(n)（続けて呼ぶと 1 回あたり平均 O(1)）",
+        B::Mex => "O(n)",
+        B::Comb | B::Perm => "O(1)（最大の n について、表を作るのに合計 O(n)）",
+        B::Transpose | B::RotateCw | B::RotateCcw | B::Prefix2d => "O(行数 × 列数)",
         B::Max | B::Min => "O(n)（コレクションの要素数 n）。2 つ以上の引数なら O(k)（引数の数 k）",
         B::Reversed
         | B::Fold
@@ -145,6 +154,56 @@ fn builtin_text(b: Builtin) -> Doc {
             "ランレングス圧縮。`[(値, 個数)]` を返す",
         ),
         B::Popcount => d("popcount(x: int | i128) -> int", "立っているビットの数"),
+        B::BitLength => d(
+            "bit_length(x: int | i128) -> int",
+            "2 進数で書いたときの桁数（最も上の立っているビットの番号 + 1）。0 なら 0、負ならエラー",
+        ),
+        B::Icbrt => d(
+            "icbrt(x: int | i128) -> 同じ型",
+            "3 乗根の切り捨てを誤差なく返す。負ならエラー",
+        ),
+        B::IsPrime => d("is_prime(n: int) -> bool", "n が素数か。1 以下は false"),
+        B::Primes => d(
+            "primes(n: int) -> [int]",
+            "n 以下の素数を小さい順に並べた配列",
+        ),
+        B::Factorize => d(
+            "factorize(n: int) -> [(int, int)]",
+            "素因数分解。(素因数, 指数) を素因数の小さい順に返す。1 なら空、0 以下はエラー",
+        ),
+        B::Divisors => d(
+            "divisors(n: int) -> [int]",
+            "n の正の約数を小さい順に並べた配列。0 以下はエラー",
+        ),
+        B::NextPermutation => d(
+            "next_permutation(a: [T]) -> bool",
+            "a を辞書順で次の並びに書き換えて true を返す。最後の並びなら最初の並び（昇順）に戻して false を返す",
+        ),
+        B::Comb => d(
+            "comb(n: int, r: int) -> mint | mint<P> | dmint",
+            "n 個から r 個を選ぶ組合せの数。r < 0 や r > n なら 0。法は値の行き先の型から決め、決まらなければ `mod` の値。法は n より大きい素数",
+        ),
+        B::Perm => d(
+            "perm(n: int, r: int) -> mint | mint<P> | dmint",
+            "n 個から r 個を選んで並べる順列の数。r < 0 や r > n なら 0。法は値の行き先の型から決め、決まらなければ `mod` の値。法は n より大きい素数",
+        ),
+        B::Mex => d("mex(a: [int]) -> int", "a に含まれない最小の 0 以上の整数"),
+        B::Transpose => d(
+            "transpose(g: [[T]] | [str]) -> 同じ型",
+            "行と列を入れ替えたグリッド（r[j][i] == g[i][j]）。行の長さがそろっていなければエラー",
+        ),
+        B::RotateCw => d(
+            "rotate_cw(g: [[T]] | [str]) -> 同じ型",
+            "時計回りに 90 度回したグリッド。行の長さがそろっていなければエラー",
+        ),
+        B::RotateCcw => d(
+            "rotate_ccw(g: [[T]] | [str]) -> 同じ型",
+            "反時計回りに 90 度回したグリッド。行の長さがそろっていなければエラー",
+        ),
+        B::Prefix2d => d(
+            "prefix2d(g: [[N]]) -> [[N]]",
+            "2 次元の累積和 s。行も列も 1 つ長く、行 a..b・列 c..d の和は s[b][d] - s[a][d] - s[b][c] + s[a][c]",
+        ),
         B::Isqrt => d(
             "isqrt(x: int | i128) -> 同じ型",
             "⌊√x⌋ を誤差なく返す。負ならエラー",
@@ -430,6 +489,7 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
         (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
         (R::Num, "max" | "min") => "O(1)",
+        (R::Num, "bit") => "O(1)",
         (R::Vec, "insert" | "remove_at" | "count") => "O(n)",
         (R::Vec, "extend") => "O(足す要素の数)（償却）",
         (R::Vec, "rev" | "dedup" | "map") | (R::Str, "rev" | "upper" | "lower") => "O(n)",
@@ -489,6 +549,10 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Num, "min") => d(
             "x.min(y: J) -> J",
             "x と y の小さい方（`min(x, y)` と同じ）。型が違えば暗黙の型変換でそろえる",
+        ),
+        (R::Num | R::Other, "bit") => d(
+            "x.bit(i: int) -> bool",
+            "x の下から i 番目（0 始まり）のビットが立っているか。負の x は 2 の補数で見る",
         ),
         (R::Vec, "insert") => d(
             "a.insert(i: int, x: T)",

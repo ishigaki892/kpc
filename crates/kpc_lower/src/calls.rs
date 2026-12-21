@@ -54,7 +54,10 @@ impl Builder<'_> {
         {
             return l;
         }
-        let mutates_first = matches!(b, Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle);
+        let mutates_first = matches!(
+            b,
+            Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle | Builtin::NextPermutation
+        );
         let mut parts = Vec::new();
         for (i, a) in args.iter().enumerate() {
             if i == 0 && mutates_first {
@@ -302,10 +305,58 @@ impl Builder<'_> {
             }
             Builtin::Isqrt => {
                 self.use_rt(RuntimeId::Num);
-                if atys[0] != Ty::Int {
-                    panic!("変換器のバグ（型推論が通さない型）: {} の isqrt", atys[0]);
-                }
-                call("kp_isqrt_i64", vec![], vs, pos)
+                call(
+                    &format!("kp_isqrt_{}", int_suffix(&atys[0])),
+                    vec![],
+                    vs,
+                    pos,
+                )
+            }
+            Builtin::Icbrt | Builtin::BitLength => {
+                self.use_rt(RuntimeId::Num);
+                let f = format!("kp_{}_{}", b.name(), int_suffix(&atys[0]));
+                call(&f, vec![], vs, pos)
+            }
+            Builtin::IsPrime | Builtin::Primes => {
+                self.use_rt(RuntimeId::Nt);
+                call(&format!("kp_{}", b.name()), vec![], vs, None)
+            }
+            Builtin::Factorize | Builtin::Divisors => {
+                self.use_rt(RuntimeId::Nt);
+                call(&format!("kp_{}", b.name()), vec![], vs, pos)
+            }
+            Builtin::Comb | Builtin::Perm => {
+                self.use_rt(RuntimeId::Comb);
+                let m = self.cty(&ty);
+                call(&format!("kp_{}", b.name()), vec![m], vs, pos)
+            }
+            Builtin::Mex => {
+                self.use_rt(RuntimeId::Builtin);
+                call("kp_mex", vec![], vs, None)
+            }
+            Builtin::NextPermutation => {
+                let Ty::Vec(el) = &atys[0] else {
+                    unreachable!()
+                };
+                self.use_rt(RuntimeId::Builtin);
+                let l = self.less_ty(el);
+                call(
+                    "kp_next_permutation",
+                    vec![self.elem_storage(el), CType::Named(l)],
+                    vs,
+                    None,
+                )
+            }
+            Builtin::Transpose | Builtin::RotateCw | Builtin::RotateCcw | Builtin::Prefix2d => {
+                let Ty::Vec(row) = &atys[0] else {
+                    unreachable!()
+                };
+                self.use_rt(RuntimeId::Builtin);
+                let targ = match (b, &**row) {
+                    (Builtin::Prefix2d, Ty::Vec(el)) => self.cty(el),
+                    _ => self.cty(row),
+                };
+                call(&format!("kp_{}", b.name()), vec![targ], vs, pos)
             }
             Builtin::Abs => match &atys[0] {
                 Ty::Int | Ty::I128 => {
@@ -665,6 +716,12 @@ impl Builder<'_> {
             }
         };
         match (&rt, name) {
+            (Ty::Int | Ty::I128, "bit") => {
+                self.use_rt(RuntimeId::Num);
+                let f = format!("kp_bit_{}", int_suffix(&rt));
+                vs.insert(0, r);
+                value(pre, helper(&f, vec![], vs, pos))
+            }
             (Ty::Vec(_), "push") => unit_stmt(pre, mcall(r, "push_back", vs)),
             (Ty::Coll(K::Deque, _), "push_front" | "push_back") => {
                 unit_stmt(pre, mcall(r, name, vs))

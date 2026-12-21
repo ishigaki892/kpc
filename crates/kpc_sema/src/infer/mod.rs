@@ -285,6 +285,13 @@ enum Deferred {
     Look {
         id: u32,
     },
+    /// `comb`・`perm` の値。どの modint かは行き先か、一緒に計算する相手から決め、
+    /// どちらからも決まらなければファイルの `mod` の `mint`（9.2）。
+    ModCtx {
+        v: TyVar,
+        b: Builtin,
+        span: Span,
+    },
     /// 数値でなければならない（`gcd` の引数など。型の確定時に確かめる）。
     NumCheck {
         v: TyVar,
@@ -467,6 +474,9 @@ impl<'a> Infer<'a> {
         loop {
             self.solve();
             if self.resolve_settled_call() {
+                continue;
+            }
+            if self.default_modint() {
                 continue;
             }
             if self.resolve_stuck_call() {

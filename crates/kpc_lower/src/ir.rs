@@ -228,6 +228,9 @@ const PURE_HELPERS: &[&str] = &[
     "kp_abs_",
     "kp_char_is_",
     "kp_isqrt_",
+    "kp_icbrt_",
+    "kp_bit_",
+    "kp_is_prime",
     "kp_map_cref",
     "kp_i128",
 ];
@@ -362,6 +365,7 @@ pub enum RuntimeId {
     Pow,
     Conv,
     Num,
+    Nt,
     Range,
     Idx,
     Coll,
@@ -375,6 +379,7 @@ pub enum RuntimeId {
     In,
     Out,
     Modint,
+    Comb,
     Acl,
     Dbg,
     Depth,
@@ -382,7 +387,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 25] = [
+    pub const ALL: [RuntimeId; 27] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -391,6 +396,7 @@ impl RuntimeId {
         RuntimeId::Pow,
         RuntimeId::Conv,
         RuntimeId::Num,
+        RuntimeId::Nt,
         RuntimeId::Range,
         RuntimeId::Idx,
         RuntimeId::Coll,
@@ -404,6 +410,7 @@ impl RuntimeId {
         RuntimeId::In,
         RuntimeId::Out,
         RuntimeId::Modint,
+        RuntimeId::Comb,
         RuntimeId::Acl,
         RuntimeId::Dbg,
         RuntimeId::Depth,
@@ -422,6 +429,7 @@ impl RuntimeId {
             Pow => (&[Core], &[Fail]),
             Conv => (&[Fail], &[]),
             Num => (&[Core], &[Fail]),
+            Nt => (&[Core], &[Fail]),
             Range => (&[Core], &[Fail]),
             Idx => (&[Range], &[Fail]),
             Coll => (&[Core], &[Fail]),
@@ -435,6 +443,7 @@ impl RuntimeId {
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
             Modint => (&[Out, In], &[Fail]),
+            Comb => (&[Modint], &[Fail]),
             Acl => (&[Core], &[Fail]),
             Dbg => (&[Fail, Out], &[]),
             Depth => (&[Fail], &[]),

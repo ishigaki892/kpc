@@ -1,0 +1,1 @@
+main.kp:1:12: 実行時エラー: dmint の法を set_mod で設定する前に comb を呼んでいます

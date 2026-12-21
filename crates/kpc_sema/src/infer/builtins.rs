@@ -12,7 +12,10 @@ use kpc_base::Span;
 
 /// 受け手を書き換える組み込み関数（9 章の【書】。第 1 引数は書き込みの文脈）。
 pub(super) fn builtin_mutates(b: Builtin) -> bool {
-    matches!(b, Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle)
+    matches!(
+        b,
+        Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle | Builtin::NextPermutation
+    )
 }
 
 /// メソッドの形でも呼べる組み込み関数（9.1）。
@@ -45,6 +48,13 @@ pub(super) fn builtin_fixed_result(b: Builtin) -> bool {
             | Builtin::All
             | Builtin::Any
             | Builtin::Popcount
+            | Builtin::BitLength
+            | Builtin::IsPrime
+            | Builtin::Primes
+            | Builtin::Factorize
+            | Builtin::Divisors
+            | Builtin::NextPermutation
+            | Builtin::Mex
             | Builtin::Rand
             | Builtin::Shuffle
             | Builtin::LowerBound
@@ -578,7 +588,7 @@ impl Infer<'_> {
                 self.unify(out, v, span);
                 true
             }
-            B::Popcount => {
+            B::Popcount | B::BitLength => {
                 if !self.arity(b, &pos, 1, 1, span) {
                     self.set_error(out);
                     return true;
@@ -587,7 +597,95 @@ impl Infer<'_> {
                 self.int_check(&pos[0]);
                 true
             }
-            B::Isqrt => {
+            B::IsPrime | B::Primes | B::Factorize | B::Divisors => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                self.flow_int(&pos[0]);
+                let int = self.int();
+                match b {
+                    B::IsPrime => self.set_out(out, Shape::Bool, span),
+                    B::Factorize => {
+                        let e = self.int();
+                        let t = self.known(Shape::Tuple(vec![int, e]));
+                        self.set_out(out, Shape::Coll(CollTy::Vec, vec![t]), span);
+                    }
+                    _ => self.set_out(out, Shape::Coll(CollTy::Vec, vec![int]), span),
+                }
+                true
+            }
+            B::Comb | B::Perm => {
+                if !self.arity(b, &pos, 2, 2, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                self.flow_int(&pos[0]);
+                self.flow_int(&pos[1]);
+                self.watch(Deferred::ModCtx { v: out, b, span }, &[]);
+                true
+            }
+            B::Mex => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                let int = self.int();
+                let v = self.vec_of(int);
+                self.unify(pos[0].var, v, pos[0].span);
+                self.set_out(out, Shape::Num(NumTy::Int), span);
+                true
+            }
+            B::NextPermutation => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                let t = self.open();
+                let v = self.vec_of(t);
+                self.unify(pos[0].var, v, pos[0].span);
+                self.set_out(out, Shape::Bool, span);
+                true
+            }
+            B::Prefix2d => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                let n = self.open();
+                let row = self.vec_of(n);
+                let g = self.vec_of(row);
+                self.unify(pos[0].var, g, pos[0].span);
+                self.watch(
+                    Deferred::NumCheck {
+                        v: n,
+                        what: NumKind::NonModint,
+                        span: pos[0].span,
+                    },
+                    &[],
+                );
+                self.unify(out, g, span);
+                true
+            }
+            B::Transpose | B::RotateCw | B::RotateCcw => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                let row = self.open();
+                let g = self.vec_of(row);
+                self.unify(pos[0].var, g, pos[0].span);
+                match self.shape_or_wait(row) {
+                    None => return false,
+                    Some(Shape::Coll(CollTy::Vec, _) | Shape::Str) => self.unify(out, g, span),
+                    Some(_) => {
+                        self.builtin_bad(b, &pos[0], "グリッド（`[[T]]` か `[str]`）");
+                        self.set_error(out);
+                    }
+                }
+                true
+            }
+            B::Isqrt | B::Icbrt => {
                 if !self.arity(b, &pos, 1, 1, span) {
                     self.set_error(out);
                     return true;
@@ -1111,6 +1209,32 @@ impl Infer<'_> {
                 self.flow(a.var, out, Some(self.here(a.node)), a.span);
             }
             self.callees.insert(self.here(node), CallTarget::Builtin(b));
+            return true;
+        }
+        // 整数の `x.bit(i)`（9.1）。整数かは型の確定のときに確かめる。
+        if self.num_of(recv).is_some_and(|t| !t.is_modint()) && self.interner.resolve(name) == "bit"
+        {
+            if !self.method_arity("bit", args.len(), 1, 1, span) {
+                self.set_error(out);
+                return true;
+            }
+            self.flow_int(&args[0]);
+            self.set_out(out, Shape::Bool, span);
+            self.watch(
+                Deferred::NumCheck {
+                    v: recv,
+                    what: NumKind::Integer,
+                    span: self.span(recv_node),
+                },
+                &[],
+            );
+            self.callees.insert(
+                self.here(node),
+                CallTarget::Method {
+                    name: "bit",
+                    mutates: false,
+                },
+            );
             return true;
         }
         // 数値の下限だけの受け手は、後で modint に広がるかもしれないので待つ

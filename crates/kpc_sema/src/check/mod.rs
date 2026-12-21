@@ -784,6 +784,14 @@ impl Checker<'_> {
                     self.needs(b.name(), &t, true, at);
                 }
             }
+            Builtin::NextPermutation => {
+                if let Some(v) = vals.first() {
+                    self.write_expr(v, Write::Shuffle);
+                }
+                if let Some(t) = first_ty.as_ref().and_then(Self::elem_ty) {
+                    self.needs(b.name(), &t, true, at);
+                }
+            }
             Builtin::Shuffle => {
                 if let Some(v) = vals.first() {
                     self.write_expr(v, Write::Shuffle);

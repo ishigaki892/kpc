@@ -6,7 +6,7 @@
 use super::store::{Lower, SealVerdict, Shape, State, TyVar};
 use super::{ArgV, Deferred, Infer, PTree, codes};
 use crate::hir::*;
-use crate::ty::CollTy;
+use crate::ty::{CollTy, NumTy};
 use crate::typed::CallTarget;
 use kpc_base::Span;
 
@@ -50,7 +50,9 @@ impl Infer<'_> {
                 span,
             } => self.try_cmp(op, l, r, l_node, r_node, node, chain, span),
             Deferred::In { l, r, l_node, span } => self.try_in(l, r, l_node, span),
-            Deferred::CharOrStr { .. } | Deferred::NumCheck { .. } => false,
+            Deferred::CharOrStr { .. } | Deferred::NumCheck { .. } | Deferred::ModCtx { .. } => {
+                false
+            }
             Deferred::Unary {
                 op,
                 e,
@@ -1199,6 +1201,94 @@ impl Infer<'_> {
 }
 
 impl Infer<'_> {
+    /// `comb`・`perm` の値の法を決める（9.2。ソースで最も早いもの 1 つだけ）。同じインスタンスの
+    /// 中で値の行き先と一緒に計算する相手をたどり、最初に見つかった modint にする。
+    pub(super) fn default_modint(&mut self) -> bool {
+        let best = (0..self.deferred.len())
+            .filter(|&i| !self.deferred[i].done)
+            .filter_map(|i| match &self.deferred[i].d {
+                Deferred::ModCtx { span, .. } => Some((span.lo, i)),
+                _ => None,
+            })
+            .min();
+        let Some((_, i)) = best else {
+            return false;
+        };
+        self.deferred[i].done = true;
+        let saved = self.cur;
+        self.cur = self.deferred[i].inst;
+        let Deferred::ModCtx { v, b, span } = self.deferred[i].d.clone() else {
+            unreachable!()
+        };
+        let found = self.nearby_modint(v);
+        let t = found.or_else(|| self.modulus.map(NumTy::Mint));
+        match t {
+            Some(t) => {
+                let k = self.known(Shape::Num(t));
+                self.unify(v, k, span);
+            }
+            None => {
+                self.error(
+                    codes::NO_MOD,
+                    span,
+                    format!("`{}` の値をどの法で求めるかが決まらない", b.name()),
+                    "ファイルの先頭に `mod 998244353` のように法を書くか、`c: dmint = ...` のように型注釈を付ける",
+                );
+                self.set_error(v);
+            }
+        }
+        self.cur = saved;
+        true
+    }
+
+    fn nearby_modint(&mut self, v: TyVar) -> Option<NumTy> {
+        let inst = self.cur;
+        // 演算の両辺と結果のつながり（まだ解けていないものも、解けたものも見る）
+        let ops: Vec<[TyVar; 3]> = self
+            .deferred
+            .iter()
+            .filter(|e| e.inst == inst)
+            .filter_map(|e| match e.d {
+                Deferred::Arith { op, l, r, out, .. } if !matches!(op, BinOp::Shl | BinOp::Shr) => {
+                    Some([l, r, out])
+                }
+                Deferred::Compound { place, rhs, .. } => Some([place, rhs, place]),
+                Deferred::Cmp { l, r, .. } => Some([l, r, l]),
+                _ => None,
+            })
+            .collect();
+        let mut seen = vec![self.find(v)];
+        let mut i = 0;
+        while i < seen.len() {
+            let x = seen[i];
+            i += 1;
+            if let Some(t) = self.num_of(x)
+                && t.is_modint()
+            {
+                return Some(t);
+            }
+            let mut next: Vec<TyVar> = Vec::new();
+            for f in self.data(x).out_flows.clone() {
+                let fl = &self.flows[f as usize];
+                if fl.from == inst {
+                    next.push(fl.dst);
+                }
+            }
+            for o in &ops {
+                if self.find(o[0]) == x || self.find(o[1]) == x {
+                    next.extend(o);
+                }
+            }
+            for n in next {
+                let n = self.find(n);
+                if !seen.contains(&n) {
+                    seen.push(n);
+                }
+            }
+        }
+        None
+    }
+
     /// 解けずに残った保留に既定の扱いを当てる（7.2 の 1 の後。ソースで最も早いもの 1 つだけ）。
     /// - 空の map の値 `m[k] op= v`：値の型に情報が無ければ `v` の型から決める
     ///   （数値なら下限として `v ⊑ m[k]`、`char` なら `str`（`s += 'c'`）、ほかは同じ型）
