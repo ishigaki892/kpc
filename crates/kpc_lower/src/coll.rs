@@ -152,7 +152,10 @@ impl Builder<'_> {
             && (is_ref_call
                 || !matches!(
                     v,
-                    CExpr::Init { .. } | CExpr::Construct { .. } | CExpr::Call { .. }
+                    CExpr::Init { .. }
+                        | CExpr::Construct { .. }
+                        | CExpr::Call { .. }
+                        | CExpr::Lit(_)
                 ))
         {
             return Some(v);
@@ -733,15 +736,23 @@ impl Builder<'_> {
         body: &mut dyn FnMut(&mut Self, &mut FnCx) -> Vec<CStmt>,
     ) {
         // enumerate / zip（6.6 の表）
-        if let Some(CallTarget::Builtin(b @ (Builtin::Enumerate | Builtin::Zip))) =
-            self.typed.callees.get(&(cx.inst, iter.id)).cloned()
+        if let Some(CallTarget::Builtin(b)) = self.typed.callees.get(&(cx.inst, iter.id)).cloned()
+            && b.iter_only()
         {
             let srcs: Vec<&HirExpr> = match &iter.kind {
                 HirExprKind::Call { args, .. } => args.iter().map(|a| &a.value).collect(),
                 HirExprKind::MethodCall { recv, .. } => vec![&**recv],
                 _ => unreachable!(),
             };
-            self.index_loop(cx, id, pat, b == Builtin::Enumerate, &srcs, out, body);
+            match b {
+                Builtin::Combinations | Builtin::Permutations | Builtin::Subsets => {
+                    self.state_loop(cx, id, pat, iter, b, &srcs, out, body)
+                }
+                Builtin::Enumerate if !self.indexable(cx, srcs[0]) => {
+                    self.count_loop(cx, id, pat, srcs[0], out, body)
+                }
+                _ => self.index_loop(cx, id, pat, iter, b, &srcs, out, body),
+            }
             return;
         }
         let simple_var = match &pat.kind {
@@ -994,100 +1005,367 @@ impl Builder<'_> {
         }
     }
 
-    /// `enumerate` / `zip` の添字のループ。
+    /// 添字で読める回す値か（配列・`deque`・`str`・範囲）。
+    fn indexable(&self, cx: &FnCx, e: &HirExpr) -> bool {
+        matches!(
+            self.ty(cx, e.id),
+            Ty::Vec(_) | Ty::Str | Ty::Range | Ty::Coll(kpc_sema::ty::CollTy::Deque, _)
+        )
+    }
+
+    /// 回す値の要素の型と、その C++ の型（map は `std::pair<const K, V>`。6.6 の表）。
+    fn elem_of(&mut self, t: &Ty) -> (Ty, CType) {
+        use kpc_sema::ty::CollTy as K;
+        match t {
+            Ty::Coll(K::Map | K::HashMap, ts) => {
+                let c = CType::Named(format!(
+                    "std::pair<const {}, {}>",
+                    self.cty(&ts[0]).cpp(),
+                    self.cty(&ts[1]).cpp()
+                ));
+                (Ty::Tuple(vec![ts[0].clone(), ts[1].clone()]), c)
+            }
+            Ty::Vec(e) => ((**e).clone(), self.elem_storage(e)),
+            Ty::Coll(_, ts) => (ts[0].clone(), self.cty(&ts[0])),
+            Ty::Str => (Ty::Char, CType::Char),
+            Ty::Range => (Ty::Int, CType::I64),
+            _ => panic!("変換器のバグ（型推論が通さない型）: {t} の要素"),
+        }
+    }
+
+    /// 回す値を配列（`std::vector`）の式にする。配列はそのまま、ほかは要素を写す。
+    fn items(&mut self, cx: &mut FnCx, e: &HirExpr, pre: &mut Vec<CStmt>) -> Option<(CExpr, Ty)> {
+        let c = self.coll_operand(cx, e, pre)?;
+        let t = self.ty(cx, e.id);
+        self.items_of(cx, c, &t, pre)
+    }
+
+    fn items_of(
+        &mut self,
+        cx: &mut FnCx,
+        c: CExpr,
+        t: &Ty,
+        pre: &mut Vec<CStmt>,
+    ) -> Option<(CExpr, Ty)> {
+        if let Ty::Vec(el) = t {
+            return Some((c, (**el).clone()));
+        }
+        self.use_rt(RuntimeId::Iter);
+        let (el, _) = self.elem_of(t);
+        let v = if *t == Ty::Range {
+            CExpr::call("kp_range_items", vec![c])
+        } else {
+            CExpr::Call {
+                f: "kp_items".into(),
+                targs: vec![self.elem_storage(&el), self.cty(t)],
+                args: vec![c],
+                pos: None,
+            }
+        };
+        let name = self.fresh(cx, "c");
+        pre.push(CStmt::Decl {
+            ty: self.cty(&Ty::Vec(Box::new(el.clone()))),
+            name: name.clone(),
+            init: Some(v),
+            konst: true,
+        });
+        Some((CExpr::Var(name), el))
+    }
+
+    /// `enumerate` を添字で読めない入れ物に使ったとき：範囲 for の先頭で数える（6.6）。
+    fn count_loop(
+        &mut self,
+        cx: &mut FnCx,
+        id: Option<NodeId>,
+        pat: &HirForPat,
+        src: &HirExpr,
+        out: &mut Vec<CStmt>,
+        body: &mut dyn FnMut(&mut Self, &mut FnCx) -> Vec<CStmt>,
+    ) {
+        let coll = self.coll_operand(cx, src, out);
+        let Some(coll) = coll else { return };
+        let t = self.ty(cx, src.id);
+        let (el, elc) = self.elem_of(&t);
+        let k = self.fresh(cx, "k");
+        let var = self.fresh(cx, "e");
+        out.push(CStmt::Decl {
+            ty: CType::I64,
+            name: k.clone(),
+            init: Some(CExpr::Lit(CLit::Int(-1))),
+            konst: false,
+        });
+        let mut head = vec![CStmt::Expr(CExpr::Unary("++", Box::new(CExpr::var(&k))))];
+        let parts = vec![
+            Part {
+                expr: CExpr::var(&k),
+                ty: Ty::Int,
+                lvalue: false,
+                bool_storage: false,
+            },
+            Part {
+                expr: CExpr::var(&var),
+                ty: el,
+                lvalue: true,
+                bool_storage: false,
+            },
+        ];
+        self.bind_parts(cx, pat, parts, &mut head);
+        let (b, brk) = self.loop_body_with(cx, id, head, None, body);
+        out.push(CStmt::RangeFor {
+            ty: elc,
+            kind: RefKind::ConstRef,
+            var,
+            iter: coll,
+            body: b,
+        });
+        if let Some(lb) = brk {
+            out.push(CStmt::Label(lb));
+        }
+    }
+
+    /// `combinations`・`permutations`・`subsets`：状態の構造体の `next()` で回す。
+    #[allow(clippy::too_many_arguments)]
+    fn state_loop(
+        &mut self,
+        cx: &mut FnCx,
+        id: Option<NodeId>,
+        pat: &HirForPat,
+        iter: &HirExpr,
+        b: Builtin,
+        srcs: &[&HirExpr],
+        out: &mut Vec<CStmt>,
+        body: &mut dyn FnMut(&mut Self, &mut FnCx) -> Vec<CStmt>,
+    ) {
+        self.use_rt(RuntimeId::Iter);
+        let pos = Some(self.pos(self.span(iter.id)));
+        let mut args = Vec::new();
+        let mut targs = Vec::new();
+        let el = if b == Builtin::Subsets {
+            Ty::Int
+        } else {
+            let Some((c, el)) = self.items(cx, srcs[0], out) else {
+                return;
+            };
+            targs.push(self.elem_storage(&el));
+            args.push(c);
+            el
+        };
+        if let Some(n) = srcs.get(args.len()) {
+            let Some(v) = self.operands(cx, &[n], out) else {
+                return;
+            };
+            args.extend(v);
+        }
+        let sty = match targs.first() {
+            Some(t) => format!("kp_{}<{}>", b.name(), t.cpp()),
+            None => format!("kp_{}", b.name()),
+        };
+        let st = self.fresh(cx, "it");
+        out.push(CStmt::Decl {
+            ty: CType::Named(sty),
+            name: st.clone(),
+            init: Some(CExpr::Call {
+                f: format!("kp_make_{}", b.name()),
+                targs,
+                args,
+                pos: if b == Builtin::Permutations {
+                    None
+                } else {
+                    pos
+                },
+            }),
+            konst: false,
+        });
+        let mut head = Vec::new();
+        let part = Part {
+            expr: CExpr::Member(Box::new(CExpr::var(&st)), "cur".into()),
+            ty: Ty::Vec(Box::new(el)),
+            // 書き換える束縛には写しを渡す（列挙の状態を壊さない）
+            lvalue: !self.pat_mutable(pat),
+            bool_storage: false,
+        };
+        self.bind_one(cx, pat, part, &mut head);
+        let (bd, brk) = self.loop_body_with(cx, id, head, None, body);
+        out.push(CStmt::While {
+            cond: CExpr::MethodCall {
+                recv: Box::new(CExpr::var(&st)),
+                name: "next".into(),
+                args: vec![],
+            },
+            body: bd,
+        });
+        if let Some(lb) = brk {
+            out.push(CStmt::Label(lb));
+        }
+    }
+
+    /// 添字 `i` の要素。
+    fn item_at(&mut self, c: &CExpr, t: &Ty, i: CExpr) -> Part {
+        if *t == Ty::Range {
+            return Part {
+                expr: CExpr::call("kp_range_at", vec![c.clone(), i]),
+                ty: Ty::Int,
+                lvalue: false,
+                bool_storage: false,
+            };
+        }
+        let (el, _) = self.elem_of(t);
+        Part {
+            expr: CExpr::Index(Box::new(c.clone()), Box::new(i)),
+            bool_storage: matches!(t, Ty::Vec(_)) && el == Ty::Bool,
+            ty: el,
+            lvalue: true,
+        }
+    }
+
+    /// 添字のループ（`enumerate`・`zip`・`product`・`windows`・`pairwise`）。
     #[allow(clippy::too_many_arguments)]
     fn index_loop(
         &mut self,
         cx: &mut FnCx,
         id: Option<NodeId>,
         pat: &HirForPat,
-        enumerate: bool,
+        iter: &HirExpr,
+        b: Builtin,
         srcs: &[&HirExpr],
         out: &mut Vec<CStmt>,
         body: &mut dyn FnMut(&mut Self, &mut FnCx) -> Vec<CStmt>,
     ) {
-        let mut pre = Vec::new();
+        let bin =
+            |op: &'static str, x: CExpr, y: CExpr| CExpr::Binary(op, Box::new(x), Box::new(y));
+        let int = |v: i64| CExpr::Lit(CLit::Int(v));
         let mut colls = Vec::new();
-        for s in srcs {
-            let Some(c) = self.coll_operand(cx, s, &mut pre) else {
-                out.extend(pre);
-                return;
-            };
-            colls.push((c, self.ty(cx, s.id)));
-        }
-        out.extend(pre);
-        let len_of = |b: &mut Self, c: &CExpr, t: &Ty| -> CExpr {
-            match t {
-                Ty::Vec(_) | Ty::Str => len_i64(c),
-                Ty::Range => {
-                    b.use_rt(RuntimeId::Range);
-                    CExpr::call("kp_range_len", vec![c.clone()])
-                }
-                _ => panic!("変換器のバグ（型推論が通さない型）: {t} の enumerate / zip"),
+        let sources = if b == Builtin::Windows { 1 } else { srcs.len() };
+        for s in &srcs[..sources] {
+            if self.indexable(cx, s) {
+                let Some(c) = self.coll_operand(cx, s, out) else {
+                    return;
+                };
+                colls.push((c, self.ty(cx, s.id)));
+            } else {
+                let Some((c, el)) = self.items(cx, s, out) else {
+                    return;
+                };
+                colls.push((c, Ty::Vec(Box::new(el))));
             }
-        };
+        }
+        let mut lens = Vec::new();
+        for (c, t) in &colls {
+            lens.push(if *t == Ty::Range {
+                self.use_rt(RuntimeId::Range);
+                CExpr::call("kp_range_len", vec![c.clone()])
+            } else {
+                len_i64(c)
+            });
+        }
         let i = self.fresh(cx, "i");
         let n = self.fresh(cx, "n");
-        let mut bound = len_of(self, &colls[0].0, &colls[0].1);
-        for (c, t) in &colls[1..] {
-            let l = len_of(self, c, t);
-            bound = CExpr::Call {
-                f: "std::min".into(),
-                targs: vec![CType::I64],
-                args: vec![bound, l],
-                pos: None,
-            };
-        }
-        out.push(CStmt::Decl {
+        let decl = |name: &str, init: CExpr| CStmt::Decl {
             ty: CType::I64,
-            name: n.clone(),
-            init: Some(bound),
+            name: name.to_string(),
+            init: Some(init),
             konst: true,
-        });
+        };
+        let at = CExpr::var(&i);
         let mut parts = Vec::new();
-        if enumerate {
-            parts.push(Part {
-                expr: CExpr::var(&i),
-                ty: Ty::Int,
-                lvalue: false,
-                bool_storage: false,
-            });
-        }
-        for (c, t) in &colls {
-            parts.push(match t {
-                Ty::Vec(e) => Part {
-                    expr: CExpr::Index(Box::new(c.clone()), Box::new(CExpr::var(&i))),
-                    ty: (**e).clone(),
-                    lvalue: true,
-                    bool_storage: **e == Ty::Bool,
-                },
-                Ty::Str => Part {
-                    expr: CExpr::Index(Box::new(c.clone()), Box::new(CExpr::var(&i))),
-                    ty: Ty::Char,
-                    lvalue: true,
-                    bool_storage: false,
-                },
-                _ => Part {
-                    expr: CExpr::call("kp_range_at", vec![c.clone(), CExpr::var(&i)]),
-                    ty: Ty::Int,
+        let mut single = None;
+        let bound = match b {
+            Builtin::Product => {
+                // i 番目は (a[i / m], b[i % m])（m は b の長さ）
+                let m = self.fresh(cx, "m");
+                out.push(decl(&m, lens[1].clone()));
+                let mv = CExpr::var(&m);
+                parts.push(self.item_at(
+                    &colls[0].0,
+                    &colls[0].1,
+                    bin("/", at.clone(), mv.clone()),
+                ));
+                parts.push(self.item_at(&colls[1].0, &colls[1].1, bin("%", at, mv.clone())));
+                bin("*", lens[0].clone(), mv)
+            }
+            Builtin::Pairwise => {
+                let (c, t) = colls[0].clone();
+                parts.push(self.item_at(&c, &t, at.clone()));
+                parts.push(self.item_at(&c, &t, bin("+", at, int(1))));
+                bin("-", lens[0].clone(), int(1))
+            }
+            Builtin::Windows => {
+                self.use_rt(RuntimeId::Iter);
+                let Some(mut kv) = self.operands(cx, &[srcs[1]], out) else {
+                    return;
+                };
+                let k = self.fresh(cx, "w");
+                out.push(decl(&k, kv.pop().unwrap()));
+                let (mut c, mut t) = colls[0].clone();
+                if !matches!(t, Ty::Vec(_) | Ty::Str) {
+                    // deque・範囲は区間を写せるように配列にする
+                    let Some((c2, el)) = self.items_of(cx, c, &t, out) else {
+                        return;
+                    };
+                    c = c2;
+                    t = Ty::Vec(Box::new(el));
+                }
+                let (f, targs) = match &t {
+                    Ty::Vec(el) => ("kp_slice_vec", vec![self.elem_storage(el)]),
+                    _ => ("kp_slice_str", vec![]),
+                };
+                single = Some(Part {
+                    expr: CExpr::Call {
+                        f: f.into(),
+                        targs,
+                        args: vec![c, at.clone(), bin("+", at, CExpr::var(&k))],
+                        pos: None,
+                    },
+                    ty: t,
                     lvalue: false,
                     bool_storage: false,
-                },
-            });
-        }
+                });
+                CExpr::Call {
+                    f: "kp_windows_count".into(),
+                    targs: vec![],
+                    args: vec![lens[0].clone(), CExpr::var(&k)],
+                    pos: Some(self.pos(self.span(iter.id))),
+                }
+            }
+            _ => {
+                if b == Builtin::Enumerate {
+                    parts.push(Part {
+                        expr: at.clone(),
+                        ty: Ty::Int,
+                        lvalue: false,
+                        bool_storage: false,
+                    });
+                }
+                for (c, t) in &colls {
+                    parts.push(self.item_at(c, t, at.clone()));
+                }
+                let mut ls = lens.into_iter();
+                let first = ls.next().unwrap();
+                ls.fold(first, |x, y| CExpr::Call {
+                    f: "std::min".into(),
+                    targs: vec![CType::I64],
+                    args: vec![x, y],
+                    pos: None,
+                })
+            }
+        };
+        out.push(decl(&n, bound));
         let mut head = Vec::new();
-        self.bind_parts(cx, pat, parts, &mut head);
-        let (b, brk) = self.loop_body_with(cx, id, head, None, body);
+        match single {
+            Some(p) => self.bind_one(cx, pat, p, &mut head),
+            None => self.bind_parts(cx, pat, parts, &mut head),
+        }
+        let (bd, brk) = self.loop_body_with(cx, id, head, None, body);
         out.push(CStmt::For {
             init: Box::new(CStmt::Decl {
                 ty: CType::I64,
                 name: i.clone(),
-                init: Some(CExpr::Lit(CLit::Int(0))),
+                init: Some(int(0)),
                 konst: false,
             }),
-            cond: CExpr::Binary("<", Box::new(CExpr::var(&i)), Box::new(CExpr::var(&n))),
+            cond: bin("<", CExpr::var(&i), CExpr::var(&n)),
             step: CExpr::Unary("++", Box::new(CExpr::var(&i))),
-            body: b,
+            body: bd,
         });
         if let Some(lb) = brk {
             out.push(CStmt::Label(lb));

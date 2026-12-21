@@ -67,6 +67,10 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/modint.both.cpp"),
             include_str!("../runtime/modint.debug.cpp"),
         ),
+        RuntimeId::Iter => (
+            include_str!("../runtime/iter.both.cpp"),
+            include_str!("../runtime/iter.debug.cpp"),
+        ),
         RuntimeId::Comb => (
             include_str!("../runtime/comb.both.cpp"),
             include_str!("../runtime/comb.debug.cpp"),

@@ -302,6 +302,12 @@ power := postfix ('**' unary)?
 | `for x in a` | 要素を読み取る | `for (const auto& x : a)` |
 | `for mut x in a` | 要素を書き換える | `for (auto& x : a)` |
 | `for (i, x) in a.enumerate()` | 添字付き | 添字のループに展開 |
+| `for c in combinations(a, k)` | `a` から `k` 個を選ぶ組（`[T]`。添字の辞書順） | 状態を持つ構造体で回す |
+| `for p in permutations(a)` | `a` の並べ替え（`[T]`。添字の辞書順。同じ値も区別する） | 同上 |
+| `for s in subsets(n)` | `0..n` の部分集合（入っている番号の `[int]`。ビット列を 0 から数える順） | 同上 |
+| `for (x, y) in product(a, b)` | 組のすべて（`b` が内側） | 添字のループに展開 |
+| `for w in windows(a, k)` | 長さ `k` の連続する区間（`[T]`。`str` なら `str`） | 添字のループに展開 |
+| `for (x, y) in pairwise(a)` | 隣り合う 2 つの要素 | 添字のループに展開 |
 | `for (x, y) in zip(a, b)` | 2 つの配列を並べて回す | 添字のループに展開 |
 | `for (u, w) in g[v]` | タプルの分割 | 構造化束縛 `const auto& [u, w]` |
 

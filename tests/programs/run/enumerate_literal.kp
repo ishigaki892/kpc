@@ -1,0 +1,2 @@
+for (i, c) in enumerate("abc") { print(i, c) }
+for (x, y) in zip([1, 2], "xyz") { print(x, y) }

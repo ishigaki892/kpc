@@ -63,6 +63,23 @@ impl Infer<'_> {
             } => self.try_unary(op, e, out, e_node, node, span),
             Deferred::IfNoElse { then, out, span } => self.try_if_no_else(then, out, span),
             Deferred::Iter { src, elem, span } => self.try_iter(src, elem, span),
+            Deferred::Windows { src, out, span } => {
+                if self.shape(src) == Some(Shape::Str) {
+                    self.unify(out, src, span);
+                    return true;
+                }
+                let e = self.open();
+                if !self.try_iter(src, e, span) {
+                    return false;
+                }
+                if self.is_error(e) {
+                    self.set_error(out);
+                } else {
+                    let v = self.vec_of(e);
+                    self.unify(out, v, span);
+                }
+                true
+            }
             Deferred::Index {
                 a,
                 i,

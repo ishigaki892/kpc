@@ -82,7 +82,12 @@ fn builtin_cost(b: Builtin) -> &'static str {
         B::Print | B::Dbg => "O(出力の長さ)",
         B::Adj | B::Bfs | B::Toposort => "O(n + m)（頂点数 n、辺数 m）",
         B::Dijkstra => "O((n + m) log n)（頂点数 n、辺数 m）",
-        B::Enumerate | B::Zip => "O(n)",
+        B::Enumerate | B::Zip | B::Pairwise => "O(n)",
+        B::Combinations => "O(C(n, k))（次の組に進むのは償却 O(1) から O(k)）",
+        B::Permutations => "O(n! × n)",
+        B::Product => "O(n × m)（それぞれの要素数 n・m）",
+        B::Subsets => "O(2^n × n)",
+        B::Windows => "O(n × k)",
         B::Segtree | B::LazySegtree | B::Dsu | B::Fenwick | B::SccGraph | B::MaxFlow => "O(n)",
         B::McfGraph | B::TwoSat => "O(n)",
         B::Convolution => "O((n + m) log(n + m))",
@@ -308,6 +313,30 @@ fn builtin_text(b: Builtin) -> Doc {
         B::Enumerate => d(
             "enumerate(a) -> (int, T) の列",
             "添字と要素の組（`for` と内包表記の中だけで使える）",
+        ),
+        B::Combinations => d(
+            "combinations(a: [T], k: int) -> [T] の列",
+            "a から k 個を選ぶ組を、添字の辞書順に `[T]` で回す。k が要素数より大きければ 1 回も回らない。`for` と内包表記の中だけで使える",
+        ),
+        B::Permutations => d(
+            "permutations(a: [T]) -> [T] の列",
+            "a の並べ替えを、添字の辞書順に `[T]` で回す（n! 通り。同じ値も区別する）。`for` と内包表記の中だけで使える",
+        ),
+        B::Product => d(
+            "product(a: [T], b: [U]) -> (T, U) の列",
+            "a の要素と b の要素の組をすべて回す（b が内側）。`for` と内包表記の中だけで使える",
+        ),
+        B::Subsets => d(
+            "subsets(n: int) -> [int] の列",
+            "0..n の部分集合を、入っている番号の配列で回す（ビット列を 0 から数える順。空集合が最初）。n は 62 以下。`for` と内包表記の中だけで使える",
+        ),
+        B::Windows => d(
+            "windows(a: [T] | str, k: int) -> [T] | str の列",
+            "長さ k の連続する区間を左から回す。k が長さより大きければ 1 回も回らず、1 未満はエラー。`for` と内包表記の中だけで使える",
+        ),
+        B::Pairwise => d(
+            "pairwise(a: [T]) -> (T, T) の列",
+            "隣り合う 2 つの要素の組を左から回す。`for` と内包表記の中だけで使える",
         ),
         B::Zip => d(
             "zip(a, b, ...) -> (T, U, ...) の列",

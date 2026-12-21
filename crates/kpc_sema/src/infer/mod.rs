@@ -193,6 +193,12 @@ enum Deferred {
         elem: TyVar,
         span: Span,
     },
+    /// `windows(a, k)` の要素（`str` なら `str`、ほかは要素の配列。5.6）。
+    Windows {
+        src: TyVar,
+        out: TyVar,
+        span: Span,
+    },
     /// 添字（5.5）。`write` は書き込みの文脈か。
     Index {
         a: TyVar,

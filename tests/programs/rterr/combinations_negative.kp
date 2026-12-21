@@ -1,0 +1,1 @@
+for c in combinations([1], -1) { print(c) }

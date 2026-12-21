@@ -1,0 +1,59 @@
+for c in combinations([3, 1, 4, 1], 2) { print(c) }
+print(len([c for c in combinations(0..6, 3)]), len([c for c in combinations([1], 2)]))
+for c in combinations([1, 2], 0) { print("empty", len(c)) }
+for p in permutations("abc") { print(p[0], p[1], p[2], sep = "") }
+e: [int] = []
+print(len([p for p in permutations(e)]), len([p for p in permutations(0..5)]))
+for (x, y) in product([1, 2], "ab") { print(x, y) }
+print([x * y for (x, y) in product(1..=3, 1..=2) if x != y])
+for s in subsets(3) { print(len(s), s) }
+for w in windows([1, 2, 3, 4], 3) { print(w) }
+print([w for w in windows("abcd", 2)])
+print(len([w for w in windows([1], 2)]), sum([sum(w) for w in windows(0..5, 2)]))
+for (x, y) in pairwise([1, 4, 9]) { print(y - x) }
+print(len([x for (x, _) in pairwise(e)]))
+b = [true, false, true]
+for (x, y) in pairwise(b) { print(x, y) }
+for c in combinations(b, 2) { print(c) }
+// break・continue・ラベルと、束縛の書き換え
+'o: for c in combinations([1, 2, 3, 4], 2) {
+    for x in c {
+        if x == 3 { continue 'o }
+        if x == 4 { break 'o }
+    }
+    print(c)
+}
+for (i, x) in product([1, 2, 3], [1, 2, 3]) {
+    if x == 2 { continue }
+    if i == 3 { break }
+    print(i, x)
+}
+for mut c in permutations([1, 2]) {
+    c.push(9)
+    print(c)
+}
+// 元の配列を中で書き換えても、列挙は始めたときの値で回る
+a = [1, 2, 3]
+for c in combinations(a, 2) {
+    a[0] = 100
+    print(c)
+}
+// 添字で読めない入れ物の enumerate と zip
+s = set[5, 3, 8]
+for (i, x) in enumerate(s) {
+    if x == 5 { continue }
+    print(i, x)
+}
+m = map["x": 1, "y": 2]
+for (i, (k, v)) in enumerate(m) { print(i, k, v) }
+for (x, y) in zip(s, [1, 2]) { print(x, y) }
+for t in enumerate(s) { print(t) }
+q = deque[7, 8]
+for (i, x) in q.enumerate() { print(i, x) }
+for (x, y) in pairwise(s) { print(x, y) }
+fn best(a) {
+    r = 0
+    for c in combinations(a, 2) { r >?= c[0] * c[1] }
+    return r
+}
+print(best([1, 5, 3]))

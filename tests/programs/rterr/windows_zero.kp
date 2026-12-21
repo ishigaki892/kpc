@@ -1,0 +1,1 @@
+for w in windows([1, 2], 0) { print(w) }

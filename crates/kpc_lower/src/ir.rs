@@ -378,6 +378,7 @@ pub enum RuntimeId {
     Graph,
     In,
     Out,
+    Iter,
     Modint,
     Comb,
     Acl,
@@ -387,7 +388,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 27] = [
+    pub const ALL: [RuntimeId; 28] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -409,6 +410,7 @@ impl RuntimeId {
         RuntimeId::Graph,
         RuntimeId::In,
         RuntimeId::Out,
+        RuntimeId::Iter,
         RuntimeId::Modint,
         RuntimeId::Comb,
         RuntimeId::Acl,
@@ -442,6 +444,7 @@ impl RuntimeId {
             Graph => (&[Coll, Inf], &[Fail]),
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
+            Iter => (&[Range, Idx], &[Fail]),
             Modint => (&[Out, In], &[Fail]),
             Comb => (&[Modint], &[Fail]),
             Acl => (&[Core], &[Fail]),

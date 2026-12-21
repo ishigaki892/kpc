@@ -504,6 +504,12 @@ pub enum Builtin {
     Dijkstra,
     Enumerate,
     Zip,
+    Combinations,
+    Permutations,
+    Product,
+    Subsets,
+    Windows,
+    Pairwise,
     Segtree,
     LazySegtree,
     Dsu,
@@ -588,6 +594,12 @@ impl Builtin {
         ("dijkstra", Builtin::Dijkstra),
         ("enumerate", Builtin::Enumerate),
         ("zip", Builtin::Zip),
+        ("combinations", Builtin::Combinations),
+        ("permutations", Builtin::Permutations),
+        ("product", Builtin::Product),
+        ("subsets", Builtin::Subsets),
+        ("windows", Builtin::Windows),
+        ("pairwise", Builtin::Pairwise),
         ("segtree", Builtin::Segtree),
         ("lazy_segtree", Builtin::LazySegtree),
         ("dsu", Builtin::Dsu),
@@ -608,6 +620,21 @@ impl Builtin {
 
     pub fn from_name(s: &str) -> Option<Builtin> {
         Builtin::ALL.iter().find(|(n, _)| *n == s).map(|(_, b)| *b)
+    }
+
+    /// `for` と内包表記の回す値の位置だけで使えるもの（型推論 5.6）。
+    pub fn iter_only(self) -> bool {
+        matches!(
+            self,
+            Builtin::Enumerate
+                | Builtin::Zip
+                | Builtin::Combinations
+                | Builtin::Permutations
+                | Builtin::Product
+                | Builtin::Subsets
+                | Builtin::Windows
+                | Builtin::Pairwise
+        )
     }
 
     pub fn name(self) -> &'static str {

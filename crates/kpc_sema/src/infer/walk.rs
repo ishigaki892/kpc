@@ -1211,9 +1211,9 @@ impl Infer<'_> {
         let span = self.span(iter.id);
         let special = match &iter.kind {
             HirExprKind::Call {
-                callee: Callee::Builtin(b @ (Builtin::Enumerate | Builtin::Zip)),
+                callee: Callee::Builtin(b),
                 args,
-            } => Some((*b, args.iter().map(|a| &a.value).collect::<Vec<_>>())),
+            } if b.iter_only() => Some((*b, args.iter().map(|a| &a.value).collect::<Vec<_>>())),
             HirExprKind::MethodCall {
                 recv, name, args, ..
             } if self.interner.resolve(*name) == "enumerate" && args.is_empty() => {
@@ -1222,7 +1222,10 @@ impl Infer<'_> {
             _ => None,
         };
         if let Some((b, srcs)) = special {
-            let want = if b == Builtin::Enumerate { 1 } else { 2 };
+            let want = match b {
+                Builtin::Zip | Builtin::Product | Builtin::Combinations | Builtin::Windows => 2,
+                _ => 1,
+            };
             if srcs.len() != want {
                 for s in &srcs {
                     self.expr(s);
@@ -1236,6 +1239,9 @@ impl Infer<'_> {
                 let v = self.err_var();
                 self.record(iter.id, v);
                 return v;
+            }
+            if !matches!(b, Builtin::Enumerate | Builtin::Zip) {
+                return self.enum_elem(iter, b, &srcs);
             }
             let mut elems = Vec::new();
             if b == Builtin::Enumerate {
@@ -1274,6 +1280,53 @@ impl Infer<'_> {
             &[sv],
         );
         ev
+    }
+
+    /// 列挙（`combinations` など）の要素の型変数（5.6 の表）。
+    fn enum_elem(&mut self, iter: &HirExpr, b: Builtin, srcs: &[&HirExpr]) -> TyVar {
+        let mut elems = Vec::new();
+        for (i, s) in srcs.iter().enumerate() {
+            self.write_ctx = false;
+            let sv = self.expr(s);
+            let sp = self.span(s.id);
+            let int_arg = b == Builtin::Subsets
+                || i == 1 && matches!(b, Builtin::Combinations | Builtin::Windows);
+            if int_arg {
+                let int = self.int();
+                self.flow(sv, int, Some(self.here(s.id)), sp);
+                continue;
+            }
+            let ev = self.open();
+            let d = if b == Builtin::Windows {
+                Deferred::Windows {
+                    src: sv,
+                    out: ev,
+                    span: sp,
+                }
+            } else {
+                Deferred::Iter {
+                    src: sv,
+                    elem: ev,
+                    span: sp,
+                }
+            };
+            self.watch(d, &[sv]);
+            elems.push(ev);
+        }
+        let t = match b {
+            Builtin::Subsets => {
+                let int = self.int();
+                self.vec_of(int)
+            }
+            Builtin::Windows => elems[0],
+            Builtin::Pairwise => self.known(Shape::Tuple(vec![elems[0], elems[0]])),
+            Builtin::Product => self.known(Shape::Tuple(elems)),
+            _ => self.vec_of(elems[0]),
+        };
+        self.record(iter.id, t);
+        self.callees
+            .insert(self.here(iter.id), crate::typed::CallTarget::Builtin(b));
+        t
     }
 
     fn match_expr(&mut self, e: &HirExpr, scrut: &HirExpr, arms: &[HirArm]) -> TyVar {

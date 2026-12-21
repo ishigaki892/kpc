@@ -97,7 +97,7 @@ impl Infer<'_> {
     pub(super) fn builtin_call(&mut self, e: &HirExpr, b: Builtin, args: &[HirArg]) -> TyVar {
         let span = self.span(e.id);
         self.callees.insert(self.here(e.id), CallTarget::Builtin(b));
-        if matches!(b, Builtin::Enumerate | Builtin::Zip) {
+        if b.iter_only() {
             for a in args {
                 self.expr(&a.value);
             }
@@ -108,7 +108,14 @@ impl Infer<'_> {
                     "`{}` は `for` と内包表記の回す値の位置だけで使える",
                     b.name()
                 ),
-                "`for (i, x) in enumerate(a) { ... }` のように書く",
+                match b {
+                    Builtin::Enumerate | Builtin::Zip => {
+                        "`for (i, x) in enumerate(a) { ... }` のように書く"
+                    }
+                    _ => {
+                        "`for c in combinations(a, 2) { ... }` のように書く。配列にするなら `[c for c in combinations(a, 2)]`"
+                    }
+                },
             );
             return self.err_var();
         }
@@ -300,7 +307,7 @@ impl Infer<'_> {
         self.unify(out, k, span);
     }
 
-    fn vec_of(&mut self, t: TyVar) -> TyVar {
+    pub(super) fn vec_of(&mut self, t: TyVar) -> TyVar {
         self.known(Shape::Coll(CollTy::Vec, vec![t]))
     }
 
@@ -931,7 +938,14 @@ impl Infer<'_> {
                 self.unify(out, r, span);
                 true
             }
-            B::Enumerate | B::Zip => unreachable!("生成で T0022 にする"),
+            B::Enumerate
+            | B::Zip
+            | B::Combinations
+            | B::Permutations
+            | B::Product
+            | B::Subsets
+            | B::Windows
+            | B::Pairwise => unreachable!("生成で T0022 にする"),
             B::Segtree | B::LazySegtree => self.acl_ctor(b, args, out, node, span),
             B::Dsu | B::Fenwick | B::SccGraph | B::MaxFlow | B::McfGraph | B::TwoSat => {
                 if !self.arity(b, &pos, 1, 1, span) {

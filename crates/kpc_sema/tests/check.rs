@@ -400,3 +400,25 @@ fn number_theory_and_grid_functions() {
     err("print((1.5).bit(0))", &["T0001@1:7"]);
     err("print(bit_length(1.5))", &["T0001@1:18"]);
 }
+
+#[test]
+fn enumeration_loops() {
+    ok(
+        "for c in combinations([1, 2], 2) { x: [int] = c\nprint(x) }\nfor (x, y) in product([1], \"a\") { z: char = y\nprint(x, z) }\nw: [str] = [s for s in windows(\"abc\", 2)]\nv: [[int]] = [s for s in windows([1, 2], 1)]\nprint(w, v)",
+    );
+    // `for` と内包表記の回す値の位置だけ
+    err("a = combinations([1, 2], 2)", &["T0022@1:5"]);
+    err("print(len(subsets(3)))", &["T0022@1:11"]);
+    err(
+        "for c in combinations([1, 2]) { print(c) }",
+        &["T0007@1:10"],
+    );
+    err("for c in combinations(3, 2) { print(c) }", &["T0014@1:23"]);
+    err(
+        "for c in combinations([1], \"a\") { print(c) }",
+        &["T0001@1:28"],
+    );
+    err("for w in windows(5, 2) { print(w) }", &["T0014@1:18"]);
+    // 同名の宣言で隠せる
+    ok("fn product(a: [int]) -> int { return a[0] }\nprint(product([1, 2]))");
+}
