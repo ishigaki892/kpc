@@ -1,0 +1,15 @@
+fn f() { return (1, 2.5) }
+a, b = f()
+print(a, b)
+q = deque[(3, 4), (5, 6)]
+i, j = q.pop_front()
+i, j = q.pop_front()
+print(i, j)
+v = [0, 0]
+v[0], _, v[1] = (7, "x", 8)
+print(v)
+x: float = 0
+(x, n), s = ((1, 2), "s")
+x, n = (3, 4)
+print(x, n, s)
+a, b = (b, a)

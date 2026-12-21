@@ -684,6 +684,15 @@ impl<'a> Builder<'a> {
                     Val::Never => {}
                 }
             }
+            HirStmtKind::Assign { lhs, rhs, .. } if rhs.len() == 1 => {
+                // `a, b = e` は `(a, b) = e` と同じ（6.4 の 3）
+                let l = self.expr(cx, &rhs[0]);
+                out.extend(l.pre);
+                if let Val::Expr(v) = l.val {
+                    let ts: Vec<Ty> = lhs.iter().map(|p| self.place_ty(cx, p)).collect();
+                    self.unpack(cx, lhs, &Ty::Tuple(ts), v, out);
+                }
+            }
             HirStmtKind::Assign { lhs, rhs, .. } => self.multi_assign(cx, lhs, rhs, out),
             HirStmtKind::Compound { op, lhs, rhs } => self.compound(cx, s, *op, lhs, rhs, out),
             HirStmtKind::Read(items) => {
@@ -764,27 +773,8 @@ impl<'a> Builder<'a> {
             }
             HirPlaceKind::Wild => self.discard(v, out),
             HirPlaceKind::Tuple(ps) => {
-                // 分割代入 `(i, j) = e`（6.4 の 3）：1 つの一時変数に受けて要素ごとに代入する。
                 let ty = self.ty(cx, p.id);
-                let Ty::Tuple(ts) = &ty else {
-                    panic!("変換器のバグ: タプルでない分割代入 {ty}")
-                };
-                let t = self.fresh(cx, "t");
-                out.push(CStmt::Decl {
-                    ty: self.cty(&ty),
-                    name: t.clone(),
-                    init: Some(v),
-                    konst: false,
-                });
-                for (k, sub) in ps.iter().enumerate() {
-                    let m = tuple_member(CExpr::var(&t), k, ts.len());
-                    let m = if self.cty(&ts[k]).is_small() {
-                        m
-                    } else {
-                        CExpr::call("std::move", vec![m])
-                    };
-                    self.assign(cx, sub, m, out);
-                }
+                self.unpack(cx, ps, &ty, v, out);
             }
             _ => {
                 let mut ppre = Vec::new();
@@ -801,6 +791,36 @@ impl<'a> Builder<'a> {
                 out.extend(ppre);
                 out.push(CStmt::Expr(CExpr::Binary("=", Box::new(lv), Box::new(v))));
             }
+        }
+    }
+
+    /// 分割代入 `(i, j) = e`（6.4 の 3）：1 つの一時変数に受けて要素ごとに代入する。
+    fn unpack(
+        &mut self,
+        cx: &mut FnCx,
+        ps: &[HirPlace],
+        ty: &Ty,
+        v: CExpr,
+        out: &mut Vec<CStmt>,
+    ) {
+        let Ty::Tuple(ts) = ty else {
+            panic!("変換器のバグ: タプルでない分割代入 {ty}")
+        };
+        let t = self.fresh(cx, "t");
+        out.push(CStmt::Decl {
+            ty: self.cty(ty),
+            name: t.clone(),
+            init: Some(v),
+            konst: false,
+        });
+        for (k, sub) in ps.iter().enumerate() {
+            let m = tuple_member(CExpr::var(&t), k, ts.len());
+            let m = if self.cty(&ts[k]).is_small() {
+                m
+            } else {
+                CExpr::call("std::move", vec![m])
+            };
+            self.assign(cx, sub, m, out);
         }
     }
 
