@@ -221,6 +221,7 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | クロージャ | `struct kp_clos_<番号>` | ポインタが空 | 7.1 |
 | `segtree` / `lazy_segtree` | 型の別名 `kp_seg_<番号>`（`atcoder::segtree<S, kp_op_<番号>, kp_e_<番号>>` など） | 3.1 の A.4 で決めた変数は `std::optional<…>` で空 | 8.4 |
 | `dsu`・`fenwick`・`scc_graph`・`max_flow`・`mcf_graph`・`two_sat` | `atcoder::dsu`・`atcoder::fenwick_tree<i64>`・`atcoder::scc_graph`・`atcoder::mf_graph<i64>`・`atcoder::mcf_graph<i64, i64>`・`atcoder::two_sat` | 大きさ 0 | 既定の構築は利用者のコードを呼ばない |
+| `interval_set`・`rolling_hash` | `kp_interval_set`・`kp_rolling_hash`（断片 `interval`・`rhash`。ACL は使わない） | 空 |  |
 | 値なし | `void` | なし | 戻り値の型にだけ現れる |
 
 ### 4.2 `char` と `[bool]` の読み書き
@@ -295,7 +296,7 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | read の配列（字句・構文解析 6.10） | `vec_T`（長さを引数で受ける `[T; N]`）・`pvec_T`（先頭に長さが書かれた長さ付き配列 `[T]`）・`evec_T`（入力の終わりまでの `[T; *]`） |
 | 構造体・列挙型 | `u` + 名前の文字数 + `_` + 名前（`P` は `u1_P`、`Dir` は `u3_Dir`、`a_b` は `u3_a_b`）。文字数を先に書くので、`struct vec_int` が `[int]` の `vec_int` と重なったり、`map<a_b, c>` と `map<a, b_c>` が同じ名前になったりしない |
 | クロージャ・ACL の型 | `clos3`・`seg1` |
-| `dsu` など | `dsu`・`fenwick`・`scc`・`mf`・`mcf`・`twosat` |
+| `dsu` など | `dsu`・`fenwick`・`scc`・`mf`・`mcf`・`twosat`・`ivset`・`rhash` |
 
 名前が 64 文字を超えたら、先頭 48 文字に印と通し番号を足して切る。最上位の名前（関数のインスタンス、ネストした関数、メソッド、memo の入れ物、`testcases` の本体、クロージャ、ACL の名前）は段階 A が名前を確定するとき（3.1 の最後の項）に `_ha` + 番号で切り、5.4 の衝突のパスがほかの名前と一緒に調べる。段階 D が作る補助関数の名前は、D が自分の名前表で `_hd` + 番号で切る。A の名前にも `kp_` で始まるもの（`kp_memo_…`・`kp_clos_…` など）があるが、印が違うので 2 つの番号の列が重なることは無い。型の名前は、この切り詰めの前の形が型ごとに一意になるように作ってある（文字数付きの構造体名、`tup_` と `_end` で閉じるタプル、符号を `m` にした `dmint`）。
 
@@ -701,6 +702,8 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `text` | `kp_str_count`・`kp_str_index`・`kp_str_index_or`・`kp_str_replace`・`kp_str_split`・`kp_str_join`・`kp_str_upper`・`kp_str_lower`、`kp_char_is_digit` など。探す文字列が空かをデバッグ用の `_c` 版で検査する。`char` の引数は呼び出し側で `std::string((std::size_t)1, c)` にする。`starts_with`・`ends_with` は `std::string` のメソッドをそのまま使う | `core`（デバッグ用は `fail`） |
 | `rng` | `kp_rng`（`std::mt19937_64`。シードは 2 段目の `kp_seed`、`@seed` が無ければ実行時刻）、`kp_rand`、`kp_shuffle<T>`、`kp_rand_choice<T>`、デバッグ用の `kp_rand_c`（`lo > hi` を検査）・`kp_rand_choice_c<T>`（空の配列を検査） | `core`（デバッグ用は `fail`） |
 | `hash` | `kp_hash_seed`（実行時の乱数）、`kp_splitmix64`、`kp_hash_int`・`kp_hash_i128`・`kp_hash_char`・`kp_hash_bool`・`kp_hash_str`、`kp_hash_mix`。ハッシュ表の別名は作らず、`std::unordered_map<K, V, H>`（キーが構造体を含めば `E` を足す）と書く（4.1） | `core` |
+| `interval` | `kp_interval_set`（`std::map<i64, i64>` に「左端 → 右端」を持つ。長さの合計は `i128`）、`kp_iv_get`・`kp_iv_get_or`・`kp_iv_covered_len` | `core`。デバッグ用は `fail` も |
+| `rhash` | `kp_rolling_hash`、`kp_rh_of_str`・`kp_rh_of_vec`・`kp_rh_get`・`kp_rh_lcp`、基数 `kp_rh_base()`（`kp_seed` があればそれから、無ければ `kp_hash_seed` から）と累乗の表 `kp_rh_pow(n)`（全体で 1 つ、自動で伸びる）。`[int]` の要素は `kp_splitmix64` で散らしてから使う | `core`・`hash`。デバッグ用は `fail` も |
 | `memo` | `kp_memo_find<M>`、`kp_memo_arr<V>`、`kp_memo_alloc1` / `2` / `3`、`kp_memo_idx1` / `2` / `3`、確保と添字のデバッグ用の `_c` 版（`kp_memo_alloc2_c`・`kp_memo_idx2_c` など） | `core`（デバッグ用は `fail`） |
 | `in` | リーダー `kp_in`（`getchar_unlocked`、直前が語の読み取りかの状態、`\r` を空白に扱う）、`kp_read_int`・`kp_read_int1`・`kp_read_i128`・`kp_read_float`・`kp_read_f80`・`kp_read_str`・`kp_read_char`・`kp_read_line`・`kp_read_mint<P>`・`kp_read_dmint<K>`、`kp_in_has_token`（`[T; *]` 用） | `core`（デバッグ用は `fail`） |
 | `out` | `kp_out_char`・`kp_out_str`、`kp_print_int`・`kp_print_i128`・`kp_print_float`・`kp_print_f80`・`kp_print_bool`・`kp_print_char`・`kp_print_str`・`kp_print_mint<M>`、同じ型の `kp_tostr_*` | `core` |
@@ -797,6 +800,9 @@ std::optional<kp_seg_1> u_seg{};            // グローバル・巻き上げな
 | `scc_graph(n)`、`scc()` | `atcoder::scc_graph(…)`、`kp_vv_int_to_i64(g.scc())` |
 | `max_flow(n)`、`mcf_graph(n)` | `atcoder::mf_graph<i64>(…)`、`atcoder::mcf_graph<i64, i64>(…)`。`add_edge` の戻り値（辺の番号、`int`）は `(i64)` で受ける。`mcf_graph` の `flow` の戻り値は `std::pair<i64, i64>` にそのまま入る |
 | `two_sat(n)`、`answer()` | `atcoder::two_sat(…)`、`kp_v_bool_to_char(ts.answer())`（`std::vector<bool>` を `[bool]` の表現に直す） |
+| `interval_set()` と `insert`・`remove`・`covered`・`mex`・`in` | `kp_interval_set{}`、`s.insert(l, r)` など。範囲は `prod(l..r)` と同じく両端に分ける（範囲の値は `kp_range_contig`） |
+| `s.get(x)`・`s.get(x, d)`・`s.covered_len()`・`for (l, r) in s` | `kp_iv_get(s, x)`・`kp_iv_get_or(s, x, d)`・`kp_iv_covered_len(s)`（デバッグ用は `_c`）、`for (const std::pair<const i64, i64>& kp_e1 : s)` |
+| `rolling_hash(s)`、`h.get(l..r)`、`h.lcp(i, j)` | `kp_rh_of_str(s)`・`kp_rh_of_vec(a)`、`kp_rh_get(h, l, r)`、`kp_rh_lcp(h, i, j)`（デバッグ用は `_c`） |
 | `convolution(a, b)` | `mint` の配列は `atcoder::convolution(a, b)`、`int` の配列は `atcoder::convolution_ll(a, b)` |
 | `suffix_array(s)`・`lcp_array`・`z_algorithm` | `[int]` の `suffix_array` は要素の型のテンプレート版 `atcoder::suffix_array<i64>(s)` を使う（上限を渡す版は要素が 0 以上 `upper` 以下の `int` に限り、計算量も `upper` に比例するので使わない）。`str` は文字列版。`lcp_array(s, sa)` は `sa` を `kp_v_i64_to_int(sa)` で `std::vector<int>` にして渡す。`z_algorithm` もテンプレート版。戻り値はどれも `kp_v_int_to_i64` で直す |
 | `pow_mod`・`inv_mod`・`crt`・`floor_sum` | `atcoder::pow_mod(x, n, kp_to_int(m))`（法は `int`）、`atcoder::inv_mod(…)`・`atcoder::floor_sum(…)` はそのまま。`crt` は `std::pair<long long, long long>` を返すのでそのまま使える |

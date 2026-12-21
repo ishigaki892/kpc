@@ -6,7 +6,7 @@
 use super::store::{Lower, SealVerdict, Shape, State, TyVar};
 use super::{ArgV, Deferred, Infer, PTree, codes};
 use crate::hir::*;
-use crate::ty::{CollTy, NumTy};
+use crate::ty::{CollTy, NumTy, OpaqueTy};
 use crate::typed::CallTarget;
 use kpc_base::Span;
 
@@ -425,7 +425,7 @@ impl Infer<'_> {
         };
         let node = l_node.map(|n| self.here(n));
         match s {
-            Shape::Range => {
+            Shape::Range | Shape::Opaque(OpaqueTy::IntervalSet) => {
                 let int = self.int();
                 self.lookup(l, int, node, span, false);
             }
@@ -554,6 +554,12 @@ impl Infer<'_> {
             }
             State::Known(Shape::Coll(CollTy::Map | CollTy::HashMap, ts)) => {
                 let t = self.known(Shape::Tuple(ts.clone()));
+                self.unify(elem, t, span);
+                true
+            }
+            State::Known(Shape::Opaque(OpaqueTy::IntervalSet)) => {
+                let (a, b) = (self.int(), self.int());
+                let t = self.known(Shape::Tuple(vec![a, b]));
                 self.unify(elem, t, span);
                 true
             }

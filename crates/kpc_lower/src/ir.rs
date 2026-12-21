@@ -379,6 +379,8 @@ pub enum RuntimeId {
     Text,
     Rng,
     Hash,
+    Interval,
+    Rhash,
     Memo,
     Clos,
     Graph,
@@ -394,7 +396,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 31] = [
+    pub const ALL: [RuntimeId; 33] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -414,6 +416,8 @@ impl RuntimeId {
         RuntimeId::Text,
         RuntimeId::Rng,
         RuntimeId::Hash,
+        RuntimeId::Interval,
+        RuntimeId::Rhash,
         RuntimeId::Memo,
         RuntimeId::Clos,
         RuntimeId::Graph,
@@ -451,6 +455,8 @@ impl RuntimeId {
             Text => (&[Core], &[Fail]),
             Rng => (&[Core], &[Fail]),
             Hash => (&[Core], &[]),
+            Interval => (&[Core], &[Fail]),
+            Rhash => (&[Core, Hash], &[Fail]),
             Memo => (&[Core], &[Fail]),
             Clos => (&[Fail], &[]),
             Graph => (&[Coll, Inf], &[Fail]),

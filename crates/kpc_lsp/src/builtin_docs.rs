@@ -92,6 +92,8 @@ fn builtin_cost(b: Builtin) -> &'static str {
         B::Product => "O(n × m)（それぞれの要素数 n・m）",
         B::Subsets => "O(2^n × n)",
         B::Windows => "O(n × k)",
+        B::IntervalSet => "O(1)",
+        B::RollingHash => "O(n)",
         B::Segtree | B::LazySegtree | B::Dsu | B::Fenwick | B::SccGraph | B::MaxFlow => "O(n)",
         B::McfGraph | B::TwoSat => "O(n)",
         B::Convolution => "O((n + m) log(n + m))",
@@ -406,6 +408,14 @@ fn builtin_text(b: Builtin) -> Doc {
             "lazy_segtree(a: [S], op, e, mapping = |f: F, x: S| -> S, composition = |f: F, g: F| -> F, id = F) -> lazy_segtree",
             "遅延セグ木。作用素の型は `id` から決まる。`composition(f, g)` は先に g、後で f を適用した作用素",
         ),
+        B::IntervalSet => d(
+            "interval_set() -> interval_set",
+            "整数の半開区間の集合。重なる区間と隣り合う区間は 1 つにまとめる。`x in s`・`len(s)`（区間の数）・`for (l, r) in s` が使える",
+        ),
+        B::RollingHash => d(
+            "rolling_hash(s: str | [int]) -> rolling_hash",
+            "部分列のハッシュ値を O(1) で求める（mod 2^61 - 1）。基数は実行ごとの乱数で、1 回の実行の中では共通なので、別の文字列から作ったものどうしも比べられる。`@seed` があれば基数を固定する",
+        ),
         B::Dsu => d("dsu(n: int) -> dsu", "Union-Find（ACL の `dsu`）"),
         B::Fenwick => d(
             "fenwick(n: int) -> fenwick",
@@ -628,6 +638,11 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::Seg, "get" | "all_prod") => "O(1)",
         (R::Opaque(OpaqueTy::Dsu), "merge" | "same" | "leader" | "size") => "O(α(n))（償却）",
         (R::Opaque(OpaqueTy::Dsu), "groups") => "O(n α(n))",
+        (R::Opaque(OpaqueTy::IntervalSet), "insert" | "remove") => "O(log n)（償却）",
+        (R::Opaque(OpaqueTy::IntervalSet), "get" | "mex" | "covered") => "O(log n)",
+        (R::Opaque(OpaqueTy::IntervalSet), "covered_len") => "O(1)",
+        (R::Opaque(OpaqueTy::RollingHash), "get") => "O(1)",
+        (R::Opaque(OpaqueTy::RollingHash), "lcp") => "O(log n)",
         (R::Opaque(OpaqueTy::Fenwick), "add" | "sum") => "O(log n)",
         (R::Opaque(OpaqueTy::SccGraph), "add_edge") => "O(1)（償却）",
         (R::Opaque(OpaqueTy::SccGraph), "scc") => "O(n + m)",
@@ -816,6 +831,38 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Seg | R::Other, "min_left") => d(
             "seg.min_left(r: int, g: |x: S| -> bool) -> int",
             "g が真であり続ける最小の l",
+        ),
+        (R::Opaque(OpaqueTy::IntervalSet), "insert") => d(
+            "s.insert(r: range)",
+            "区間 `l..r` を足す。重なる区間・隣り合う区間とは 1 つにまとめる。空の範囲なら何もしない",
+        ),
+        (R::Opaque(OpaqueTy::IntervalSet), "remove") => d(
+            "s.remove(r: range)",
+            "`l..r` に入る整数を取り除く（区間を切る）。空の範囲なら何もしない",
+        ),
+        (R::Opaque(OpaqueTy::IntervalSet), "get") => d(
+            "s.get(x: int) -> (int, int)\ns.get(x: int, d: (int, int)) -> (int, int)",
+            "x を含む区間 `(l, r)`（r は含まない）。無ければ d、d を書いていなければエラー",
+        ),
+        (R::Opaque(OpaqueTy::IntervalSet) | R::Other, "covered") => d(
+            "s.covered(r: range) -> bool",
+            "`l..r` のすべての整数がどれかの区間に入っているか。空の範囲なら true",
+        ),
+        (R::Opaque(OpaqueTy::IntervalSet) | R::Other, "covered_len") => d(
+            "s.covered_len() -> int",
+            "区間の長さの合計（入っている整数の個数）",
+        ),
+        (R::Opaque(OpaqueTy::IntervalSet) | R::Other, "mex") => d(
+            "s.mex(x: int = 0) -> int",
+            "x 以上で、どの区間にも入っていない最小の整数",
+        ),
+        (R::Opaque(OpaqueTy::RollingHash), "get") => d(
+            "h.get(r: range) -> int",
+            "`l..r` の部分列のハッシュ値。中身が同じなら同じ値になる。空の範囲は 0",
+        ),
+        (R::Opaque(OpaqueTy::RollingHash) | R::Other, "lcp") => d(
+            "h.lcp(i: int, j: int) -> int",
+            "i から始まる部分と j から始まる部分の、最長共通接頭辞の長さ",
         ),
         (R::Opaque(OpaqueTy::Dsu) | R::Other, "merge") => d(
             "uf.merge(a: int, b: int) -> int",
@@ -1067,6 +1114,8 @@ mod tests {
             O::MfGraph,
             O::McfGraph,
             O::TwoSat,
+            O::IntervalSet,
+            O::RollingHash,
         ] {
             tys.push(Ty::Opaque(o));
         }

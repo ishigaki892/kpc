@@ -84,7 +84,7 @@ impl CollTy {
     }
 }
 
-/// 型引数を持たない ACL の型（型推論 3.1）。
+/// 型引数を持たない ACL の型と、ランタイム断片で作る型（型推論 3.1）。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum OpaqueTy {
     Dsu,
@@ -93,9 +93,18 @@ pub enum OpaqueTy {
     MfGraph,
     McfGraph,
     TwoSat,
+    /// 整数の半開区間の集合（断片 `interval`）
+    IntervalSet,
+    /// mod 2^61 - 1 のローリングハッシュ（断片 `rhash`）
+    RollingHash,
 }
 
 impl OpaqueTy {
+    /// ACL の型か（ランタイム断片で作る型でない）。
+    pub fn is_acl(self) -> bool {
+        !matches!(self, OpaqueTy::IntervalSet | OpaqueTy::RollingHash)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             OpaqueTy::Dsu => "dsu",
@@ -104,6 +113,8 @@ impl OpaqueTy {
             OpaqueTy::MfGraph => "max_flow",
             OpaqueTy::McfGraph => "mcf_graph",
             OpaqueTy::TwoSat => "two_sat",
+            OpaqueTy::IntervalSet => "interval_set",
+            OpaqueTy::RollingHash => "rolling_hash",
         }
     }
 
@@ -115,6 +126,8 @@ impl OpaqueTy {
             OpaqueTy::MfGraph => "mf",
             OpaqueTy::McfGraph => "mcf",
             OpaqueTy::TwoSat => "twosat",
+            OpaqueTy::IntervalSet => "ivset",
+            OpaqueTy::RollingHash => "rhash",
         }
     }
 }

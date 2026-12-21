@@ -80,6 +80,8 @@ pub(super) fn builtin_fixed_result(b: Builtin) -> bool {
             | Builtin::Bfs
             | Builtin::Toposort
             | Builtin::Dijkstra
+            | Builtin::IntervalSet
+            | Builtin::RollingHash
             | Builtin::Dsu
             | Builtin::Fenwick
             | Builtin::SccGraph
@@ -386,7 +388,13 @@ impl Infer<'_> {
                 let Some(s) = self.shape_or_wait(pos[0].var) else {
                     return false;
                 };
-                if !matches!(s, Shape::Coll(..) | Shape::Str | Shape::Range) {
+                if !matches!(
+                    s,
+                    Shape::Coll(..)
+                        | Shape::Str
+                        | Shape::Range
+                        | Shape::Opaque(OpaqueTy::IntervalSet)
+                ) {
                     self.builtin_bad(b, &pos[0], "コレクション・str・範囲");
                 }
                 true
@@ -1044,6 +1052,31 @@ impl Infer<'_> {
             | B::Windows
             | B::Pairwise => unreachable!("生成で T0022 にする"),
             B::Segtree | B::LazySegtree => self.acl_ctor(b, args, out, node, span),
+            B::IntervalSet => {
+                if !self.arity(b, &pos, 0, 0, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                self.set_out(out, Shape::Opaque(OpaqueTy::IntervalSet), span);
+                true
+            }
+            B::RollingHash => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                self.set_out(out, Shape::Opaque(OpaqueTy::RollingHash), span);
+                match self.shape_or_wait(pos[0].var) {
+                    None => return false,
+                    Some(Shape::Str) => {}
+                    Some(Shape::Coll(CollTy::Vec, _)) => {
+                        let v = self.vec_int();
+                        self.flow(pos[0].var, v, Some(self.here(pos[0].node)), pos[0].span);
+                    }
+                    Some(_) => self.builtin_bad(b, &pos[0], "str か int の配列"),
+                }
+                true
+            }
             B::Dsu | B::Fenwick | B::SccGraph | B::MaxFlow | B::McfGraph | B::TwoSat => {
                 if !self.arity(b, &pos, 1, 1, span) {
                     self.set_error(out);
@@ -1992,6 +2025,55 @@ impl Infer<'_> {
                 let r = self.known(Shape::Range);
                 self.flow(args[0].var, r, Some(self.here(args[0].node)), args[0].span);
                 self.set_out(out, Shape::Num(NumTy::Int), span);
+                Done(false)
+            }
+            Shape::Opaque(o @ (OpaqueTy::IntervalSet | OpaqueTy::RollingHash)) => {
+                let range = |me: &mut Self, a: &ArgV| {
+                    let r = me.known(Shape::Range);
+                    me.flow(a.var, r, Some(me.here(a.node)), a.span);
+                };
+                let (lo, hi) = match (o, name) {
+                    (OpaqueTy::IntervalSet, "insert" | "remove" | "covered")
+                    | (OpaqueTy::RollingHash, "get") => (1, 1),
+                    (OpaqueTy::IntervalSet, "get") => (1, 2),
+                    (OpaqueTy::IntervalSet, "mex") => (0, 1),
+                    (OpaqueTy::IntervalSet, "covered_len") => (0, 0),
+                    (OpaqueTy::RollingHash, "lcp") => (2, 2),
+                    _ => return Missing,
+                };
+                if !self.method_arity(name, n, lo, hi, span) {
+                    return Bad;
+                }
+                match (o, name) {
+                    (OpaqueTy::IntervalSet, "get") => {
+                        self.flow_int(&args[0]);
+                        let (a, b) = (int(self), int(self));
+                        let t = self.known(Shape::Tuple(vec![a, b]));
+                        if let Some(d) = args.get(1) {
+                            self.flow(d.var, t, Some(self.here(d.node)), d.span);
+                        }
+                        self.unify(out, t, span);
+                    }
+                    (OpaqueTy::IntervalSet, "insert" | "remove") => {
+                        range(self, &args[0]);
+                        self.set_out(out, Shape::Unit, span);
+                        return Done(true);
+                    }
+                    (OpaqueTy::IntervalSet, "covered") => {
+                        range(self, &args[0]);
+                        self.set_out(out, Shape::Bool, span);
+                    }
+                    (OpaqueTy::RollingHash, "get") => {
+                        range(self, &args[0]);
+                        self.set_out(out, Shape::Num(NumTy::Int), span);
+                    }
+                    _ => {
+                        for a in args {
+                            self.flow_int(a);
+                        }
+                        self.set_out(out, Shape::Num(NumTy::Int), span);
+                    }
+                }
                 Done(false)
             }
             Shape::Opaque(o) => {

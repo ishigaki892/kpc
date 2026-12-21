@@ -860,6 +860,10 @@ impl Builder<'_> {
             }
             Ty::Vec(e) => self.range_for(cx, id, pat, iter, &e, out, body),
             Ty::Str => self.range_for(cx, id, pat, iter, &Ty::Char, out, body),
+            Ty::Opaque(_) => {
+                let t = Ty::Tuple(vec![Ty::Int, Ty::Int]);
+                self.range_for(cx, id, pat, iter, &t, out, body)
+            }
             Ty::Coll(kpc_sema::ty::CollTy::Map | kpc_sema::ty::CollTy::HashMap, ts) => {
                 let t = Ty::Tuple(vec![ts[0].clone(), ts[1].clone()]);
                 self.range_for(cx, id, pat, iter, &t, out, body)
@@ -1037,6 +1041,8 @@ impl Builder<'_> {
                     self.cty(&ts[1]).cpp()
                 ))
             }
+            // `interval_set` は `std::map<i64, i64>` の要素をそのまま回す
+            Ty::Opaque(_) => CType::Named("std::pair<const i64, i64>".into()),
             _ => self.cty(elem),
         };
         let mutable = self.pat_mutable(pat);
@@ -1108,6 +1114,10 @@ impl Builder<'_> {
             Ty::Coll(_, ts) => (ts[0].clone(), self.cty(&ts[0])),
             Ty::Str => (Ty::Char, CType::Char),
             Ty::Range => (Ty::Int, CType::I64),
+            Ty::Opaque(kpc_sema::ty::OpaqueTy::IntervalSet) => (
+                Ty::Tuple(vec![Ty::Int, Ty::Int]),
+                CType::Named("std::pair<const i64, i64>".into()),
+            ),
             _ => panic!("変換器のバグ（型推論が通さない型）: {t} の要素"),
         }
     }

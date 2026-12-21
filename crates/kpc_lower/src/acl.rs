@@ -25,7 +25,11 @@ pub struct CAcl {
 impl Builder<'_> {
     /// ACL の不透明な型の C++ の型。
     pub(crate) fn opaque_ty(&self, o: OpaqueTy) -> CType {
-        self.use_rt(RuntimeId::Acl);
+        self.use_rt(match o {
+            OpaqueTy::IntervalSet => RuntimeId::Interval,
+            OpaqueTy::RollingHash => RuntimeId::Rhash,
+            _ => RuntimeId::Acl,
+        });
         CType::Named(
             match o {
                 OpaqueTy::Dsu => "atcoder::dsu",
@@ -34,6 +38,8 @@ impl Builder<'_> {
                 OpaqueTy::MfGraph => "atcoder::mf_graph<i64>",
                 OpaqueTy::McfGraph => "atcoder::mcf_graph<i64, i64>",
                 OpaqueTy::TwoSat => "atcoder::two_sat",
+                OpaqueTy::IntervalSet => "kp_interval_set",
+                OpaqueTy::RollingHash => "kp_rolling_hash",
             }
             .into(),
         )
@@ -300,6 +306,9 @@ impl Builder<'_> {
         {
             return r; // segtree の get・prod・all_prod は const
         }
+        if matches!(t, Ty::Opaque(o) if !o.is_acl()) {
+            return r;
+        }
         if self.is_mutable_place(cx, &r) {
             return r;
         }
@@ -407,6 +416,43 @@ impl Builder<'_> {
                 }
                 _ => panic!("変換器のバグ（型推論が通さない型）: セグ木のメソッド {name}"),
             },
+            Ty::Opaque(o @ (OpaqueTy::IntervalSet | OpaqueTy::RollingHash)) => {
+                let is_iv = *o == OpaqueTy::IntervalSet;
+                let helper = |f: &str, args: Vec<CExpr>, pos: Option<Pos>| CExpr::Call {
+                    f: f.into(),
+                    targs: vec![],
+                    args,
+                    pos,
+                };
+                let mut args = match name {
+                    "insert" | "remove" | "covered" => {
+                        self.range_ends(cx, vs.pop().unwrap(), &mut pre, pos)
+                    }
+                    "get" if !is_iv => self.range_ends(cx, vs.pop().unwrap(), &mut pre, pos),
+                    _ => vs,
+                };
+                match name {
+                    "insert" | "remove" => unit_stmt(pre, mcall(r, name, args)),
+                    "covered" => value(pre, mcall(r, name, args)),
+                    "mex" => {
+                        if args.is_empty() {
+                            args.push(CExpr::Lit(CLit::Int(0)));
+                        }
+                        value(pre, mcall(r, name, args))
+                    }
+                    _ => {
+                        args.insert(0, r);
+                        let v = match (is_iv, name) {
+                            (true, "get") if args.len() == 3 => helper("kp_iv_get_or", args, None),
+                            (true, "get") => helper("kp_iv_get", args, Some(pos)),
+                            (true, _) => helper("kp_iv_covered_len", args, Some(pos)),
+                            (false, "get") => helper("kp_rh_get", args, Some(pos)),
+                            (false, _) => helper("kp_rh_lcp", args, Some(pos)),
+                        };
+                        value(pre, v)
+                    }
+                }
+            }
             Ty::Opaque(o) => {
                 let all_int = |k: usize| vec![true; k];
                 match (o, name) {

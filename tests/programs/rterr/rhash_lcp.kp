@@ -1,0 +1,3 @@
+print(1)
+h = rolling_hash("abc")
+print(h.lcp(0, 4))

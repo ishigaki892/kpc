@@ -556,6 +556,19 @@ impl Builder<'_> {
                 let p = self.pos(self.span(e.id));
                 self.int_checked(r, &atys[0], p)
             }
+            Builtin::IntervalSet => CExpr::Init {
+                ty: self.cty(&ty),
+                elems: vec![],
+            },
+            Builtin::RollingHash => {
+                self.use_rt(RuntimeId::Rhash);
+                let f = if atys[0] == Ty::Str {
+                    "kp_rh_of_str"
+                } else {
+                    "kp_rh_of_vec"
+                };
+                call(f, vec![], vs, None)
+            }
             Builtin::Dsu
             | Builtin::Fenwick
             | Builtin::SccGraph
@@ -1132,6 +1145,7 @@ impl Builder<'_> {
             }
             Ty::Vec(_) | Ty::Coll(K::Deque, _) => CExpr::call("std::ranges::contains", vec![s, x]),
             Ty::Str
+            | Ty::Opaque(kpc_sema::ty::OpaqueTy::IntervalSet)
             | Ty::Coll(
                 K::Set | K::MultiSet | K::OrdMultiSet | K::Map | K::HashSet | K::HashMap,
                 _,

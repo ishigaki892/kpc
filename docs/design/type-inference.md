@@ -793,6 +793,8 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `max_flow(n)` | `MfGraph`。`add_edge(a, b, cap)` 【書】 → `Int`、`flow(s, t)` 【書】 → `Int` |
 | `mcf_graph(n)` | `McfGraph`。`add_edge(a, b, cap, cost)` 【書】 → `Int`、`flow(s, t)` 【書】 → `Tuple(Int, Int)` |
 | `two_sat(n)` | `TwoSat`。`add_clause(i, f, j, g)` 【書】：`f`・`g` は `Bool`、`satisfiable()` → `Bool`、`answer()` → `Vec(Bool)` |
+| `interval_set()` | `IntervalSet`。`insert(r)`・`remove(r)` 【書】、`covered(r)` → `Bool`：`r ⊑ Range`。`get(x)` → `Tuple(Int, Int)`、`get(x, d)`：`d ⊑ Tuple(Int, Int)`。`covered_len()`・`mex(x = 0)` → `Int`。`x in s` は `x` を `Int` に照会、`len` → `Int`、反復の要素は `Tuple(Int, Int)` |
+| `rolling_hash(s)` | `s` は `Str` か `⊑ Vec(Int)`（形が決まるまで保留）→ `RollingHash`。`get(r)`：`r ⊑ Range` → `Int`、`lcp(i, j)` → `Int` |
 | `convolution(a, b)` | `Vec(Mint(P))` どうし → `Vec(Mint(P))`、`Vec(Int)` どうし → `Vec(Int)`。`Dmint` は T0001 |
 | `suffix_array(s)` / `z_algorithm(s)` | `Str` か `Vec(Int)` → `Vec(Int)` |
 | `lcp_array(s, sa)` | `s` は `Str` か `Vec(Int)`、`sa ≡ Vec(Int)` → `Vec(Int)` |

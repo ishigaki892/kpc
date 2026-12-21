@@ -1,0 +1,4 @@
+print(1)
+s = interval_set()
+s.insert(1..3)
+print(s.get(3))

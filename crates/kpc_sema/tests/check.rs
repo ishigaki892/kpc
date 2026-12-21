@@ -483,6 +483,29 @@ fn ordmultiset() {
 }
 
 #[test]
+fn interval_set_and_rolling_hash() {
+    ok(
+        "s = interval_set()\ns.insert(1..3)\ns.remove(2..=2)\nprint(1 in s, len(s), s.get(1), s.get(9, (0, 0)), s.mex(), s.mex(3))",
+    );
+    ok(
+        "for (l, r) in interval_set() { print(l, r) }\nh = rolling_hash([1, 2])\nprint(h.get(0..1), h.lcp(0, 1))",
+    );
+    err("s = interval_set(3)", &["T0007@1:5"]);
+    err("s = interval_set()\ns.insert(3)", &["T0001@2:10"]);
+    err("s = interval_set()\nprint(s)", &["S0003@2:7"]);
+    err("s = interval_set()\nprint(s == s)", &["S0007@2:7"]);
+    err("s = interval_set()\ns.foo()", &["T0009@2:3"]);
+    err("s = interval_set()\ns.mex(1)", &["S1001@2:1"]);
+    err(
+        "fn f(s) { s.insert(1..2) }\ns = interval_set()\nf(s)",
+        &["S0002@1:11"],
+    );
+    err("h = rolling_hash(5)", &["T0001@1:18"]);
+    err("h = rolling_hash([1.5])", &["T0001@1:18"]);
+    err("h = rolling_hash(\"a\")\nprint(len(h))", &["T0001@2:11"]);
+}
+
+#[test]
 fn s1001_unused_value() {
     err("a = [2, 1]\nsorted(a)\nprint(a)", &["S1001@2:1"]);
     err("yesno(true)", &["S1001@1:1"]);
