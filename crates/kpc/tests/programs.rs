@@ -311,6 +311,34 @@ fn driver() {
         out.contains("（シード 4）: 本体と brute の出力が違う"),
         "{out}"
     );
+    // kpc run：標準入力はそのまま渡し、--no-input なら空。終了コードはプログラムのもの
+    let rr = p("driver/run_read.kp");
+    let mut child = Command::new(kpc)
+        .args(["run", &rr])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(b"21\n").unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(
+        (o.status.code(), s(&o.stdout)),
+        (Some(0), "hello\n42\n".into())
+    );
+    let o = Command::new(kpc)
+        .args(["run", "--no-input", &rr])
+        .output()
+        .unwrap();
+    assert_eq!(
+        (o.status.code(), s(&o.stdout)),
+        (Some(101), "hello\n".into())
+    );
+    assert!(
+        s(&o.stderr).contains("run_read.kp:2:6: 実行時エラー"),
+        "{}",
+        s(&o.stderr)
+    );
 }
 
 fn all_programs() -> Vec<PathBuf> {

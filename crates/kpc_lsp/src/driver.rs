@@ -97,6 +97,17 @@ pub trait Driver: Send + Sync {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Vec<SampleOutcome>, RunFailure>;
+
+    /// debug をコンパイルし、標準入力を空にして 1 回動かす（7.12 の「入力無しで実行」）。
+    /// 結果は番号 0・期待する出力なしの [`SampleOutcome`] で、終了コード 0 なら `Ok`。
+    fn run_no_input(
+        &self,
+        text: &[u8],
+        tools: &Tools,
+        dir: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<SampleOutcome, RunFailure>;
 }
 
 /// 実行時エラーの位置（`main.kp:12:5: 実行時エラー: ...`）を stderr から取り出す。

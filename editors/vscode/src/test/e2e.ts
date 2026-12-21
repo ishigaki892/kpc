@@ -84,7 +84,7 @@ async function body(): Promise<void> {
   note(`codeLens: ${titles.join(" | ")}`);
   assert.deepStrictEqual(
     ls.map((l) => l.command?.title),
-    ["▶ すべての sample", "C++ を表示", "▶ 実行", "▶ 実行", "▶ 実行"],
+    ["▶ すべての sample", "▶ 入力無しで実行", "C++ を表示", "▶ 実行", "▶ 実行", "▶ 実行"],
   );
 
   // 診断（エラーが無い文書）

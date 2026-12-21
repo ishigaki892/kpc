@@ -724,6 +724,26 @@ impl Driver for Fake {
             ),
         ])
     }
+
+    fn run_no_input(
+        &self,
+        _text: &[u8],
+        tools: &Tools,
+        _dir: &std::path::Path,
+        _cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<SampleOutcome, RunFailure> {
+        self.tools.lock().unwrap().push(tools.clone());
+        progress(Progress::Compiling);
+        Ok(SampleOutcome {
+            number: 0,
+            verdict: Verdict::RuntimeError,
+            input: String::new(),
+            expected: String::new(),
+            actual: "out\n".into(),
+            stderr: "main.kp:2:7: 実行時エラー: 入力の終わりに達しました\n".into(),
+        })
+    }
 }
 
 const PROGRAM: &str =
@@ -749,7 +769,12 @@ fn commands_convert_run_and_lenses() {
     let (mut c, r, fake) = with_fake(init);
     assert_eq!(
         r["capabilities"]["executeCommandProvider"]["commands"],
-        json!(["kpc.showCpp", "kpc.copySubmit", "kpc.runSamples"])
+        json!([
+            "kpc.showCpp",
+            "kpc.copySubmit",
+            "kpc.runSamples",
+            "kpc.runNoInput"
+        ])
     );
     c.open(PROGRAM);
     c.diags();
@@ -774,6 +799,7 @@ fn commands_convert_run_and_lenses() {
         got,
         [
             ("▶ すべての sample".to_string(), 0, json!([URI])),
+            ("▶ 入力無しで実行".to_string(), 0, json!([URI])),
             ("C++ を表示".to_string(), 0, json!([URI, "debug"])),
             ("▶ 実行".to_string(), 2, json!([URI, 1])),
             ("▶ 実行".to_string(), 3, json!([URI, 2])),
@@ -862,6 +888,29 @@ fn commands_convert_run_and_lenses() {
     );
     let t = fake.tools.lock().unwrap()[1].clone();
     assert!(t.sanitize && t.acl_dir.as_deref() == Some("/acl"));
+    // 入力無しで実行：出力と実行時エラーの診断
+    let (resp, ns) = c.request_collect(
+        "workspace/executeCommand",
+        command("kpc.runNoInput", json!([URI])),
+    );
+    let v = resp.result.unwrap();
+    assert_eq!(
+        (v["ok"].clone(), v["verdict"].clone(), v["stdout"].clone()),
+        (json!(false), json!("runtimeError"), json!("out\n"))
+    );
+    let shown = ns
+        .iter()
+        .find(|n| n.method == "window/showMessage")
+        .unwrap();
+    assert_eq!(shown.params["message"], "入力無しで実行: 実行時エラー");
+    let pd = ns
+        .iter()
+        .find(|n| n.method == "textDocument/publishDiagnostics")
+        .expect("実行時エラーの診断");
+    assert_eq!(
+        pd.params["diagnostics"][0]["message"],
+        "入力無しの実行: 実行時エラー: 入力の終わりに達しました"
+    );
     // 編集すると実行時エラーの診断は次の解析の結果と一緒に消える
     c.change(2, edit(1, 0, 1, 0, " "));
     let d = c.diags();

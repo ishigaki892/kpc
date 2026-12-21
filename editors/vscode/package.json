@@ -82,6 +82,11 @@
         "category": "kpc"
       },
       {
+        "command": "kpc.runNoInput",
+        "title": "入力無しで実行",
+        "category": "kpc"
+      },
+      {
         "command": "kpc.restartServer",
         "title": "言語サーバーを再起動",
         "category": "kpc"
@@ -103,6 +108,10 @@
         },
         {
           "command": "kpc.runSamples",
+          "when": "editorLangId == kp"
+        },
+        {
+          "command": "kpc.runNoInput",
           "when": "editorLangId == kp"
         }
       ]

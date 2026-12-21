@@ -4,6 +4,8 @@
 //!   （`--gen` / `--brute` はその根のプログラム）。出力の既定は
 //!   提出用が `<名前>.cpp`、デバッグ用が `<名前>.debug.cpp`（`-o -` で標準出力）。デバッグ用は
 //!   `<出力>.lldbinit`・`<出力>.gdbinit` も書く
+//! - `kpc run [--no-input] <file.kp>`：デバッグ用をコンパイルして 1 回動かす。標準入力は端末に
+//!   つないだまま（`--no-input` で空）。終了コードはプログラムのもの（実行時エラーは 101）
 //! - `kpc test <file.kp>`：デバッグ用をコンパイルし、すべての `sample` を動かして照合する
 //! - `kpc stress <file.kp> [--iter N] [--seed S]`：本体・`gen`・`brute` を別々に変換・コンパイルし、
 //!   `gen` の出力を本体と `brute` に与えて比べる。食い違ったら入力とシードを表示する
@@ -23,7 +25,7 @@ const STACK_SIZE: usize = 256 << 20;
 /// サンプル・ストレステストの 1 回の実行の時間の上限。
 const RUN_LIMIT: std::time::Duration = kpc::samples::RUN_LIMIT;
 
-const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
+const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc run [--no-input] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
 
 /// `kpc --help` で使い方の後に出す、環境変数の説明。
 const ENV_HELP: &str = "環境変数:\n  KPC_GXX       g++ のコマンド名（無ければ g++-15・g++-16・g++-14・g++ の順に GCC を探す）\n  KPC_ACL_DIR   ACL（ac-library）の場所。atcoder/all がある親のディレクトリ（g++ に -I で渡す）\n  KPC_SANITIZE  0 にするとデバッグ用のコンパイルでサニタイザを外す\nエディタ（kpc lsp）では設定 kpc.gxx・kpc.aclDir・kpc.sanitize が環境変数より先に効く";
@@ -43,6 +45,7 @@ fn run() -> ExitCode {
     match args.get(1).map(String::as_str) {
         Some("build") => return build(&args[2..]),
         Some("test") => return test(&args[2..]),
+        Some("run") => return run_program(&args[2..]),
         Some("stress") => return stress(&args[2..]),
         Some("lsp") => return lsp(&args[2..]),
         Some("--help" | "-h" | "help") => {
@@ -286,6 +289,45 @@ fn failure(r: &kpc::judge::Run) -> Option<String> {
         Some(101) => Some("実行時エラー".into()),
         Some(c) => Some(format!("終了コード {c}")),
         None => Some("シグナルで止まった".into()),
+    }
+}
+
+/// `kpc run`：デバッグ用をコンパイルして 1 回動かす（全体 10 章）。入出力は端末のまま。
+fn run_program(args: &[String]) -> ExitCode {
+    let no_input = args.iter().any(|a| a == "--no-input");
+    let rest: Vec<String> = args
+        .iter()
+        .filter(|a| *a != "--no-input")
+        .cloned()
+        .collect();
+    if rest.len() != 1 || rest[0].starts_with("--") {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let (path, text) = match read_input(&rest) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let Some(built) = build_debug(&text, &file_name_of(&path), kpc::RootKind::Top, "main") else {
+        return ExitCode::from(1);
+    };
+    let stdin = if no_input {
+        std::process::Stdio::null()
+    } else {
+        std::process::Stdio::inherit()
+    };
+    match std::process::Command::new(&built.exe).stdin(stdin).status() {
+        Ok(s) => match s.code() {
+            Some(c) => ExitCode::from(c.clamp(0, 255) as u8),
+            None => {
+                eprintln!("シグナルで止まった");
+                ExitCode::from(1)
+            }
+        },
+        Err(e) => {
+            eprintln!("{}: 実行できない: {e}", built.exe.display());
+            ExitCode::from(1)
+        }
     }
 }
 

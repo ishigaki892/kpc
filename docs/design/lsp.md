@@ -402,15 +402,16 @@ AST から作る、定義の入れ子の木。関数（ネストした関数を�
 
 ### 7.12 C++ の表示と sample の実行
 
-競プロの作業の流れ（書く → sample で確かめる → 提出用を出す）をエディタから動かせるように、`workspace/executeCommand` のコマンドを 3 つ用意する。`kpc.runSamples` は実行スレッド（4.4）で行う。新しい `kpc.runSamples` が来たら前の子プロセスを止め、前のリクエストには `RequestCancelled` で答える。`kpc.showCpp`・`kpc.copySubmit` は解析スレッドで変換するので、sample の実行を止めず、その終わりも待たない。
+競プロの作業の流れ（書く → sample で確かめる → 提出用を出す）をエディタから動かせるように、`workspace/executeCommand` のコマンドを 4 つ用意する。`kpc.runSamples`・`kpc.runNoInput` は実行スレッド（4.4）で行う。新しい `kpc.runSamples`・`kpc.runNoInput` が来たら前の子プロセスを止め、前のリクエストには `RequestCancelled` で答える。`kpc.showCpp`・`kpc.copySubmit` は解析スレッドで変換するので、sample の実行を止めず、その終わりも待たない。
 
 | コマンド | 引数 | すること | 返すもの |
 | --- | --- | --- | --- |
 | `kpc.showCpp` | 文書、`debug` か `submit` | 今の本文を `kpc build` と同じ関数で変換する | C++ の文字列。エラーがあればその旨。クライアントが読み取り専用の文書で開く |
 | `kpc.copySubmit` | 文書 | `submit` の C++ を作る | C++ の文字列（クライアントがクリップボードに入れる）。512 KiB を超えたら警告も返す |
 | `kpc.runSamples` | 文書、sample の番号（省略ですべて） | `kpc test` と同じ流れで debug をコンパイルして実行・照合する | sample ごとの合否、食い違い、実行時エラーの位置 |
+| `kpc.runNoInput` | 文書 | `kpc run --no-input` と同じく debug をコンパイルし、標準入力を空にして 1 回動かす（時間の上限は sample と同じ 10 秒） | 標準出力・標準エラー出力、終わり方、実行時エラーの位置。クライアントが出力パネルに出す |
 
-- **codeLens**：各 `sample` の上に「▶ 実行」、ファイルの先頭に「▶ すべての sample」（`sample` が 1 つ以上あるときだけ）と「C++ を表示」を置く。意味検査までエラーが無いときだけ出す
+- **codeLens**：各 `sample` の上に「▶ 実行」、ファイルの先頭に「▶ すべての sample」（`sample` が 1 つ以上あるときだけ）、「▶ 入力無しで実行」、「C++ を表示」を置く。意味検査までエラーが無いときだけ出す
 - **結果の見せ方**：進み具合は `$/progress`、まとめは `window/showMessage`、食い違いの全文は `window/logMessage`
 - **実行時エラーの診断**：実行時エラー（終了コード 101）は `source: kpc test` の診断にし、実行した版の番号と一緒に文書の状態の `test_diags` に持つ（4.1）。`publishDiagnostics` は文書の診断を丸ごと置き換えるので、コンパイルの診断と `test_diags` を合わせて毎回 1 回で送る。`didChange` で `test_diags` を捨て、次の版の解析の結果を送るときに一緒に消える（4.4）。実行中に版が進んでいれば、位置は出さずにまとめだけを見せる
 - **実行時エラーの位置**：`main.kp:12:5` の行と列は `SourceFile` の数え方（1 始まりの行で、単独の `\r` は改行にしない。列は 1 始まりの UTF-8 の文字数）なので、LSP の位置とは違う。実行した版の本文の `SourceFile` でバイト位置に戻してから、5 章の変換にかける
@@ -419,7 +420,7 @@ AST から作る、定義の入れ子の木。関数（ネストした関数を�
 
 **実装の細部**：
 
-- **引数と結果の形**：引数の先頭は文書の URI（文字列か `{uri}`）。`kpc.showCpp` は 2 つ目に `"debug"`（既定）か `"submit"`、`kpc.runSamples` は 2 つ目に 1 始まりの sample の番号（省略ですべて）。変換の結果は `{ok: true, cpp, warnings}` か `{ok: false, diagnostics}`（`warnings` に 512 KiB 超えの警告も入れる）。sample の結果は `{ok, passed, total, samples: [{number, verdict, message, input, expected, actual, stderr, runtimeError: {line, column, message} | null}]}`（`verdict` は `ok`・`wrong`・`runtimeError`・`timeout`・`exit`・`signal`）
+- **引数と結果の形**：引数の先頭は文書の URI（文字列か `{uri}`）。`kpc.showCpp` は 2 つ目に `"debug"`（既定）か `"submit"`、`kpc.runSamples` は 2 つ目に 1 始まりの sample の番号（省略ですべて）。変換の結果は `{ok: true, cpp, warnings}` か `{ok: false, diagnostics}`（`warnings` に 512 KiB 超えの警告も入れる）。sample の結果は `{ok, passed, total, samples: [{number, verdict, message, input, expected, actual, stderr, runtimeError: {line, column, message} | null}]}`（`verdict` は `ok`・`wrong`・`runtimeError`・`timeout`・`exit`・`signal`）。入力無しの実行の結果は `{ok, verdict, message, stdout, stderr, runtimeError}`（正常に終われば `ok`）で、実行時エラーの診断のメッセージは `入力無しの実行: 実行時エラー: <中身>`
 - **誤りの返し方**：知らないコマンド・開いていない文書・読めない番号は `InvalidParams`。ドライバが無い・g++ が無い・無い番号・変換のエラーは `RequestFailed` と `showMessage`（変換の診断の全文は `logMessage`）。g++ がコンパイルできないのは変換器のバグとして 4.5 と同じに知らせる
 - **進み具合**：`$/progress` はクライアントが `workDoneToken` を付けたときだけ出す（サーバーから `window/workDoneProgress/create` は送らない）。begin（コンパイル中）→ report（`k / n`）→ end
 - **実行時エラーの診断**：範囲は位置から始まる名前・数（無ければ 1 文字）。メッセージは `sample <番号>: 実行時エラー: <中身>`、`source` は `kpc test`。同じ位置・同じメッセージは 1 つにまとめる。実行した版が今の版のままなら、終わった時点でコンパイルの診断と合わせてすぐ送る。文書を書き換えたら消す

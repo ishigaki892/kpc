@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 pub const SHOW_CPP: &str = "kpc.showCpp";
 pub const COPY_SUBMIT: &str = "kpc.copySubmit";
 pub const RUN_SAMPLES: &str = "kpc.runSamples";
-pub const COMMANDS: &[&str] = &[SHOW_CPP, COPY_SUBMIT, RUN_SAMPLES];
+pub const RUN_NO_INPUT: &str = "kpc.runNoInput";
+pub const COMMANDS: &[&str] = &[SHOW_CPP, COPY_SUBMIT, RUN_SAMPLES, RUN_NO_INPUT];
 
 /// `textDocument/codeLens`。意味検査までエラーが無いときだけ出す。
 pub fn code_lenses(snap: &Snapshot, uri: &lt::Uri) -> Vec<lt::CodeLens> {
@@ -41,6 +42,7 @@ pub fn code_lenses(snap: &Snapshot, uri: &lt::Uri) -> Vec<lt::CodeLens> {
     if !samples.is_empty() {
         out.push(lens(0, "▶ すべての sample", RUN_SAMPLES, vec![u.clone()]));
     }
+    out.push(lens(0, "▶ 入力無しで実行", RUN_NO_INPUT, vec![u.clone()]));
     out.push(lens(
         0,
         "C++ を表示",
@@ -113,6 +115,33 @@ pub fn samples_json(rs: &[SampleOutcome]) -> Value {
         })
         .collect();
     json!({"ok": passed == rs.len(), "passed": passed, "total": rs.len(), "samples": samples})
+}
+
+/// `kpc.runNoInput` の結果：`{ok, verdict, message, stdout, stderr, runtimeError}`。
+pub fn no_input_json(r: &SampleOutcome) -> Value {
+    let at = (r.verdict == Verdict::RuntimeError)
+        .then(|| runtime_error_at(&r.stderr))
+        .flatten()
+        .map(|(line, col, msg)| json!({"line": line, "column": col, "message": msg}));
+    json!({
+        "ok": r.verdict == Verdict::Ok,
+        "verdict": verdict_name(&r.verdict),
+        "message": verdict_text(&r.verdict),
+        "stdout": r.actual,
+        "stderr": r.stderr,
+        "runtimeError": at,
+    })
+}
+
+/// 入力無しの実行のまとめ（`window/showMessage`）。出力そのものはクライアントが見せる。
+pub fn no_input_summary(r: &SampleOutcome) -> (lt::MessageType, String) {
+    match r.verdict {
+        Verdict::Ok => (lt::MessageType::INFO, "入力無しで実行: 終了".into()),
+        _ => (
+            lt::MessageType::WARNING,
+            format!("入力無しで実行: {}", verdict_text(&r.verdict)),
+        ),
+    }
 }
 
 /// まとめ（`window/showMessage`）。
@@ -204,7 +233,11 @@ pub fn runtime_diagnostics(
             continue;
         };
         let hi = word_end(text, lo);
-        let message = format!("sample {}: 実行時エラー: {msg}", r.number);
+        let message = if r.number == 0 {
+            format!("入力無しの実行: 実行時エラー: {msg}")
+        } else {
+            format!("sample {}: 実行時エラー: {msg}", r.number)
+        };
         let range = index.range(Span::new(lo, hi));
         if out.iter().any(|d| d.range == range && d.message == message) {
             continue;

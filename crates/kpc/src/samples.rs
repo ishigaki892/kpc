@@ -186,30 +186,7 @@ impl Driver for LspDriver {
                 None => return Err(RunFailure::NoSuchSample(n)),
             },
         };
-        let Some(gxx) = crate::gxx::resolve(
-            tools.gxx.as_deref(),
-            tools.acl_dir.as_deref(),
-            tools.sanitize,
-        ) else {
-            return Err(RunFailure::NoGxx(
-                "g++（GCC）が見つからない。設定 kpc.gxx か環境変数 KPC_GXX で g++ のコマンド名を指定してください（例: g++-15）"
-                    .into(),
-            ));
-        };
-        std::fs::create_dir_all(dir)
-            .map_err(|e| RunFailure::Io(format!("{}: 作れない: {e}", dir.display())))?;
-        let _ = std::fs::write(dir.join("main.kp"), text);
-        progress(Progress::Compiling);
-        let built = build_debug(text, "main.kp", RootKind::Top, "main", dir, &gxx, cancel)
-            .map_err(|e| match e {
-                BuildError::Diagnostics(d) => RunFailure::Convert(d),
-                BuildError::Io(m) => RunFailure::Io(m),
-                BuildError::Internal(m) => RunFailure::Internal(m),
-                BuildError::Env(m) => RunFailure::NoAcl(m),
-                // 言語サーバーの受け止め（再現用の本文を残す）に任せる
-                BuildError::Panic { msg, .. } => std::panic::resume_unwind(Box::new(msg)),
-                BuildError::Cancelled => RunFailure::Cancelled,
-            })?;
+        let built = compile_for_run(text, tools, dir, cancel, progress)?;
         let total = picked.len();
         let mut out = Vec::new();
         for (k, (n, (input, expected))) in picked.into_iter().enumerate() {
@@ -231,4 +208,68 @@ impl Driver for LspDriver {
         }
         Ok(out)
     }
+
+    fn run_no_input(
+        &self,
+        text: &[u8],
+        tools: &Tools,
+        dir: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<SampleOutcome, RunFailure> {
+        let built = compile_for_run(text, tools, dir, cancel, progress)?;
+        let r = judge::run_cancellable(&built.exe, &[], b"", RUN_LIMIT, cancel)
+            .map_err(|e| RunFailure::Io(format!("実行できない: {e}")))?;
+        if r.cancelled {
+            return Err(RunFailure::Cancelled);
+        }
+        let verdict = match verdict(&r, b"", None) {
+            // 期待する出力が無いので、正常に終われば通ったものとする
+            Verdict::Wrong => Verdict::Ok,
+            v => v,
+        };
+        let s = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        progress(Progress::Ran { done: 1, total: 1 });
+        Ok(SampleOutcome {
+            number: 0,
+            verdict,
+            input: String::new(),
+            expected: String::new(),
+            actual: s(&r.stdout),
+            stderr: s(&r.stderr),
+        })
+    }
+}
+
+/// 言語サーバーの実行のために debug をコンパイルする（sample の実行と入力無しの実行で共通）。
+fn compile_for_run(
+    text: &[u8],
+    tools: &Tools,
+    dir: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Built, RunFailure> {
+    let Some(gxx) = crate::gxx::resolve(
+        tools.gxx.as_deref(),
+        tools.acl_dir.as_deref(),
+        tools.sanitize,
+    ) else {
+        return Err(RunFailure::NoGxx(
+                "g++（GCC）が見つからない。設定 kpc.gxx か環境変数 KPC_GXX で g++ のコマンド名を指定してください（例: g++-15）"
+                    .into(),
+            ));
+    };
+    std::fs::create_dir_all(dir)
+        .map_err(|e| RunFailure::Io(format!("{}: 作れない: {e}", dir.display())))?;
+    let _ = std::fs::write(dir.join("main.kp"), text);
+    progress(Progress::Compiling);
+    build_debug(text, "main.kp", RootKind::Top, "main", dir, &gxx, cancel).map_err(|e| match e {
+        BuildError::Diagnostics(d) => RunFailure::Convert(d),
+        BuildError::Io(m) => RunFailure::Io(m),
+        BuildError::Internal(m) => RunFailure::Internal(m),
+        BuildError::Env(m) => RunFailure::NoAcl(m),
+        // 言語サーバーの受け止め（再現用の本文を残す）に任せる
+        BuildError::Panic { msg, .. } => std::panic::resume_unwind(Box::new(msg)),
+        BuildError::Cancelled => RunFailure::Cancelled,
+    })
 }

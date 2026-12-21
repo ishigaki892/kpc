@@ -79,6 +79,13 @@ interface SamplesResult {
   total: number;
 }
 
+interface NoInputResult {
+  ok: boolean;
+  message: string;
+  stdout: string;
+  stderr: string;
+}
+
 function serverOptions(): ServerOptions {
   const path = vscode.workspace.getConfiguration("kpc").get<string>("serverPath") || "kpc";
   return { command: path, args: ["lsp"] };
@@ -97,6 +104,23 @@ function startClient(context: vscode.ExtensionContext, docs: CppDocuments): Lang
         const full = withDocument(args);
         if (!full) {
           return undefined;
+        }
+        if (command === "kpc.runNoInput") {
+          const r = (await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Window, title: "入力無しで実行中" },
+            () => next(command, full),
+          )) as NoInputResult | undefined;
+          if (r) {
+            // 出力は出力パネルの kpc に出す（デバッグ用の C++ で動かした結果）
+            output.appendLine(`=== 入力無しで実行: ${r.message} ===`);
+            output.append(r.stdout.endsWith("\n") || r.stdout === "" ? r.stdout : r.stdout + "\n");
+            if (r.stderr) {
+              output.appendLine("--- stderr ---");
+              output.append(r.stderr.endsWith("\n") ? r.stderr : r.stderr + "\n");
+            }
+            output.show(true);
+          }
+          return r;
         }
         if (command === "kpc.runSamples") {
           const n = typeof full[1] === "number" ? `sample ${full[1]}` : "sample";

@@ -1,0 +1,3 @@
+print("hello")
+read n: int
+print(n * 2)

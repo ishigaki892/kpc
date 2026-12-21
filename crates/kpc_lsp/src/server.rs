@@ -318,6 +318,8 @@ struct RunJob {
     id: lsp_server::RequestId,
     text: Vec<u8>,
     number: Option<usize>,
+    /// 入力無しで 1 回動かす（`kpc.runNoInput`）。
+    no_input: bool,
     tools: Tools,
     dir: PathBuf,
     cancel: Arc<AtomicBool>,
@@ -352,14 +354,19 @@ fn spawn_runner(driver: Option<Arc<dyn Driver>>) -> (Sender<RunJob>, Receiver<Ru
                             progress,
                         });
                     };
-                    d.run_samples(
-                        &job.text,
-                        job.number,
-                        &job.tools,
-                        &job.dir,
-                        &job.cancel,
-                        &mut report,
-                    )
+                    if job.no_input {
+                        d.run_no_input(&job.text, &job.tools, &job.dir, &job.cancel, &mut report)
+                            .map(|o| vec![o])
+                    } else {
+                        d.run_samples(
+                            &job.text,
+                            job.number,
+                            &job.tools,
+                            &job.dir,
+                            &job.cancel,
+                            &mut report,
+                        )
+                    }
                 }))
                 .map_err(panic_message);
                 if out_tx.send(RunOut::Done { id, result }).is_err() {
@@ -410,6 +417,7 @@ struct Running {
     text: Vec<u8>,
     cancel: Arc<AtomicBool>,
     token: Option<lt::ProgressToken>,
+    no_input: bool,
 }
 
 struct Server {
@@ -651,8 +659,9 @@ impl Server {
         let text = doc.text.clone();
         let dir = doc.run_dir.clone();
         match p.command.as_str() {
-            commands::RUN_SAMPLES => {
-                let number = match p.arguments.get(1) {
+            commands::RUN_SAMPLES | commands::RUN_NO_INPUT => {
+                let no_input = p.command == commands::RUN_NO_INPUT;
+                let number = match p.arguments.get(1).filter(|_| !no_input) {
                     None | Some(Value::Null) => None,
                     Some(v) => match v.as_u64() {
                         Some(n) if n >= 1 => Some(n as usize),
@@ -674,7 +683,11 @@ impl Server {
                     self.progress(
                         t,
                         lt::WorkDoneProgress::Begin(lt::WorkDoneProgressBegin {
-                            title: "sample を実行".into(),
+                            title: if no_input {
+                                "入力無しで実行".into()
+                            } else {
+                                "sample を実行".into()
+                            },
                             cancellable: Some(false),
                             message: Some("コンパイル中".into()),
                             percentage: None,
@@ -685,6 +698,7 @@ impl Server {
                     id: req.id.clone(),
                     text: text.clone(),
                     number,
+                    no_input,
                     tools: self.settings.tools.clone(),
                     dir,
                     cancel: cancel.clone(),
@@ -696,6 +710,7 @@ impl Server {
                     text,
                     cancel,
                     token,
+                    no_input,
                 });
             }
             cmd => {
@@ -821,7 +836,11 @@ impl Server {
 
     /// sample の結果：まとめを見せ、食い違いをログに書き、実行時エラーを診断にする（7.12）。
     fn on_samples(&mut self, run: Running, rs: Vec<SampleOutcome>) {
-        let (typ, summary) = commands::summary(&rs);
+        let (typ, summary) = if run.no_input {
+            commands::no_input_summary(&rs[0])
+        } else {
+            commands::summary(&rs)
+        };
         if let Some(d) = commands::details(&rs) {
             self.log(lt::MessageType::INFO, d);
         }
@@ -837,10 +856,12 @@ impl Server {
             self.publish(&run.key);
         }
         self.show(typ, summary);
-        self.send(Message::Response(Response::new_ok(
-            run.id,
-            commands::samples_json(&rs),
-        )));
+        let result = if run.no_input {
+            commands::no_input_json(&rs[0])
+        } else {
+            commands::samples_json(&rs)
+        };
+        self.send(Message::Response(Response::new_ok(run.id, result)));
     }
 
     /// 文書の診断を送る。今の版のコンパイルの診断と `test_diags` を合わせて 1 回で送る（7.12）。

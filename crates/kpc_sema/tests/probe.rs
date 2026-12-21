@@ -55,8 +55,11 @@ fn visible_names_inner_to_outer() {
             s(2, "z"),
         ]
     );
-    // 組み込み関数 53 個と組み込みの定数 5 個（`print` は利用者の名前に隠されない）
-    assert_eq!(builtins, kpc_sema::hir::Builtin::ALL.len() + 5);
+    // 組み込み関数と組み込みの定数（`print` は利用者の名前に隠されない）
+    assert_eq!(
+        builtins,
+        kpc_sema::hir::Builtin::ALL.len() + kpc_sema::hir::BuiltinConst::ALL.len()
+    );
 }
 
 #[test]
@@ -68,5 +71,8 @@ fn shadowing_and_gen() {
     assert_eq!(names, [(0, "y".to_string())]);
     // 利用者の関数が組み込みの名前を隠す
     let (_, builtins) = probe("fn len(a) { a }\nprint(len$0(1))\n");
-    assert_eq!(builtins, kpc_sema::hir::Builtin::ALL.len() + 5 - 1);
+    assert_eq!(
+        builtins,
+        kpc_sema::hir::Builtin::ALL.len() + kpc_sema::hir::BuiltinConst::ALL.len() - 1
+    );
 }
