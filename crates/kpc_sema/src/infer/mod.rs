@@ -89,6 +89,8 @@ pub fn infer(hir: &Hir, interner: &Interner, sink: &mut DiagnosticSink) -> Typed
         index_lookup: HashMap::new(),
         char_as_int: Vec::new(),
         memo_clears: Vec::new(),
+        reassigns: HashMap::new(),
+        reassigning: None,
         modulus: hir.settings.modulus.map(|m| m as u32),
     };
     cx.run();
@@ -426,7 +428,21 @@ struct Infer<'a> {
     /// 演算で `Char` を `Int` として扱った式（7.2 の 6）。
     char_as_int: Vec<Node>,
     memo_clears: Vec<(Node, FnId)>,
+    /// 前からある変数への代入。(変数の型変数, 右辺の位置) → 変数と `let` の書き方（T0001 の説明用）。
+    reassigns: HashMap<(TyVar, u32, u32), (SymbolId, Option<String>)>,
+    /// いま解いている流入が、前からある変数への代入ならその説明。
+    reassigning: Option<Reassign>,
     modulus: Option<u32>,
+}
+
+/// 前からある変数への代入（T0001 の説明用）。型は同一化で書き換わる前の表記。
+#[derive(Clone, Debug)]
+struct Reassign {
+    sym: SymbolId,
+    var_ty: String,
+    value_ty: String,
+    /// 新しい変数にする書き方（`let (t, s) = …`）。左辺に要素やフィールドがあれば None。
+    new_var: Option<String>,
 }
 
 impl<'a> Infer<'a> {

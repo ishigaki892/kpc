@@ -3,7 +3,7 @@
 //! 型変数は union-find でまとめ、同値類の代表が状態（確定・未確定・誤り）と属性（受け取れるか、
 //! 封印、作ったインスタンス、見張り）を持つ。流入と同一化はここでその場で解く。
 
-use super::{Infer, Node, Work, codes};
+use super::{Infer, Node, Reassign, Work, codes};
 use crate::hir::{EnumId, StructId};
 use crate::ty::{CollTy, NumTy, OpaqueTy};
 use crate::typed::InstanceId;
@@ -556,6 +556,10 @@ impl Infer<'_> {
                 format!("`{want}` の値にする"),
             )
         };
+        if code == codes::MISMATCH && self.reassign_error(span) {
+            self.set_error(dst);
+            return;
+        }
         let origin = self.data(dst).origin;
         let d = self.report(code, span, msg).map(|d| {
             let d = match origin {
@@ -741,8 +745,45 @@ impl Infer<'_> {
         };
         let saved = self.cur;
         self.cur = from;
+        self.set_reassigning(src, dst, span);
         self.solve_flow_in(src, dst, span, code);
+        self.reassigning = None;
         self.cur = saved;
+    }
+
+    /// `src` を `dst` へ入れるのが前からある変数への代入なら、いまの型の表記を控える。
+    fn set_reassigning(&mut self, src: TyVar, dst: TyVar, span: Span) {
+        if let Some((sym, new_var)) = self.reassigns.get(&(dst, span.lo, span.hi)).cloned() {
+            self.reassigning = Some(Reassign {
+                sym,
+                var_ty: self.describe(dst),
+                value_ty: self.describe(src),
+                new_var,
+            });
+        }
+    }
+
+    /// 前からある変数への代入で型が合わないときの T0001。その場合だけ true を返す。
+    fn reassign_error(&mut self, span: Span) -> bool {
+        let Some(r) = self.reassigning.clone() else {
+            return false;
+        };
+        let sym = self.hir.sym(r.sym);
+        let name = self.interner.resolve(sym.name);
+        let (var_ty, value_ty) = (&r.var_ty, &r.value_ty);
+        let msg = format!(
+            "型が合わない：`{name}` は前に `{var_ty}` の変数として作られていて、`{value_ty}` を代入できない"
+        );
+        let help = match &r.new_var {
+            Some(l) => format!("別の名前にするか、`{l}` で新しい変数を作る"),
+            None => "別の名前の変数で受ける".into(),
+        };
+        let d = self.report(codes::MISMATCH, span, msg).map(|d| {
+            d.label(sym.decl, format!("`{name}` はここで作られている"))
+                .help(help)
+        });
+        self.emit(d);
+        true
     }
 
     fn solve_flow_in(&mut self, src: TyVar, dst: TyVar, span: Span, code: Option<Code>) {
@@ -1065,6 +1106,11 @@ impl Infer<'_> {
     fn unify_error(&mut self, ra: TyVar, rb: TyVar, code: Code, span: Span) {
         if self.data(ra).spec.is_some() || self.data(rb).spec.is_some() {
             self.mismatch(ra, rb, span, None);
+            return;
+        }
+        if code == codes::MISMATCH && self.reassign_error(span) {
+            self.set_error(ra);
+            self.set_error(rb);
             return;
         }
         let x = self.describe(ra);

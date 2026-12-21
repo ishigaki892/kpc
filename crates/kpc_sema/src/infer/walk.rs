@@ -174,6 +174,9 @@ impl Infer<'_> {
     pub(super) fn stmt(&mut self, s: &HirStmt) -> bool {
         match &s.kind {
             HirStmtKind::Assign { lhs, ty, rhs } => {
+                if ty.is_none() {
+                    self.note_reassigns(lhs, rhs);
+                }
                 // 右辺が `Never` の式なら、文も到達しない（`x = return 1`。ブロックの型に使う）。
                 let mut never = false;
                 if lhs.len() == rhs.len() {
@@ -275,6 +278,9 @@ impl Infer<'_> {
                     let tv = self.read_ty(&it.ty);
                     let pv = self.place(&it.place);
                     let sp = self.span(it.id);
+                    if let HirPlaceKind::Name { sym, decl: false } = it.place.kind {
+                        self.reassigns.insert((pv, sp.lo, sp.hi), (sym, None));
+                    }
                     self.flow(tv, pv, Some(self.here(it.ty.id)), sp);
                 }
                 false
@@ -409,6 +415,44 @@ impl Infer<'_> {
         };
         self.record(p.id, v);
         v
+    }
+
+    /// 前からある変数に入る代入を覚えておく。型が合わないときに、その変数の話として説明する。
+    fn note_reassigns(&mut self, lhs: &[HirPlace], rhs: &[HirExpr]) {
+        let mut has_old = false;
+        for p in lhs {
+            leaves(p, &mut |_, decl| has_old |= !decl);
+        }
+        if !has_old {
+            return;
+        }
+        let names: Option<Vec<String>> = lhs.iter().map(|p| self.place_text(p)).collect();
+        let new_var = names.map(|v| format!("let {} = …", v.join(", ")));
+        for (i, p) in lhs.iter().enumerate() {
+            let sp = self.span(rhs[if rhs.len() == lhs.len() { i } else { 0 }].id);
+            leaves(p, &mut |sym, decl| {
+                if !decl {
+                    let v = self.sym_var(sym);
+                    self.reassigns
+                        .insert((v, sp.lo, sp.hi), (sym, new_var.clone()));
+                }
+            });
+        }
+    }
+
+    /// 左辺を `let` に書ける形なら、その表記。
+    fn place_text(&self, p: &HirPlace) -> Option<String> {
+        match &p.kind {
+            HirPlaceKind::Name { sym, .. } => {
+                Some(self.interner.resolve(self.hir.sym(*sym).name).to_string())
+            }
+            HirPlaceKind::Wild => Some("_".into()),
+            HirPlaceKind::Tuple(ps) => {
+                let v: Option<Vec<String>> = ps.iter().map(|q| self.place_text(q)).collect();
+                Some(format!("({})", v?.join(", ")))
+            }
+            _ => None,
+        }
     }
 
     fn place_tree(&mut self, p: &HirPlace) -> PTree {
@@ -1438,5 +1482,14 @@ pub(super) fn cmp_binop(op: CmpOp) -> BinOp {
         CmpOp::Ge => BinOp::Ge,
         CmpOp::In => BinOp::In,
         CmpOp::NotIn => BinOp::NotIn,
+    }
+}
+
+/// 左辺の中の変数（とその場で宣言するか）を順に渡す。
+fn leaves(p: &HirPlace, f: &mut impl FnMut(SymbolId, bool)) {
+    match &p.kind {
+        HirPlaceKind::Name { sym, decl } => f(*sym, *decl),
+        HirPlaceKind::Tuple(ps) => ps.iter().for_each(|q| leaves(q, f)),
+        _ => {}
     }
 }

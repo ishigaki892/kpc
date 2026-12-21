@@ -291,7 +291,10 @@ fn literals_and_calls_11_4() {
 fn statements_and_items() {
     ok("let x = 1", &["(let x 1)"]);
     ok("let x: int = 1", &["(let x :ty int 1)"]);
-    ok("let (a, _) = f()", &["(let-many ((tuple-place a _)) ((call f)))"]);
+    ok(
+        "let (a, _) = f()",
+        &["(let-many ((tuple-place a _)) ((call f)))"],
+    );
     ok(
         "let a, (b, c) = 1, (2, 3)",
         &["(let-many (a (tuple-place b c)) (1 (tuple 2 3)))"],
