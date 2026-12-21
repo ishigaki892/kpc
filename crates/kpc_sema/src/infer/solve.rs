@@ -187,6 +187,13 @@ impl Infer<'_> {
                 return true;
             }
         }
+        // 配列の連結 `a + b`：要素の型が同じ配列どうし。結果は新しい配列
+        let vec = |s: &Option<Shape>| matches!(s, Some(Shape::Coll(CollTy::Vec, _)));
+        if op == BinOp::Add && (vec(&ls) || vec(&rs) && !lh) {
+            self.unify(l, r, span);
+            self.flow(l, out, None, span);
+            return true;
+        }
         if let Some(Shape::Struct(sid)) = ls {
             let oop = match op {
                 BinOp::Add => Some(OverloadOp::Add),
@@ -987,6 +994,11 @@ impl Infer<'_> {
             }
             Some(Shape::Str) if op == BinOp::Add => {
                 self.watch(Deferred::CharOrStr { v: rhs, span: rs }, &[]);
+                self.record(node, place);
+            }
+            Some(Shape::Coll(CollTy::Vec, _)) if op == BinOp::Add => {
+                // `a += b` は `a.extend(b)` と同じ
+                self.flow(rhs, place, Some(self.here(rhs_node)), rs);
                 self.record(node, place);
             }
             Some(Shape::Struct(sid)) => {

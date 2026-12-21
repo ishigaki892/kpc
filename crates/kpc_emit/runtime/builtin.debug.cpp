@@ -40,3 +40,40 @@ inline T kp_sum_coll_c(const C& a, kp_span sp) {
     }
     return s;
 }
+template <class T>
+inline void kp_vec_insert_c(std::vector<T>& a, i64 i, const T& x, kp_span sp) {
+    if (i < 0 || i > (i64)a.size()) {
+        kp_fail(sp, "挿入の位置 " + std::to_string(i) + " が範囲外です (len = " + std::to_string(a.size()) + ")");
+    }
+    kp_vec_insert<T>(a, i, x);
+}
+template <class T>
+inline void kp_vec_remove_at_c(std::vector<T>& a, i64 i, kp_span sp) {
+    if (i < 0 || i >= (i64)a.size()) {
+        kp_fail(sp, "添字 " + std::to_string(i) + " が範囲外です (len = " + std::to_string(a.size()) + ")");
+    }
+    kp_vec_remove_at<T>(a, i);
+}
+template <class T, class K, class F, class L>
+inline T kp_max_by_key_c(const std::vector<T>& a, const F& f, kp_span sp) {
+    if (a.empty()) {
+        kp_fail(sp, "空の配列の max_by_key です");
+    }
+    return kp_max_by_key<T, K, F, L>(a, f);
+}
+template <class T, class K, class F, class L>
+inline T kp_min_by_key_c(const std::vector<T>& a, const F& f, kp_span sp) {
+    if (a.empty()) {
+        kp_fail(sp, "空の配列の min_by_key です");
+    }
+    return kp_min_by_key<T, K, F, L>(a, f);
+}
+template <class T, class F>
+inline T kp_find_c(const std::vector<T>& a, const F& f, kp_span sp) {
+    for (const T& x : a) {
+        if (f(x)) {
+            return x;
+        }
+    }
+    kp_fail(sp, "find の条件を満たす要素がありません");
+}

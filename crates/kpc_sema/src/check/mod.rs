@@ -218,6 +218,10 @@ impl Checker<'_> {
                 self.expr(rhs);
                 self.write_place(lhs, Write::Compound);
                 self.place_inner(lhs);
+                // `fs += [クロージャ]` も外側への格納になる（配列の連結）
+                if matches!(self.ty(rhs.id), Ty::Vec(_)) {
+                    self.store_place(lhs, rhs);
+                }
             }
             HirStmtKind::Read(items) => {
                 for it in items {
@@ -733,6 +737,14 @@ impl Checker<'_> {
         }
     }
 
+    /// クロージャの式の戻り値の型。
+    fn closure_ret(&self, f: &HirExpr) -> Option<Ty> {
+        match self.ty(f.id) {
+            Ty::Closure(c) => Some(self.typed.closures[*c as usize].ret.clone()),
+            _ => None,
+        }
+    }
+
     fn elem_ty(t: &Ty) -> Option<Ty> {
         match t {
             Ty::Vec(e) => Some((**e).clone()),
@@ -792,6 +804,11 @@ impl Checker<'_> {
                     self.needs(b.name(), &t, true, at);
                 }
             }
+            Builtin::MaxByKey | Builtin::MinByKey => {
+                if let Some(k) = vals.get(1).and_then(|f| self.closure_ret(f)) {
+                    self.needs(b.name(), &k, true, at);
+                }
+            }
             Builtin::Rle => {
                 if let Some(t) = first_ty.as_ref().and_then(Self::elem_ty) {
                     self.needs(b.name(), &t, false, at);
@@ -817,6 +834,11 @@ impl Checker<'_> {
                     }
                 }
                 let rt = self.ty(recv.id).clone();
+                if name == "sort_by_key"
+                    && let Some(k) = args.first().and_then(|a| self.closure_ret(&a.value))
+                {
+                    self.needs(name, &k, true, self.span(e.id));
+                }
                 if let Some(el) = Self::elem_ty(&rt) {
                     match name {
                         "sort" | "sorted" | "max" | "min" | "compress" => {

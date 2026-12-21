@@ -333,3 +333,35 @@ fn string_and_char_methods() {
     err("print(\"ab\".upper(1))", &["T0007@1:7"]);
     err("print(reversed(3))", &["T0001@1:16"]);
 }
+
+#[test]
+fn array_functions() {
+    ok(
+        "a = [3, 1]\na.insert(0, 2)\na.remove_at(0)\na.extend([4])\na += [5]\nb = a + a\nn: int = b.count(1)\nx: int = find(a, |x| x > 1, 0)\ny: float = fold(a, 0.0, |s, x| s + x)\nprint(b, n, x, y)",
+    );
+    // 書き換えるのは insert・remove_at・extend・+=
+    err("fn f(a: [int]) { a.insert(0, 1) }", &["S0002@1:18"]);
+    err("fn f(a: [int]) { a.remove_at(0) }", &["S0002@1:18"]);
+    err("fn f(a: [int]) { a += [1] }", &["S0002@1:18"]);
+    ok("fn f(a: [int]) -> [int] { return a + [1] }\nprint(f([2]))");
+    // 要素の型は同じ
+    err("a = [1]\nb = [\"x\"]\nc = a + b", &["T0001@3:5"]);
+    err("a = [1]\nb = a + 1", &["T0001@2:5"]);
+    err("a = [1]\nb = a - a", &["T0005@2:5"]);
+    // キーは大小を比べられる型。等しさが無い型は数えられない
+    err(
+        "mod 7\na = [1, 2]\nprint(max_by_key(a, |x| mint(x)))",
+        &["S0007@3:7"],
+    );
+    err(
+        "mod 7\na = [1, 2]\na.sort_by_key(|x| mint(x))",
+        &["S0007@3:1"],
+    );
+    err("a = [1]\nprint(find(a, |x| x))", &["T0001@2:19"]);
+    err("s = \"ab\"\nprint(s.find(\"a\"))", &["T0009@2:9"]);
+    // 連結でも、外側の変数をキャプチャしたクロージャは長く残る配列に入れられない
+    err(
+        "fs = []\nfor i in 0..3 {\n    k = i\n    fs += [|x: int| x + k]\n}",
+        &["S0014@4:11"],
+    );
+}

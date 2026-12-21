@@ -586,5 +586,5 @@ fn error_codes() {
     err("a, b = (1, 2, 3)", &["T0015@1:8"]);
     err("a = [1]\ne = enumerate(a)", &["T0022@2:5"]);
     err("x = mint(1)", &["T0024@1:5"]);
-    err("a = [1]\na.insert(2)", &["T0009@2:3"]);
+    err("a = [1]\na.append(2)", &["T0009@2:3"]);
 }

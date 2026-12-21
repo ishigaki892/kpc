@@ -446,6 +446,10 @@ pub enum Builtin {
     Sum,
     Sorted,
     Reversed,
+    MaxByKey,
+    MinByKey,
+    Find,
+    Fold,
     All,
     Any,
     Prefix,
@@ -512,6 +516,10 @@ impl Builtin {
         ("sum", Builtin::Sum),
         ("sorted", Builtin::Sorted),
         ("reversed", Builtin::Reversed),
+        ("max_by_key", Builtin::MaxByKey),
+        ("min_by_key", Builtin::MinByKey),
+        ("find", Builtin::Find),
+        ("fold", Builtin::Fold),
         ("all", Builtin::All),
         ("any", Builtin::Any),
         ("prefix", Builtin::Prefix),
@@ -640,6 +648,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "is_alpha",
     "is_upper",
     "is_lower",
+    "remove_at",
+    "extend",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]

@@ -206,6 +206,47 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Builtin);
                 call("kp_reversed", vec![self.cty(&atys[0])], vs, None)
             }
+            Builtin::MaxByKey | Builtin::MinByKey | Builtin::Find | Builtin::Fold => {
+                let Ty::Vec(el) = &atys[0] else {
+                    unreachable!()
+                };
+                self.use_rt(RuntimeId::Builtin);
+                let st = self.elem_storage(el);
+                let ft = if b == Builtin::Fold {
+                    &atys[2]
+                } else {
+                    &atys[1]
+                };
+                let fct = self.cty(ft);
+                let r = match b {
+                    Builtin::Fold => {
+                        let j = self.cty(&ty);
+                        call("kp_fold", vec![st, j, fct], vs, None)
+                    }
+                    Builtin::Find if vs.len() == 3 => {
+                        if **el == Ty::Bool {
+                            let d = vs.pop().unwrap();
+                            vs.push(CExpr::Cast(CType::Char, Box::new(d)));
+                        }
+                        call("kp_find_or", vec![st, fct], vs, None)
+                    }
+                    Builtin::Find => call("kp_find", vec![st, fct], vs, pos),
+                    _ => {
+                        let Ty::Closure(c) = ft else {
+                            panic!("変換器のバグ: {} の引数がクロージャでない", b.name())
+                        };
+                        let key = self.typed.closures[*c as usize].ret.clone();
+                        let less = self.less_ty(&key);
+                        let targs = vec![st, self.cty(&key), fct, CType::Named(less)];
+                        call(&format!("kp_{}", b.name()), targs, vs, pos)
+                    }
+                };
+                if b != Builtin::Fold && **el == Ty::Bool {
+                    CExpr::Cast(CType::Bool, Box::new(r))
+                } else {
+                    r
+                }
+            }
             Builtin::All | Builtin::Any => {
                 self.use_rt(RuntimeId::Builtin);
                 let f = if b == Builtin::All {
@@ -631,6 +672,25 @@ impl Builder<'_> {
             (Ty::Coll(K::MinHeap | K::MaxHeap, _), "push") => unit_stmt(pre, mcall(r, "push", vs)),
             (Ty::Coll(K::Set | K::MultiSet | K::OrdSet | K::HashSet, _), "insert") => {
                 unit_stmt(pre, mcall(r, "insert", vs))
+            }
+            (Ty::Vec(el), "insert" | "remove_at" | "extend" | "count") => {
+                self.use_rt(RuntimeId::Builtin);
+                let mut targs = vec![self.elem_storage(el)];
+                if **el == Ty::Bool && matches!(name, "insert" | "count") {
+                    let x = vs.pop().unwrap();
+                    vs.push(CExpr::Cast(CType::Char, Box::new(x)));
+                }
+                vs.insert(0, r);
+                if name == "count" {
+                    targs.push(if **el == Ty::Bool {
+                        CType::Named("std::equal_to<char>".into())
+                    } else {
+                        CType::Named(self.eq_ty(el))
+                    });
+                    return value(pre, helper("kp_vec_count", targs, vs, None));
+                }
+                let pos = if name == "extend" { None } else { pos };
+                unit_stmt(pre, helper(&format!("kp_vec_{name}"), targs, vs, pos))
             }
             (Ty::Vec(el), "pop") => {
                 self.use_rt(RuntimeId::Coll);

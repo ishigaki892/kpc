@@ -280,7 +280,7 @@ Dec 19, 2026 · @石垣
 
 | 演算子 | 解き始める条件 | 数値のとき | その他 |
 | --- | --- | --- | --- |
-| `+` | どちらかの形が決まる。ただし右が先に `Char` に決まったら、左の形が決まるまで待つ（`str + char` かもしれないため。`a = []; x = a[0] + 'a'; a.push(s)`）。左が `Str` に決まったら `out ≡ Str` とし、右は `CharOrStr` で見張る。右が先に `Str` に決まったら、`str + str` しか無いので `l ≡ Str`、`out ≡ Str` | `l ⊑ out`、`r ⊑ out`。`char` の被演算子は `Int` として流す | `str + str` と `str + char` が `Str`。左が構造体なら `fn +` の呼び出し |
+| `+` | どちらかの形が決まる。ただし右が先に `Char` に決まったら、左の形が決まるまで待つ（`str + char` かもしれないため。`a = []; x = a[0] + 'a'; a.push(s)`）。左が `Str` に決まったら `out ≡ Str` とし、右は `CharOrStr` で見張る。右が先に `Str` に決まったら、`str + str` しか無いので `l ≡ Str`、`out ≡ Str` | `l ⊑ out`、`r ⊑ out`。`char` の被演算子は `Int` として流す | `str + str` と `str + char` が `Str`。左が構造体なら `fn +` の呼び出し。どちらかが `Vec` なら `l ≡ r`、`l ⊑ out`（新しい配列） |
 | `-` `*` `/` `%` `/^` `&` `\|` `^` | どちらかの形が決まる | 同上。`/` は整数なら床の割り算、浮動小数点なら普通の割り算、modint なら逆元（型の確定後に印を付ける）。`%` と `/^` は `Int`・`I128` だけ（浮動小数点と modint は T0005、全体の未決事項 17）。`&` `\|` `^` も `Int`・`I128` だけ | 左が構造体なら `fn -` などの呼び出し |
 | `**` | 左の形が決まる | `l ⊑ out`。右 `r` は見張り続け、浮動小数点の下限が付いたら `r ⊑ out` を足す。型の確定時に、`out` が整数か modint なら `r` が `Int` かを確かめる（違えば T0005） |  |
 | `<<` `>>` | 左の形が決まる | `l ⊑ out`、`r ⊑ Int`。`l` は `Int` か `I128` |  |
@@ -321,7 +321,7 @@ Dec 19, 2026 · @石垣
 | `x = e`、`let x = e`（宣言でも代入でも） | `τ(e) ⊑ τ(x)` |
 | `x: T = e`、`let x: T = e` | `τ(x) ≡ T`、`τ(e) ⊑ T` |
 | `a[i] = e`、`p.f = e`、`m[k] = e` | `τ(e) ⊑ τ(左辺の場所)` |
-| `x op= e` | `Compound`（4.1）。`char` の `+=` / `-=` は `τ(e) ⊑ Int`。`str` の `+=` は `e` が `Str` か `Char`。それ以外は `x = x op e` と同じ制約 |
+| `x op= e` | `Compound`（4.1）。`char` の `+=` / `-=` は `τ(e) ⊑ Int`。`str` の `+=` は `e` が `Str` か `Char`。`Vec(T)` の `+=` は `τ(e) ⊑ Vec(T)`。それ以外は `x = x op e` と同じ制約 |
 | `x <?= e`、`x >?= e` | `τ(e) ⊑ τ(x)` |
 | `a, b = e1, e2` | `τ(e1) ⊑ τ(a)`、`τ(e2) ⊑ τ(b)` |
 | `(i, j) = e`、`a, b = e`（右辺が 1 つ） | `Destructure`。右辺がタプルになったら要素数を確かめ（違えば T0015）、要素ごとに流入。入れ子も同じ |
@@ -672,7 +672,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 - 「`x ⊑ T`」は引数を要素の型へ流入させる（書き込む引数）。「`x ≤ T`」は照会（4.4）で、探すだけの引数は要素の型を広げない（`s.count(1.5)` で `s` の要素が `float` になったりしない）。どちらもリテラルの行き先は `T` になるので、`s.ge(x, INF)` の `INF` は要素の型を受け取る
 - 位置・長さ・個数・添字・頂点の番号を表す引数（`rand(lo, hi)`、`kth(i)`、`dsu(n)` の `n`、`merge(a, b)`、`segtree` の `set(p, x)` の `p`、`bfs(g, s)` の `s` など）は、表に書いていなくても `⊑ Int`。`int` に広げられない型（`float` など）を渡したら T0001
 - 【書】は受け手（または第 1 引数）を書き換える。第 1 引数は書き込みの文脈になる
-- 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`reversed`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
+- 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`reversed`・`max_by_key`・`min_by_key`・`find`・`fold`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
 - `enumerate` と `zip` は `for` と内包表記の中だけで使え、型は 5.6 の `for` の規則で決める（この表には載せない）。それ以外の位置は T0022
 
 ### 9.2 組み込み関数
@@ -684,6 +684,9 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `max(a, b, ...)` / `min(a, b, ...)` | 2 つ以上：各引数 `⊑ J`（`J` は新しい型変数） | `J` |
 | `sum(a)` | `Vec(N)`・`Deque(N)`・`Set(N)`・`MultiSet(N)`・`OrdSet(N)`・`HashSet(N)`・`Range` | 要素の型（`Range` は `Int`） |
 | `sorted(a)` / `reversed(a)` | `Vec(T)`、`Str` | 同じ型 |
+| `max_by_key(a, f)` / `min_by_key(a, f)` | `Vec(T)`、`f` の仮引数 `≡ T`（戻り値は大小を比べられる型。意味検査） | `T` |
+| `find(a, f[, d])` | `Vec(T)`、`f` の仮引数 `≡ T`、戻り値 `≡ Bool`、`d ≤ T` | `T` |
+| `fold(a, init, f)` | `Vec(T)`、`init ⊑ J`、`f` の仮引数 `≡ J`・`≡ T`、`f` の戻り値 `⊑ J`（`J` は新しい型変数） | `J` |
 | `all(a)` / `any(a)` | `Vec(Bool)` | `Bool` |
 | `prefix(a)` | `Vec(N)` | `Vec(N)` |
 | `compress(a)` | `Vec(T)` | `Tuple(Vec(Int), Vec(T))` |
@@ -724,6 +727,9 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `Vec(T)` | `push(x)` 【書】 | `x ⊑ T` → `Unit` |
 |  | `pop()` 【書】 | → `T` |
 |  | `sort()` 【書】、`rev()` 【書】、`dedup()` 【書】 | → `Unit` |
+|  | `insert(i, x)` 【書】、`remove_at(i)` 【書】 | `i ⊑ Int`、`x ⊑ T` → `Unit` |
+|  | `extend(b)` 【書】 | `b ⊑ Vec(T)` → `Unit` |
+|  | `count(x)` | `x ≤ T` → `Int` |
 |  | `sort_by_key(f)` 【書】 | `f` の仮引数 `≡ T` → `Unit` |
 |  | `map(f)` | `f` の仮引数 `≡ T` → `Vec(f の戻り値)` |
 | `Deque(T)` | `push_front(x)` / `push_back(x)` 【書】 | `x ⊑ T` → `Unit` |

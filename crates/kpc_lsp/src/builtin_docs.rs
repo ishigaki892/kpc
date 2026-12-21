@@ -55,9 +55,18 @@ fn builtin_cost(b: Builtin) -> &'static str {
         B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
         B::Abs | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => "O(1)",
         B::Max | B::Min => "O(n)（コレクションの要素数 n）。2 つ以上の引数なら O(k)（引数の数 k）",
-        B::Reversed | B::Sum | B::All | B::Any | B::Prefix | B::Rle | B::Shuffle | B::Utf8Chars => {
-            "O(n)"
-        }
+        B::Reversed
+        | B::Fold
+        | B::Find
+        | B::MaxByKey
+        | B::MinByKey
+        | B::Sum
+        | B::All
+        | B::Any
+        | B::Prefix
+        | B::Rle
+        | B::Shuffle
+        | B::Utf8Chars => "O(n)",
         B::Sorted | B::Compress => "O(n log n)",
         B::Gcd | B::Lcm => "O(log min(a, b))",
         B::LowerBound | B::UpperBound => "O(log n)",
@@ -101,6 +110,22 @@ fn builtin_text(b: Builtin) -> Doc {
         B::Reversed => d(
             "reversed(a: [T] | str) -> 同じ型",
             "逆順にした写しを返す。その場で逆順にするのは `a.rev()`",
+        ),
+        B::MaxByKey => d(
+            "max_by_key(a: [T], f: |x: T| -> K) -> T",
+            "f(x) が最大の要素。同じ値が複数あれば最初のもの。空ならエラー",
+        ),
+        B::MinByKey => d(
+            "min_by_key(a: [T], f: |x: T| -> K) -> T",
+            "f(x) が最小の要素。同じ値が複数あれば最初のもの。空ならエラー",
+        ),
+        B::Find => d(
+            "find(a: [T], f: |x: T| -> bool) -> T\nfind(a: [T], f: |x: T| -> bool, d: T) -> T",
+            "f が真になる最初の要素。無ければ d、d を書いていなければエラー",
+        ),
+        B::Fold => d(
+            "fold(a: [T], init: J, f: |acc: J, x: T| -> J) -> J",
+            "init から始めて、a の要素を左から f で畳み込んだ値",
         ),
         B::All => d("all(a: [bool]) -> bool", "すべて真か（Python と同じ意味）"),
         B::Any => d(
@@ -401,6 +426,8 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::Vec, "push" | "pop")
         | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
         (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
+        (R::Vec, "insert" | "remove_at" | "count") => "O(n)",
+        (R::Vec, "extend") => "O(足す要素の数)（償却）",
         (R::Vec, "rev" | "dedup" | "map") | (R::Str, "rev" | "upper" | "lower") => "O(n)",
         (R::Str, "count" | "split" | "replace") => {
             "O(n)（文字列の長さ n。最悪は O(n × 探す文字列の長さ)）"
@@ -451,6 +478,19 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
     Some(match (r, name) {
         (R::Vec | R::Other, "push") => d("a.push(x: T)", "末尾に足す"),
         (R::Vec | R::Other, "pop") => d("a.pop() -> T", "末尾を取り出す。空ならエラー"),
+        (R::Vec, "insert") => d(
+            "a.insert(i: int, x: T)",
+            "x が a[i] になるように入れ、後ろを 1 つずらす（0 <= i <= len(a)）",
+        ),
+        (R::Vec | R::Other, "remove_at") => d(
+            "a.remove_at(i: int)",
+            "a[i] を消し、後ろを前に詰める（値は返さない）",
+        ),
+        (R::Vec | R::Other, "extend") => d(
+            "a.extend(b: [T])",
+            "b の要素をすべて末尾に足す（`a += b` と同じ）",
+        ),
+        (R::Vec, "count") => d("a.count(x: T) -> int", "x と等しい要素の数"),
         (R::Vec | R::Other, "sort") => d("a.sort()", "その場で昇順に並べる"),
         (R::Str, "count") => d(
             "s.count(t: str | char) -> int",
@@ -644,6 +684,10 @@ const METHOD_FORM: &[Builtin] = &[
     Builtin::Sum,
     Builtin::Sorted,
     Builtin::Reversed,
+    Builtin::MaxByKey,
+    Builtin::MinByKey,
+    Builtin::Find,
+    Builtin::Fold,
     Builtin::All,
     Builtin::Any,
     Builtin::Enumerate,
@@ -679,6 +723,14 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
                 b,
                 Builtin::Len | Builtin::Sorted | Builtin::Reversed | Builtin::Rle
             ),
+            Ty::Vec(_) => true,
+            _ if matches!(
+                b,
+                Builtin::MaxByKey | Builtin::MinByKey | Builtin::Find | Builtin::Fold
+            ) =>
+            {
+                false
+            }
             Ty::Range => matches!(b, Builtin::Len | Builtin::Sum),
             _ => coll,
         };

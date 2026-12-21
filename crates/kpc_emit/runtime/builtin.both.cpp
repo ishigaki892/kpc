@@ -122,3 +122,87 @@ inline C kp_reversed(C a) {
     std::reverse(a.begin(), a.end());
     return a;
 }
+template <class T, class E>
+inline i64 kp_vec_count(const std::vector<T>& a, const T& x) {
+    i64 n = 0;
+    for (const T& y : a) {
+        if (E{}(y, x)) {
+            n++;
+        }
+    }
+    return n;
+}
+template <class T>
+inline void kp_vec_insert(std::vector<T>& a, i64 i, const T& x) {
+    a.insert(a.begin() + i, x);
+}
+template <class T>
+inline void kp_vec_remove_at(std::vector<T>& a, i64 i) {
+    a.erase(a.begin() + i);
+}
+template <class T>
+inline void kp_vec_extend(std::vector<T>& a, const std::vector<T>& b) {
+    std::size_t n = b.size();
+    if (a.capacity() < a.size() + n) {
+        a.reserve(std::max(a.size() + n, a.size() * 2));
+    }
+    for (std::size_t i = 0; i < n; i++) {
+        a.push_back(b[i]);
+    }
+}
+template <class T>
+inline std::vector<T> kp_vec_concat(std::vector<T> a, const std::vector<T>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+template <class T, class K, class F, class L>
+inline T kp_max_by_key(const std::vector<T>& a, const F& f) {
+    std::size_t j = 0;
+    K best = f(a[0]);
+    for (std::size_t i = 1; i < a.size(); i++) {
+        K k = f(a[i]);
+        if (L{}(best, k)) {
+            best = std::move(k);
+            j = i;
+        }
+    }
+    return a[j];
+}
+template <class T, class K, class F, class L>
+inline T kp_min_by_key(const std::vector<T>& a, const F& f) {
+    std::size_t j = 0;
+    K best = f(a[0]);
+    for (std::size_t i = 1; i < a.size(); i++) {
+        K k = f(a[i]);
+        if (L{}(k, best)) {
+            best = std::move(k);
+            j = i;
+        }
+    }
+    return a[j];
+}
+template <class T, class F>
+inline T kp_find(const std::vector<T>& a, const F& f) {
+    for (const T& x : a) {
+        if (f(x)) {
+            return x;
+        }
+    }
+    return a[0];
+}
+template <class T, class F>
+inline T kp_find_or(const std::vector<T>& a, const F& f, const T& d) {
+    for (const T& x : a) {
+        if (f(x)) {
+            return x;
+        }
+    }
+    return d;
+}
+template <class T, class J, class F>
+inline J kp_fold(const std::vector<T>& a, J r, const F& f) {
+    for (const T& x : a) {
+        r = f(r, x);
+    }
+    return r;
+}

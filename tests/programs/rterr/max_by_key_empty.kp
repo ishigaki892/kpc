@@ -1,0 +1,2 @@
+a: [int] = []
+print(a.max_by_key(|x| x))

@@ -1,0 +1,39 @@
+struct P { x: int, y: int }
+read n: int, a: [int; n]
+print(reversed(a), a.count(3), [1.5, 2.0].count(1.5), [true, false, true].count(true))
+print([P(1, 2), P(1, 2), P(3, 4)].count(P(1, 2)), ["a", "b"].count("b"))
+b = a
+b.insert(0, 100)
+b.insert(len(b), 200)
+b.insert(2, b[0])
+print(b)
+b.remove_at(2)
+b.remove_at(0)
+print(b)
+b.extend([7, 8])
+b += [9]
+b += b
+print(b, len(b))
+c = a + [0] + b[0..2]
+print(c, len(a))
+e = []
+e += a
+print(e)
+f: [float] = [1, 2]
+f += [0.5]
+f.extend([3])
+print(sum(f))
+g = [true]
+g.insert(0, false)
+g += [true]
+print(g)
+print(max_by_key(a, |x| -x), min_by_key(a, |x| -x), a.max_by_key(|x| x % 3))
+w = ["bb", "a", "cc", "ddd"]
+k = 2
+print(w.max_by_key(|s| len(s)), min_by_key(w, |s| abs(len(s) - k)), w.find(|s| len(s) == k))
+print(find(a, |x| x > 3), find(a, |x| x > 100, -1), [true, false].find(|x| !x))
+print(fold(a, 0, |s, x| s * 10 + x), fold(a, 0.5, |s, x| s + x), a.fold("", |s, x| str(x) + s))
+print(fold(a, 0, |s, x| s + x * 0.5), fold([1, 2], (0, 1), |s, x| (s.0 + x, s.1 * x)))
+m = [[1], [2]] + [[3]]
+m[0] += [4]
+print(m)

@@ -982,6 +982,16 @@ impl<'a> Builder<'a> {
             out.push(CStmt::Expr(CExpr::Binary("+=", Box::new(lv), Box::new(rv))));
             return;
         }
+        if let Ty::Vec(el) = &place_ty {
+            self.use_rt(RuntimeId::Builtin);
+            out.push(CStmt::Expr(CExpr::Call {
+                f: "kp_vec_extend".into(),
+                targs: vec![self.elem_storage(el)],
+                args: vec![lv, rv],
+                pos: None,
+            }));
+            return;
+        }
         if place_ty == Ty::Char {
             // `c += k` は `c = char(c + k)`（仕様書「文字列と char」）。
             let sum = CExpr::Binary(
@@ -1619,6 +1629,16 @@ impl<'a> Builder<'a> {
                     inner: Box::new(bin(sym, a.clone(), b.clone())),
                     args: vec![a, b],
                     pos,
+                }
+            }
+            BinOp::Add if matches!(ty, Ty::Vec(_)) => {
+                let Ty::Vec(el) = ty else { unreachable!() };
+                self.use_rt(RuntimeId::Builtin);
+                CExpr::Call {
+                    f: "kp_vec_concat".into(),
+                    targs: vec![self.elem_storage(el)],
+                    args: vec![a, b],
+                    pos: None,
                 }
             }
             BinOp::Add => bin("+", a, b),

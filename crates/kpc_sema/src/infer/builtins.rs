@@ -24,6 +24,10 @@ fn method_form(name: &str) -> Option<Builtin> {
         "sum" => Builtin::Sum,
         "sorted" => Builtin::Sorted,
         "reversed" => Builtin::Reversed,
+        "max_by_key" => Builtin::MaxByKey,
+        "min_by_key" => Builtin::MinByKey,
+        "find" => Builtin::Find,
+        "fold" => Builtin::Fold,
         "all" => Builtin::All,
         "any" => Builtin::Any,
         "prefix" => Builtin::Prefix,
@@ -434,6 +438,53 @@ impl Infer<'_> {
                         self.set_error(out);
                     }
                 }
+                true
+            }
+            B::MaxByKey | B::MinByKey | B::Find | B::Fold => {
+                let (lo, hi) = match b {
+                    B::Find => (2, 3),
+                    B::Fold => (3, 3),
+                    _ => (2, 2),
+                };
+                if !self.arity(b, &pos, lo, hi, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                let t = self.open();
+                let v = self.vec_of(t);
+                self.unify(pos[0].var, v, pos[0].span);
+                let f = if b == B::Fold { pos[2] } else { pos[1] };
+                let (params, ret) = match b {
+                    B::Find => {
+                        if let Some(d) = pos.get(2) {
+                            self.lookup(d.var, t, Some(self.here(d.node)), d.span, false);
+                        }
+                        self.elem_out(t, out, span);
+                        let bl = self.known(Shape::Bool);
+                        (vec![t], Some((bl, true)))
+                    }
+                    B::Fold => {
+                        // 畳み込みの値の型 J は init と f の結果の上限
+                        let j = self.open();
+                        let init = pos[1];
+                        self.flow(init.var, j, Some(self.here(init.node)), init.span);
+                        self.flow(j, out, None, span);
+                        (vec![j, t], Some((j, false)))
+                    }
+                    _ => {
+                        self.elem_out(t, out, span);
+                        (vec![t], None)
+                    }
+                };
+                self.watch(
+                    Deferred::ClosureArg {
+                        f: f.var,
+                        params,
+                        ret,
+                        span: f.span,
+                    },
+                    &[f.var],
+                );
                 true
             }
             B::All | B::Any => {
@@ -1091,6 +1142,8 @@ impl Infer<'_> {
         // メソッドの形の組み込み関数（9.1）。
         if let Some(b) = method_form(&text)
             && !matches!(rs, Shape::Acl(_) | Shape::Opaque(_))
+            // `s.find(…)` は配列の find ではない（文字列の探索は open-questions Q15）
+            && !(b == Builtin::Find && rs == Shape::Str)
             && !(matches!(
                 rs,
                 Shape::Coll(CollTy::Set | CollTy::MultiSet | CollTy::OrdSet, _)
@@ -1119,9 +1172,7 @@ impl Infer<'_> {
             MethodResult::Missing => {
                 let t = self.describe(recv);
                 let hint = match (&rs, text.as_str()) {
-                    (Shape::Coll(CollTy::Vec, _), "insert" | "add" | "append") => {
-                        "`[T]` に足すなら `push`"
-                    }
+                    (Shape::Coll(CollTy::Vec, _), "add" | "append") => "`[T]` に足すなら `push`",
                     (
                         Shape::Coll(CollTy::Set | CollTy::HashSet | CollTy::OrdSet, _),
                         "push" | "add",
@@ -1252,6 +1303,32 @@ impl Infer<'_> {
                         self.set_out(out, Shape::Unit, span);
                         Done(true)
                     }
+                    (CollTy::Vec, "insert") => {
+                        if !self.method_arity(name, n, 2, 2, span) {
+                            return Bad;
+                        }
+                        self.flow_int(&args[0]);
+                        self.flow(args[1].var, t, Some(self.here(args[1].node)), args[1].span);
+                        self.set_out(out, Shape::Unit, span);
+                        Done(true)
+                    }
+                    (CollTy::Vec, "remove_at") => {
+                        if !self.method_arity(name, n, 1, 1, span) {
+                            return Bad;
+                        }
+                        self.flow_int(&args[0]);
+                        self.set_out(out, Shape::Unit, span);
+                        Done(true)
+                    }
+                    (CollTy::Vec, "extend") => {
+                        if !self.method_arity(name, n, 1, 1, span) {
+                            return Bad;
+                        }
+                        let v = self.vec_of(t);
+                        self.flow(args[0].var, v, Some(self.here(args[0].node)), args[0].span);
+                        self.set_out(out, Shape::Unit, span);
+                        Done(true)
+                    }
                     (CollTy::Vec, "pop")
                     | (CollTy::Deque, "pop_front" | "pop_back")
                     | (CollTy::MinHeap | CollTy::MaxHeap, "pop") => {
@@ -1344,7 +1421,7 @@ impl Infer<'_> {
                         self.elem_out(t, out, span);
                         Done(false)
                     }
-                    (CollTy::MultiSet, "count") | (CollTy::OrdSet, "rank") => {
+                    (CollTy::MultiSet | CollTy::Vec, "count") | (CollTy::OrdSet, "rank") => {
                         if !self.method_arity(name, n, 1, 1, span) {
                             return Bad;
                         }
