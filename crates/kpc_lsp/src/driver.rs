@@ -58,6 +58,8 @@ pub enum RunFailure {
     Convert(String),
     /// g++ が見つからない（設定の仕方を含むメッセージ）。
     NoGxx(String),
+    /// 出力した C++ が ACL を使うのに ACL が見つからない（環境の問題。設定の仕方を含むメッセージ）。
+    NoAcl(String),
     /// 出力した C++ を g++ がコンパイルできない（変換器のバグ。全体 8 章）。
     Internal(String),
     /// その番号の sample が無い。

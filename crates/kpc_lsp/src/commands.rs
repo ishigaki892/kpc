@@ -178,7 +178,10 @@ pub fn failure_text(f: &RunFailure) -> String {
         RunFailure::Convert(_) => {
             "変換でエラーがあったので sample を動かせない（診断を直してください）".into()
         }
-        RunFailure::NoGxx(m) | RunFailure::Internal(m) | RunFailure::Io(m) => m.clone(),
+        RunFailure::NoGxx(m)
+        | RunFailure::NoAcl(m)
+        | RunFailure::Internal(m)
+        | RunFailure::Io(m) => m.clone(),
         RunFailure::NoSuchSample(n) => format!("sample {n} が無い"),
         RunFailure::Cancelled => "止められた".into(),
     }

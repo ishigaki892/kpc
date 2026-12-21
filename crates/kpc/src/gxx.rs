@@ -159,6 +159,7 @@ impl Gxx {
         self.compile_cancellable(cpp, exe, mode, &AtomicBool::new(false))
             .map_err(|e| match e {
                 CompileError::Failed(m) => m,
+                CompileError::NoAcl(m) => m,
                 CompileError::Cancelled => unreachable!(),
             })
     }
@@ -171,6 +172,10 @@ impl Gxx {
         mode: Mode,
         cancel: &AtomicBool,
     ) -> Result<(), CompileError> {
+        // ACL を含む C++ だけ、先に ACL があるかを確かめる（無いのは環境の問題で、変換器のバグではない）
+        if std::fs::read_to_string(cpp).is_ok_and(|t| uses_acl(&t)) {
+            self.check_acl().map_err(CompileError::NoAcl)?;
+        }
         let mut child = Command::new(&self.cmd)
             .args(self.flags(mode))
             .arg(cpp)
@@ -220,5 +225,76 @@ impl Gxx {
 pub enum CompileError {
     /// g++ のメッセージ全文。
     Failed(String),
+    /// C++ が ACL を含むのに `atcoder/all` が見つからない（環境の問題。設定の仕方を含む文）。
+    NoAcl(String),
     Cancelled,
+}
+
+/// 出力した C++ が ACL を含むか（C++出力 3 章の include の判定の結果を見る）。
+pub fn uses_acl(cpp: &str) -> bool {
+    cpp.lines().any(|l| l.trim() == "#include <atcoder/all>")
+}
+
+impl Gxx {
+    /// `atcoder/all` が g++ のインクルードの探し先（`-I` の ACL の場所、`CPLUS_INCLUDE_PATH`、
+    /// g++ の既定の場所）のどこかにあるか。無ければ設定の仕方を含む文を返す。
+    /// 結果は g++・ACL の場所・`CPLUS_INCLUDE_PATH` の組ごとに覚えておく。
+    pub fn check_acl(&self) -> Result<(), String> {
+        type Key = (String, Option<PathBuf>, Option<std::ffi::OsString>);
+        static FOUND: OnceLock<Mutex<HashMap<Key, bool>>> = OnceLock::new();
+        let key = (
+            self.cmd.clone(),
+            self.acl_dir.clone(),
+            std::env::var_os("CPLUS_INCLUDE_PATH"),
+        );
+        let found = FOUND.get_or_init(|| Mutex::new(HashMap::new()));
+        let cached = found.lock().unwrap().get(&key).copied();
+        let ok = cached.unwrap_or_else(|| {
+            let ok = self
+                .include_dirs()
+                .iter()
+                .any(|d| d.join("atcoder").join("all").is_file());
+            found.lock().unwrap().insert(key, ok);
+            ok
+        });
+        if ok {
+            return Ok(());
+        }
+        let place = match &self.acl_dir {
+            Some(d) => format!("（指定された場所: {}）", d.display()),
+            None => String::new(),
+        };
+        Err(format!(
+            "ACL（ac-library）が見つかりません{place}。設定 kpc.aclDir か環境変数 KPC_ACL_DIR に ac-library の場所（atcoder/all がある親のディレクトリ）を指定してください"
+        ))
+    }
+
+    /// g++ が `#include <...>` を探すディレクトリ（`g++ -E -v` の表示から読む）。
+    fn include_dirs(&self) -> Vec<PathBuf> {
+        let mut cmd = Command::new(&self.cmd);
+        cmd.args(["-x", "c++", "-E", "-v", "-"]);
+        if let Some(d) = &self.acl_dir {
+            cmd.arg(format!("-I{}", d.display()));
+        }
+        let Ok(out) = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+        else {
+            return self.acl_dir.iter().cloned().collect();
+        };
+        let text = String::from_utf8_lossy(&out.stderr);
+        let mut dirs: Vec<PathBuf> = text
+            .lines()
+            .skip_while(|l| !l.starts_with("#include <...>"))
+            .skip(1)
+            .take_while(|l| !l.starts_with("End of search list"))
+            .map(|l| PathBuf::from(l.trim().trim_end_matches(" (framework directory)")))
+            .collect();
+        if let Some(d) = &self.acl_dir {
+            dirs.push(d.clone());
+        }
+        dirs
+    }
 }

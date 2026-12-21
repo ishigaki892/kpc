@@ -143,3 +143,47 @@ fn run_samples_with_gxx() {
     assert!(matches!(no, Err(RunFailure::NoGxx(m)) if m.contains("kpc.gxx")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn missing_acl_is_an_environment_error() {
+    let Some(t) = tools() else { return };
+    let empty = dir("noacl-empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let no_acl = Tools {
+        acl_dir: Some(empty.to_string_lossy().into_owned()),
+        ..t
+    };
+    // 既定の探し先に ACL がある環境では確かめられない
+    let g = kpc::gxx::resolve(None, no_acl.acl_dir.as_deref(), false).unwrap();
+    if g.check_acl().is_ok() {
+        eprintln!("g++ の既定の探し先に ACL があるので飛ばす");
+        return;
+    }
+    let d = LspDriver;
+    let work = dir("noacl");
+    let seg = "read n: int\nseg = segtree([1, 2, 3], op = |a, b| a + b, e = 0)\nprint(seg.prod(0, n))\nsample \"3\\n\" -> \"6\\n\"\n";
+    let r = d.run_samples(
+        seg.as_bytes(),
+        None,
+        &no_acl,
+        &work,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert!(
+        matches!(&r, Err(RunFailure::NoAcl(m)) if m.contains("kpc.aclDir") && m.contains("KPC_ACL_DIR")),
+        "{r:?}"
+    );
+    // ACL を使わないプログラムでは確かめない
+    let r = d.run_samples(
+        PROGRAM.as_bytes(),
+        Some(1),
+        &no_acl,
+        &work,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert!(r.is_ok(), "{r:?}");
+    let _ = std::fs::remove_dir_all(&work);
+    let _ = std::fs::remove_dir_all(&empty);
+}

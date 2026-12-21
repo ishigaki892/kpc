@@ -32,6 +32,13 @@ pub enum BuildError {
     Io(String),
     /// 出力した C++ を g++ がコンパイルできない（変換器のバグ）。`#line` を外した C++ も残した。
     Internal(String),
+    /// 変換の途中で panic した（変換器のバグ）。`shown` は表示用の文、`msg` は panic の文と位置。
+    Panic {
+        shown: String,
+        msg: String,
+    },
+    /// 環境の問題（ACL が見つからないなど）。設定の仕方を含む文。
+    Env(String),
     Cancelled,
 }
 
@@ -59,8 +66,11 @@ pub fn build_debug(
         out_name: format!("{tag}.cpp"),
     };
     let outcome = convert(text, &opts);
-    if outcome.internal.is_some() {
-        return Err(BuildError::Internal(outcome.diagnostics));
+    if let Some(msg) = outcome.internal {
+        return Err(BuildError::Panic {
+            shown: outcome.diagnostics,
+            msg,
+        });
     }
     let Some(emitted) = outcome.emitted else {
         return Err(BuildError::Diagnostics(outcome.diagnostics));
@@ -77,6 +87,7 @@ pub fn build_debug(
             warnings: outcome.diagnostics,
         }),
         Err(CompileError::Cancelled) => Err(BuildError::Cancelled),
+        Err(CompileError::NoAcl(m)) => Err(BuildError::Env(m)),
         Err(CompileError::Failed(msg)) => {
             // 内部エラー：#line を外した C++ も残す（全体 8 章）。
             let plain = dir.join(format!("{tag}.noline.cpp"));
@@ -194,6 +205,9 @@ impl Driver for LspDriver {
                 BuildError::Diagnostics(d) => RunFailure::Convert(d),
                 BuildError::Io(m) => RunFailure::Io(m),
                 BuildError::Internal(m) => RunFailure::Internal(m),
+                BuildError::Env(m) => RunFailure::NoAcl(m),
+                // 言語サーバーの受け止め（再現用の本文を残す）に任せる
+                BuildError::Panic { msg, .. } => std::panic::resume_unwind(Box::new(msg)),
                 BuildError::Cancelled => RunFailure::Cancelled,
             })?;
         let total = picked.len();

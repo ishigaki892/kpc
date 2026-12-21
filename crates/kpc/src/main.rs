@@ -23,7 +23,10 @@ const STACK_SIZE: usize = 256 << 20;
 /// サンプル・ストレステストの 1 回の実行の時間の上限。
 const RUN_LIMIT: std::time::Duration = kpc::samples::RUN_LIMIT;
 
-const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>";
+const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
+
+/// `kpc --help` で使い方の後に出す、環境変数の説明。
+const ENV_HELP: &str = "環境変数:\n  KPC_GXX       g++ のコマンド名（無ければ g++-15・g++-16・g++-14・g++ の順に GCC を探す）\n  KPC_ACL_DIR   ACL（ac-library）の場所。atcoder/all がある親のディレクトリ（g++ に -I で渡す）\n  KPC_SANITIZE  0 にするとデバッグ用のコンパイルでサニタイザを外す\nエディタ（kpc lsp）では設定 kpc.gxx・kpc.aclDir・kpc.sanitize が環境変数より先に効く";
 
 fn main() -> ExitCode {
     kpc::install_panic_hook();
@@ -42,6 +45,10 @@ fn run() -> ExitCode {
         Some("test") => return test(&args[2..]),
         Some("stress") => return stress(&args[2..]),
         Some("lsp") => return lsp(&args[2..]),
+        Some("--help" | "-h" | "help") => {
+            println!("{USAGE}\n\n{ENV_HELP}");
+            return ExitCode::SUCCESS;
+        }
         _ => {}
     }
     if args.len() != 3 {
@@ -226,7 +233,12 @@ fn build_debug(text: &[u8], src_name: &str, root: kpc::RootKind, tag: &str) -> O
             eprint!("{d}");
             None
         }
-        Err(kpc::samples::BuildError::Io(m) | kpc::samples::BuildError::Internal(m)) => {
+        Err(
+            kpc::samples::BuildError::Io(m)
+            | kpc::samples::BuildError::Internal(m)
+            | kpc::samples::BuildError::Env(m)
+            | kpc::samples::BuildError::Panic { shown: m, .. },
+        ) => {
             eprintln!("{m}");
             None
         }
