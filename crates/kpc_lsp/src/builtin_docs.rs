@@ -106,15 +106,15 @@ fn builtin_text(b: Builtin) -> Doc {
             "要素の数。`int` を返す（符号なしにならない）",
         ),
         B::Max => d(
-            "max(a: [T] | deque<T> | set<T> | multiset<T> | ordset<T>) -> T\nmax(a: J, b: J, ...) -> J",
+            "max(a: [T] | deque<T> | set<T> | multiset<T> | ordset<T> | ordmultiset<T>) -> T\nmax(a: J, b: J, ...) -> J",
             "引数が 1 つならコレクションの最大（空ならエラー）、2 つ以上ならその中の最大。型が違えば暗黙の型変換でそろえる",
         ),
         B::Min => d(
-            "min(a: [T] | deque<T> | set<T> | multiset<T> | ordset<T>) -> T\nmin(a: J, b: J, ...) -> J",
+            "min(a: [T] | deque<T> | set<T> | multiset<T> | ordset<T> | ordmultiset<T>) -> T\nmin(a: J, b: J, ...) -> J",
             "引数が 1 つならコレクションの最小（空ならエラー）、2 つ以上ならその中の最小。型が違えば暗黙の型変換でそろえる",
         ),
         B::Sum => d(
-            "sum(a: [N] | deque<N> | set<N> | multiset<N> | ordset<N> | hashset<N> | range) -> N",
+            "sum(a: [N] | deque<N> | set<N> | multiset<N> | ordset<N> | ordmultiset<N> | hashset<N> | range) -> N",
             "総和。空なら 0",
         ),
         B::Sorted => d(
@@ -465,6 +465,7 @@ enum Recv {
     /// `set`・`ordset`・`hashset`
     Set(CollTy),
     MultiSet,
+    OrdMultiSet,
     Map(CollTy),
     Heap,
     Range,
@@ -486,6 +487,7 @@ fn recv_of(t: &Ty) -> Recv {
             CollTy::Deque => Recv::Deque,
             CollTy::Set | CollTy::OrdSet | CollTy::HashSet => Recv::Set(*c),
             CollTy::MultiSet => Recv::MultiSet,
+            CollTy::OrdMultiSet => Recv::OrdMultiSet,
             CollTy::Map | CollTy::HashMap => Recv::Map(*c),
             CollTy::MinHeap | CollTy::MaxHeap => Recv::Heap,
         },
@@ -539,6 +541,12 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::MultiSet, "insert" | "ge" | "gt" | "le" | "lt") => "O(log n)",
         (R::MultiSet, "remove_one") => "O(log n)",
         (R::MultiSet, "remove_all" | "count") => "O(log n + k)（k は消す個数・数える個数）",
+        (
+            R::OrdMultiSet,
+            "insert" | "remove_one" | "count" | "kth" | "rank" | "ge" | "gt" | "le" | "lt" | "max",
+        ) => "O(log n)",
+        (R::OrdMultiSet, "remove_all") => "O((k + 1) log n)（k は消す個数）",
+        (R::OrdMultiSet, "min") => "O(1)",
         (R::MultiSet, "min") => "O(1)",
         (R::MultiSet, "max") => "O(log n)",
         (R::Map(CollTy::Map), "remove" | "get" | "ge" | "gt" | "le" | "lt") => "O(log n)",
@@ -567,7 +575,10 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
 fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
     use Recv as R;
     let r = recv.map(recv_of).unwrap_or(R::Other);
-    let ordered = matches!(r, R::Set(CollTy::Set | CollTy::OrdSet) | R::MultiSet);
+    let ordered = matches!(
+        r,
+        R::Set(CollTy::Set | CollTy::OrdSet) | R::MultiSet | R::OrdMultiSet
+    );
     Some(match (r, name) {
         (R::Vec | R::Other, "push") => d("a.push(x: T)", "末尾に足す"),
         (R::Vec | R::Other, "pop") => d("a.pop() -> T", "末尾を取り出す。空ならエラー"),
@@ -647,13 +658,21 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
             d("q.pop_front() -> T", "先頭を取り出す。空ならエラー")
         }
         (R::Deque | R::Other, "pop_back") => d("q.pop_back() -> T", "末尾を取り出す。空ならエラー"),
-        (R::Set(_) | R::MultiSet | R::Other, "insert") => d("s.insert(x: T)", "要素を足す"),
+        (R::Set(_) | R::MultiSet | R::OrdMultiSet | R::Other, "insert") => {
+            d("s.insert(x: T)", "要素を足す")
+        }
         (R::Set(_), "remove") => d("s.remove(x: T)", "要素を消す（無くてもよい）"),
         (R::Map(_), "remove") => d("m.remove(k: K)", "キーを消す（無くてもよい）"),
         (R::Other, "remove") => d("s.remove(x)", "要素（map ならキー）を消す"),
-        (R::MultiSet | R::Other, "remove_one") => d("s.remove_one(x: T)", "同じ値を 1 つだけ消す"),
-        (R::MultiSet | R::Other, "remove_all") => d("s.remove_all(x: T)", "同じ値をすべて消す"),
-        (R::MultiSet | R::Other, "count") => d("s.count(x: T) -> int", "同じ値の個数"),
+        (R::MultiSet | R::OrdMultiSet | R::Other, "remove_one") => {
+            d("s.remove_one(x: T)", "同じ値を 1 つだけ消す")
+        }
+        (R::MultiSet | R::OrdMultiSet | R::Other, "remove_all") => {
+            d("s.remove_all(x: T)", "同じ値をすべて消す")
+        }
+        (R::MultiSet | R::OrdMultiSet | R::Other, "count") => {
+            d("s.count(x: T) -> int", "同じ値の個数")
+        }
         (_, "ge") if ordered => d(
             "s.ge(x: T[, d: T]) -> T",
             "x 以上の最小の要素。無ければ `d`、`d` も無ければエラー",
@@ -680,11 +699,11 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         ),
         (_, "min") if ordered || r == R::Other => d("s.min() -> T", "最小の要素。空ならエラー"),
         (_, "max") if ordered || r == R::Other => d("s.max() -> T", "最大の要素。空ならエラー"),
-        (R::Set(CollTy::OrdSet) | R::Other, "kth") => d(
+        (R::Set(CollTy::OrdSet) | R::OrdMultiSet | R::Other, "kth") => d(
             "s.kth(i: int) -> T",
             "小さい方から i 番目（0 始まり）の要素。範囲外ならエラー",
         ),
-        (R::Set(CollTy::OrdSet) | R::Other, "rank") => d(
+        (R::Set(CollTy::OrdSet) | R::OrdMultiSet | R::Other, "rank") => d(
             "s.rank(x: T) -> int",
             "x 未満の要素の数（x が無くてもよい）",
         ),
@@ -823,7 +842,13 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
     }
     let coll = matches!(
         r,
-        Recv::Vec | Recv::Deque | Recv::Set(_) | Recv::MultiSet | Recv::Map(_) | Recv::Heap
+        Recv::Vec
+            | Recv::Deque
+            | Recv::Set(_)
+            | Recv::MultiSet
+            | Recv::OrdMultiSet
+            | Recv::Map(_)
+            | Recv::Heap
     );
     for b in METHOD_FORM {
         let ok = match t {
@@ -940,6 +965,7 @@ mod tests {
             C::OrdSet,
             C::HashSet,
             C::MultiSet,
+            C::OrdMultiSet,
             C::MinHeap,
             C::MaxHeap,
         ] {

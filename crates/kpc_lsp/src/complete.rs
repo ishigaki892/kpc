@@ -475,8 +475,26 @@ fn read_types() -> Vec<Item> {
 }
 
 const TYPE_NAMES: &[&str] = &[
-    "int", "i128", "float", "f80", "bool", "char", "str", "range", "mint", "dmint", "deque", "set",
-    "multiset", "ordset", "map", "hashmap", "hashset", "minheap", "maxheap",
+    "int",
+    "i128",
+    "float",
+    "f80",
+    "bool",
+    "char",
+    "str",
+    "range",
+    "mint",
+    "dmint",
+    "deque",
+    "set",
+    "multiset",
+    "ordset",
+    "ordmultiset",
+    "map",
+    "hashmap",
+    "hashset",
+    "minheap",
+    "maxheap",
 ];
 
 /// 型の位置：型名と、回復した AST の構造体・列挙型。

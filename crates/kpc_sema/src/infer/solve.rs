@@ -544,6 +544,7 @@ impl Infer<'_> {
                 | CollTy::Set
                 | CollTy::MultiSet
                 | CollTy::OrdSet
+                | CollTy::OrdMultiSet
                 | CollTy::HashSet,
                 ts,
             )) => {

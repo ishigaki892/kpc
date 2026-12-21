@@ -662,9 +662,11 @@ impl Builder<'_> {
         };
         let c = self.cty(ty);
         let v = match k {
-            CollTy::OrdSet | CollTy::MinHeap | CollTy::MaxHeap if !vs.is_empty() => {
+            CollTy::OrdSet | CollTy::OrdMultiSet | CollTy::MinHeap | CollTy::MaxHeap
+                if !vs.is_empty() =>
+            {
                 self.use_rt(RuntimeId::Coll);
-                let f = if *k == CollTy::OrdSet {
+                let f = if matches!(k, CollTy::OrdSet | CollTy::OrdMultiSet) {
                     "kp_ordset_of"
                 } else {
                     "kp_heap_of"

@@ -216,7 +216,7 @@
         },
         {
           "name": "support.type.primitive.kp",
-          "match": "\\b(?:int|i128|float|f80|bool|char|str|mint|dmint|range|deque|set|multiset|ordset|map|hashmap|hashset|minheap|maxheap)\\b"
+          "match": "\\b(?:int|i128|float|f80|bool|char|str|mint|dmint|range|deque|set|multiset|ordset|ordmultiset|map|hashmap|hashset|minheap|maxheap)\\b"
         }
       ]
     }

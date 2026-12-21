@@ -25,6 +25,9 @@ impl Builder<'_> {
                         format!("std::multiset<{e}, {}>", self.less_name(&ts[0]))
                     }
                     CollTy::OrdSet => format!("kp_ordset_{}", self.mangle(&ts[0])),
+                    CollTy::OrdMultiSet => {
+                        format!("kp_ordmset<{e}, {}>", self.less_name(&ts[0]))
+                    }
                     CollTy::Map => format!(
                         "std::map<{e}, {}, {}>",
                         self.cty(&ts[1]).cpp(),
@@ -218,6 +221,11 @@ impl Builder<'_> {
                     }
                     CollTy::MinHeap => {
                         self.greater_ty(key);
+                    }
+                    CollTy::OrdMultiSet => {
+                        self.pbds = true;
+                        self.use_rt(RuntimeId::Ordmset);
+                        self.less_ty(key);
                     }
                     CollTy::OrdSet => {
                         let l = self.less_ty(key);

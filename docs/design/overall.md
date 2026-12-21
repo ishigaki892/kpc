@@ -183,7 +183,7 @@ Dec 18, 2026 · @石垣
 
 - **modint の大小（S0007）**：ACL の modint には `operator<` が無いので、`a < b`・`sorted`・`set<mint>` のキーなど、modint の大小を使うものはエラー（`==` / `!=` とハッシュは使える）
 - **ハッシュにできない型（S0008）**：`hashset` / `hashmap` のキーにできるのは、整数・modint・char・bool・str・列挙型・構造体と、それらのタプル・配列だけ。浮動小数点・コレクション・range・クロージャなどはエラー（C++出力 4.3 の表にハッシュの作り方が無いため）。`fn hash` が無いことと同じコードで、メッセージを分ける
-- **比べられない型（S0007）**：`==` は数値・bool・char・str・列挙型・構造体と、それらのタプル・配列・`deque`・`set`・`multiset`・`map`・`hashset`・`hashmap`。大小は `hashset`・`hashmap`・`ordset`・ヒープ・modint を除いた同じもの。range・クロージャ・ACL の型はどちらも不可。`x in a`（配列・`deque`）も要素の `==` が要る
+- **比べられない型（S0007）**：`==` は数値・bool・char・str・列挙型・構造体と、それらのタプル・配列・`deque`・`set`・`multiset`・`map`・`hashset`・`hashmap`。大小は `hashset`・`hashmap`・`ordset`・`ordmultiset`・ヒープ・modint を除いた同じもの。range・クロージャ・ACL の型はどちらも不可。`x in a`（配列・`deque`）も要素の `==` が要る
 - **bool の match（S0006）**：値として使う `match` で、`bool` の `true` と `false` の両方を（ガード無しで）扱えば `_` は要らない。値なし（`print` だけの分岐など）の `match` は値の位置でも `_` を求めない
 - **`ref` に式を渡す（S0009）**：`f(1)`・`f(a + b)` のように代入できる場所でない式を `ref` 引数に渡すのも、`[bool]` の要素と同じ S0009（C++ の `T&` に右辺値を渡せないため）
 - **`fn main` と最上位の文（S0004）**：仕様書の「初期値付きのグローバル変数」を、左辺がすべて新しい変数の代入（`x = 5`、`a, b = 1, 2`）と読み、右辺は問わない。既にある変数への代入・複合代入・`read`・式の文・`testcases` はエラー。定数の定義は通す

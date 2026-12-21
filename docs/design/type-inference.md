@@ -266,7 +266,7 @@ Dec 19, 2026 · @石垣
 | `[a, b, ...]` | `Vec(α)`、各要素 `⊑ α` |
 | `[]` | `Vec(α)`、`α` は下限なし |
 | `[x; n]` | `Vec(α)`、`x ⊑ α`、`n ⊑ Int` |
-| `deque[...]`・`set[...]`・`multiset[...]`・`ordset[...]`・`hashset[...]`・`minheap[...]`・`maxheap[...]` | その型 `X(α)`、各要素 `⊑ α` |
+| `deque[...]`・`set[...]`・`multiset[...]`・`ordset[...]`・`ordmultiset[...]`・`hashset[...]`・`minheap[...]`・`maxheap[...]` | その型 `X(α)`、各要素 `⊑ α` |
 | `map[k: v, ...]`・`hashmap[k: v, ...]` | `Map(κ, ν)` / `HashMap(κ, ν)`、各 `k ⊑ κ`、各 `v ⊑ ν` |
 | `(a, b, ...)` | `Tuple(α, β, ...)`、`a ⊑ α`、`b ⊑ β` |
 | f 文字列 `f"{e} ..."` | 確定 `Str`。埋め込みの式 `e` には制約を付けない（出せる型かは全体 6.3 が検査する） |
@@ -750,12 +750,12 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 |  | `pop_front()` / `pop_back()` 【書】 | → `T` |
 | `Set(T)`・`OrdSet(T)`・`HashSet(T)` | `insert(x)` 【書】 | `x ⊑ T` → `Unit` |
 |  | `remove(x)` 【書】 | `x ≤ T` → `Unit` |
-| `Set(T)`・`MultiSet(T)`・`OrdSet(T)` | `ge` / `gt` / `le` / `lt(x[, d])` | `x ≤ T`、`d ≤ T` → `T` |
+| `Set(T)`・`MultiSet(T)`・`OrdSet(T)`・`OrdMultiSet(T)` | `ge` / `gt` / `le` / `lt(x[, d])` | `x ≤ T`、`d ≤ T` → `T` |
 |  | `min()` / `max()` | → `T` |
-| `MultiSet(T)` | `insert(x)` 【書】 | `x ⊑ T` → `Unit` |
+| `MultiSet(T)`・`OrdMultiSet(T)` | `insert(x)` 【書】 | `x ⊑ T` → `Unit` |
 |  | `remove_one(x)` / `remove_all(x)` 【書】 | `x ≤ T` → `Unit` |
 |  | `count(x)` | `x ≤ T` → `Int` |
-| `OrdSet(T)` | `kth(i)` / `rank(x)` | `i ⊑ Int` → `T`、`x ≤ T` → `Int` |
+| `OrdSet(T)`・`OrdMultiSet(T)` | `kth(i)` / `rank(x)` | `i ⊑ Int` → `T`、`x ≤ T` → `Int` |
 | `Map(K, V)`・`HashMap(K, V)` | `get(k, d)` | `k ≤ K`、`d ≤ V` → `V` |
 |  | `remove(k)` 【書】 | `k ≤ K` → `Unit` |
 | `Map(K, V)` | `ge` / `gt` / `le` / `lt(k[, d])` | `k ≤ K`、`d` は `Tuple(K, V)` の形の照会で、要素ごとに K と V への照会に分ける（リテラルの (1, INF) の INF も V を受け取れる） → `Tuple(K, V)` |

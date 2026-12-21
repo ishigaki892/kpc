@@ -402,7 +402,8 @@ impl Infer<'_> {
                         | CollTy::Deque
                         | CollTy::Set
                         | CollTy::MultiSet
-                        | CollTy::OrdSet,
+                        | CollTy::OrdSet
+                        | CollTy::OrdMultiSet,
                         ts,
                     ) => self.elem_out(ts[0], out, span),
                     _ => {
@@ -428,6 +429,7 @@ impl Infer<'_> {
                         | CollTy::Set
                         | CollTy::MultiSet
                         | CollTy::OrdSet
+                        | CollTy::OrdMultiSet
                         | CollTy::HashSet,
                         ts,
                     ) => self.elem_out(ts[0], out, span),
@@ -1308,7 +1310,7 @@ impl Infer<'_> {
             && !(b == Builtin::Find && rs == Shape::Str)
             && !(matches!(
                 rs,
-                Shape::Coll(CollTy::Set | CollTy::MultiSet | CollTy::OrdSet, _)
+                Shape::Coll(CollTy::Set | CollTy::MultiSet | CollTy::OrdSet | CollTy::OrdMultiSet, _)
             ) && matches!(b, Builtin::Max | Builtin::Min)
                 && !args.is_empty())
         {
@@ -1339,6 +1341,9 @@ impl Infer<'_> {
                         Shape::Coll(CollTy::Set | CollTy::HashSet | CollTy::OrdSet, _),
                         "push" | "add",
                     ) => "set に足すなら `insert`",
+                    (Shape::Coll(CollTy::MultiSet | CollTy::OrdMultiSet, _), "remove") => {
+                        "1 つだけ消すなら `remove_one`、同じ値をすべて消すなら `remove_all`"
+                    }
                     _ => "",
                 };
                 self.error(
@@ -1455,7 +1460,11 @@ impl Infer<'_> {
                     | (CollTy::Deque, "push_front" | "push_back")
                     | (CollTy::MinHeap | CollTy::MaxHeap, "push")
                     | (
-                        CollTy::Set | CollTy::OrdSet | CollTy::HashSet | CollTy::MultiSet,
+                        CollTy::Set
+                        | CollTy::OrdSet
+                        | CollTy::HashSet
+                        | CollTy::MultiSet
+                        | CollTy::OrdMultiSet,
                         "insert",
                     ) => {
                         if !self.method_arity(name, n, 1, 1, span) {
@@ -1549,7 +1558,7 @@ impl Infer<'_> {
                         Done(false)
                     }
                     (CollTy::Set | CollTy::OrdSet | CollTy::HashSet, "remove")
-                    | (CollTy::MultiSet, "remove_one" | "remove_all") => {
+                    | (CollTy::MultiSet | CollTy::OrdMultiSet, "remove_one" | "remove_all") => {
                         if !self.method_arity(name, n, 1, 1, span) {
                             return Bad;
                         }
@@ -1564,7 +1573,7 @@ impl Infer<'_> {
                         Done(true)
                     }
                     (
-                        CollTy::Set | CollTy::MultiSet | CollTy::OrdSet,
+                        CollTy::Set | CollTy::MultiSet | CollTy::OrdSet | CollTy::OrdMultiSet,
                         "ge" | "gt" | "le" | "lt",
                     ) => {
                         if !self.method_arity(name, n, 1, 2, span) {
@@ -1576,14 +1585,18 @@ impl Infer<'_> {
                         self.elem_out(t, out, span);
                         Done(false)
                     }
-                    (CollTy::Set | CollTy::MultiSet | CollTy::OrdSet, "min" | "max") => {
+                    (
+                        CollTy::Set | CollTy::MultiSet | CollTy::OrdSet | CollTy::OrdMultiSet,
+                        "min" | "max",
+                    ) => {
                         if !self.method_arity(name, n, 0, 0, span) {
                             return Bad;
                         }
                         self.elem_out(t, out, span);
                         Done(false)
                     }
-                    (CollTy::MultiSet | CollTy::Vec, "count") | (CollTy::OrdSet, "rank") => {
+                    (CollTy::MultiSet | CollTy::OrdMultiSet | CollTy::Vec, "count")
+                    | (CollTy::OrdSet | CollTy::OrdMultiSet, "rank") => {
                         if !self.method_arity(name, n, 1, 1, span) {
                             return Bad;
                         }
@@ -1597,7 +1610,7 @@ impl Infer<'_> {
                         self.set_out(out, Shape::Num(NumTy::Int), span);
                         Done(false)
                     }
-                    (CollTy::OrdSet, "kth") => {
+                    (CollTy::OrdSet | CollTy::OrdMultiSet, "kth") => {
                         if !self.method_arity(name, n, 1, 1, span) {
                             return Bad;
                         }

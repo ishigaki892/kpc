@@ -421,13 +421,14 @@ fn main() {
 | `set<T>` | `set[3, 1]` | `insert`、`remove`、`ge`、`gt`、`le`、`lt`、`min`、`max` | `set` |
 | `multiset<T>` | `multiset[1, 1]` | `insert`、`remove_one`（1 つだけ削除）、`remove_all`、`count` | `multiset` |
 | `ordset<T>` | `ordset[]` | `set` の操作に加えて `kth(i)`、`rank(x)` | `__gnu_pbds::tree` |
+| `ordmultiset<T>` | `ordmultiset[1, 1]` | `multiset` の操作に加えて `kth(i)`、`rank(x)` | (値, 通し番号) の組を入れた `__gnu_pbds::tree` |
 | `map<K, V>` | `map[1: "a", 2: "b"]` | `[]`（文脈判断）、`get`、`remove`、`in` | `map` |
 | `hashmap<K, V>` / `hashset<T>` | `hashmap[]` | 同上（順序なし） | `unordered_map`（実行時の乱数を混ぜたハッシュ関数を自動で付ける） |
 | `minheap<T>` / `maxheap<T>` | `minheap[(0, s)]` | `push`、`pop`、`top` | `priority_queue` |
 
 - 空のリテラル（`set[]`、`map[]` など）の要素の型は、その後の使われ方から推論する。決まらなければ `s: set<int> = set[]` のように型注釈を書く
-- `multiset` には `remove` を用意しない。C++ の `erase(x)` が同じ値をすべて消す罠を、名前で区別するため。探索の `ge`、`gt`、`le`、`lt`、`min`、`max` は `set` と同じく使える
-- `ordset` の `kth(i)` は小さい方から i 番目（0 始まり）の要素を返し、`i` が範囲外ならエラー。`rank(x)` は x 未満の要素の数を返す（x が無くてもよい）
+- `multiset` と `ordmultiset` には `remove` を用意しない。C++ の `erase(x)` が同じ値をすべて消す罠を、名前で区別するため。探索の `ge`、`gt`、`le`、`lt`、`min`、`max` は `set` と同じく使える
+- `ordset` の `kth(i)` は小さい方から i 番目（0 始まり）の要素を返し、`i` が範囲外ならエラー。`rank(x)` は x 未満の要素の数を返す（x が無くてもよい）。`ordmultiset` でも同じ値を別々に数える（`ordmultiset[1, 1, 3].kth(1)` は 1、`rank(3)` は 2）
 - ソートはキー指定（`a.sort_by_key(|p| (p.1, -p.0))`）を基本にする。比較関数に `<=` を書いて壊れる事故を防ぐため
 - 空のコレクションで `pop`、`top`、`min`、`max` を呼ぶとエラー
 - `len(a)` は `int` を返す（符号なしにならない）
@@ -444,7 +445,7 @@ fn main() {
 | `s.lt(x)` | x 未満の最大の要素 | `lower_bound` の 1 つ前 |
 | `s.ge(x, d)` など | 見つからなければ `d` | 同上 |
 
-- `set`、`multiset`、`ordset` で使える。`map` ではキーで探し、`(キー, 値)` のタプルを返す
+- `set`、`multiset`、`ordset`、`ordmultiset` で使える。`map` ではキーで探し、`(キー, 値)` のタプルを返す
 - 既定値を渡さずに見つからなければエラー。例：`s.ge(x, INF)`、`s.lt(x, -INF)`
 - ソート済みの配列には `lower_bound(a, x)` / `upper_bound(a, x)` を使う。こちらは 0 以上 `len(a)` 以下の**添字**を返す
 

@@ -1,0 +1,71 @@
+// 同じ値を持てる順序統計木
+s = ordmultiset[5, 1, 3, 3, 3]
+s.insert(1)
+print([x for x in s], len(s), sum(s))
+print(s.count(3), s.count(1), s.count(4), 3 in s, 4 in s)
+print(s.rank(3), s.rank(4), s.rank(0), s.rank(9))
+print([s.kth(i) for i in 0..len(s)])
+print(s.min(), s.max(), min(s), max(s))
+print(s.ge(2), s.ge(3), s.gt(3), s.gt(5, -1), s.ge(6, INF))
+print(s.le(4), s.le(3), s.lt(3), s.lt(1, -1), s.le(0, -INF))
+s.remove_one(3)
+s.remove_one(100)
+print(s.count(3), len(s))
+s.remove_all(3)
+s.remove_all(100)
+print(s.count(3), len(s))
+for x in s {
+    print(x, end = " ")
+}
+print()
+e: ordmultiset<str> = ordmultiset[]
+print(len(e), e.count("a"), e.rank("a"), e.ge("a", "none"))
+e.insert("b")
+e.insert("ab")
+e.insert("b")
+print([x for x in e], e.kth(1), e.rank("b"), "ab" in e)
+struct P { x: int, y: float }
+p = ordmultiset[P { x: 2, y: 0.5 }, P { x: 1, y: 3 }, P { x: 2, y: 0.5 }]
+print(p.count(P { x: 2, y: 0.5 }), p.kth(0).x, p.rank(P { x: 2, y: 0 }))
+t = s
+t.insert(7)
+print(len(s), len(t))
+g = [ordmultiset[(0, 'z')]; 2]
+g[1].insert((0, 'a'))
+g[1].insert((0, 'a'))
+print(len(g[0]), len(g[1]), g[1].kth(2), g[1].count((0, 'a')))
+b = ordmultiset[true, false, true]
+print(b.rank(true), b.count(true))
+// 素朴な配列との突き合わせ
+a: [int] = []
+m: ordmultiset<int> = ordmultiset[]
+z = 12345
+ok = true
+for _ in 0..2000 {
+    z = (z * 1103515245 + 12345) % 2147483648
+    v = z / 65536 % 20
+    if z / 7 % 3 == 0 {
+        m.remove_one(v)
+        if v in a {
+            a.remove_at(lower_bound(a, v))
+        }
+    } else {
+        m.insert(v)
+        a.insert(lower_bound(a, v), v)
+    }
+    ok = ok && len(m) == len(a) && m.count(v) == a.count(v) && m.rank(v) == lower_bound(a, v)
+    if len(a) > 0 {
+        k = z % len(a)
+        ok = ok && m.kth(k) == a[k]
+    }
+}
+print(yesno(ok))
+// 構造体やコレクションを含むキー。デバッグ用でも遅くならない（pb_ds の検査を外している）
+o = ordset[P { x: 3, y: 0 }]
+o2 = ordset[([2, 1], 'a'), ([1, 9], 'b')]
+print(o.kth(0).x, o2.kth(0).0)
+big = ordset[]
+for i in 0..20000 {
+    big.insert(i * 7919 % 100003)
+}
+print(len(big), big.rank(0))

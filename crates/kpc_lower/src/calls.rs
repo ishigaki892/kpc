@@ -95,7 +95,8 @@ impl Builder<'_> {
                     && let Ty::Coll(
                         kpc_sema::ty::CollTy::Set
                         | kpc_sema::ty::CollTy::MultiSet
-                        | kpc_sema::ty::CollTy::OrdSet,
+                        | kpc_sema::ty::CollTy::OrdSet
+                        | kpc_sema::ty::CollTy::OrdMultiSet,
                         _,
                     ) = &atys[0]
                 {
@@ -737,9 +738,10 @@ impl Builder<'_> {
                 unit_stmt(pre, mcall(r, name, vs))
             }
             (Ty::Coll(K::MinHeap | K::MaxHeap, _), "push") => unit_stmt(pre, mcall(r, "push", vs)),
-            (Ty::Coll(K::Set | K::MultiSet | K::OrdSet | K::HashSet, _), "insert") => {
-                unit_stmt(pre, mcall(r, "insert", vs))
-            }
+            (
+                Ty::Coll(K::Set | K::MultiSet | K::OrdSet | K::OrdMultiSet | K::HashSet, _),
+                "insert",
+            ) => unit_stmt(pre, mcall(r, "insert", vs)),
             (Ty::Vec(el), "insert" | "remove_at" | "extend" | "count") => {
                 self.use_rt(RuntimeId::Builtin);
                 let mut targs = vec![self.elem_storage(el)];
@@ -847,7 +849,10 @@ impl Builder<'_> {
                 vs.insert(0, r);
                 unit_stmt(pre, helper("kp_ms_remove_one", vec![c], vs, None))
             }
-            (Ty::Coll(K::Set | K::MultiSet | K::OrdSet, _), "ge" | "gt" | "le" | "lt") => {
+            (
+                Ty::Coll(K::Set | K::MultiSet | K::OrdSet | K::OrdMultiSet, _),
+                "ge" | "gt" | "le" | "lt",
+            ) => {
                 self.use_rt(RuntimeId::Coll);
                 let or = vs.len() == 2;
                 vs.insert(0, r);
@@ -869,7 +874,7 @@ impl Builder<'_> {
                 };
                 value(pre, helper(&f, vec![c], vs, if or { None } else { pos }))
             }
-            (Ty::Coll(K::Set | K::MultiSet | K::OrdSet, _), "min" | "max") => {
+            (Ty::Coll(K::Set | K::MultiSet | K::OrdSet | K::OrdMultiSet, _), "min" | "max") => {
                 self.use_rt(RuntimeId::Coll);
                 value(
                     pre,
@@ -880,11 +885,15 @@ impl Builder<'_> {
                 pre,
                 CExpr::Cast(CType::I64, Box::new(mcall(r, "count", vs))),
             ),
+            (Ty::Coll(K::OrdMultiSet, _), "remove_one" | "remove_all") => {
+                unit_stmt(pre, mcall(r, name, vs))
+            }
+            (Ty::Coll(K::OrdMultiSet, _), "count" | "rank") => value(pre, mcall(r, name, vs)),
             (Ty::Coll(K::OrdSet, _), "rank") => value(
                 pre,
                 CExpr::Cast(CType::I64, Box::new(mcall(r, "order_of_key", vs))),
             ),
-            (Ty::Coll(K::OrdSet, _), "kth") => {
+            (Ty::Coll(K::OrdSet | K::OrdMultiSet, _), "kth") => {
                 self.use_rt(RuntimeId::Coll);
                 vs.insert(0, r);
                 value(pre, helper("kp_oset_kth", vec![c], vs, pos))
@@ -1034,13 +1043,15 @@ impl Builder<'_> {
                 self.contains_eq(st, &e, x, s)
             }
             Ty::Vec(_) | Ty::Coll(K::Deque, _) => CExpr::call("std::ranges::contains", vec![s, x]),
-            Ty::Str | Ty::Coll(K::Set | K::MultiSet | K::Map | K::HashSet | K::HashMap, _) => {
-                CExpr::MethodCall {
-                    recv: Box::new(s),
-                    name: "contains".into(),
-                    args: vec![x],
-                }
-            }
+            Ty::Str
+            | Ty::Coll(
+                K::Set | K::MultiSet | K::OrdMultiSet | K::Map | K::HashSet | K::HashMap,
+                _,
+            ) => CExpr::MethodCall {
+                recv: Box::new(s),
+                name: "contains".into(),
+                args: vec![x],
+            },
             Ty::Coll(K::OrdSet, _) => {
                 self.use_rt(RuntimeId::Coll);
                 CExpr::Call {

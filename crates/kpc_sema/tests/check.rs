@@ -425,6 +425,16 @@ fn enumeration_loops() {
 }
 
 #[test]
+fn ordmultiset() {
+    err("s = ordmultiset[1]\ns.remove(1)", &["T0009@2:3"]);
+    err("s = ordmultiset[1]\nprint(s == s)", &["S0007@2:7"]);
+    err(
+        "mod 7\ns: ordmultiset<mint> = ordmultiset[]\nprint(len(s))",
+        &["S0007@2:1"],
+    );
+}
+
+#[test]
 fn s1001_unused_value() {
     err("a = [2, 1]\nsorted(a)\nprint(a)", &["S1001@2:1"]);
     err("yesno(true)", &["S1001@1:1"]);

@@ -94,6 +94,7 @@ pub(super) fn coll_kw(k: Keyword) -> Option<CollKw> {
         Keyword::Set => CollKw::Set,
         Keyword::Multiset => CollKw::Multiset,
         Keyword::Ordset => CollKw::Ordset,
+        Keyword::Ordmultiset => CollKw::Ordmultiset,
         Keyword::Map => CollKw::Map,
         Keyword::Hashmap => CollKw::Hashmap,
         Keyword::Hashset => CollKw::Hashset,

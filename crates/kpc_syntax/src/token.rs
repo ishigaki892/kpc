@@ -109,6 +109,7 @@ keywords! {
     Set = "set",
     Multiset = "multiset",
     Ordset = "ordset",
+    Ordmultiset = "ordmultiset",
     Map = "map",
     Hashmap = "hashmap",
     Hashset = "hashset",

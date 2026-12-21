@@ -210,6 +210,7 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | `deque<T>` | `std::deque<T>` | 空 |  |
 | `set<T>` / `multiset<T>` | `std::set<T, C>` / `std::multiset<T, C>` | 空 | `C` は 4.3 の比較 |
 | `ordset<T>` | `__gnu_pbds::tree<T, __gnu_pbds::null_type, C, __gnu_pbds::rb_tree_tag, __gnu_pbds::tree_order_statistics_node_update>` | 空 | 長いので型の別名 `kp_ordset_<型>` を出す |
+| `ordmultiset<T>` | `kp_ordmset<T, C>`（ランタイム断片 `ordmset`。`tree<std::pair<T, i64>, …>` を包む） | 空 | 組の 2 つ目は入れた順の通し番号で、同じ値を別の要素にする（比較に `less_equal` は使わない）。`set` と同じ口（`lower_bound`・`begin` など）を持つので、探索・`for`・`min` の下げは `set` と共通 |
 | `map<K, V>` | `std::map<K, V, C>` | 空 |  |
 | `hashset<T>` / `hashmap<K, V>` | `std::unordered_set<T, H>` / `std::unordered_map<K, V, H>`。キーが構造体を含むなら等価比較を足して `std::unordered_set<T, H, E>` / `std::unordered_map<K, V, H, E>` | 空 | `H` は 4.3 のハッシュ、`E` は 4.3 の `kp_eq_<型>`。構造体を含まないキーは `E` を省き、既定の `std::equal_to<T>`（`==`）で比べる |
 | `minheap<T>` / `maxheap<T>` | `std::priority_queue<T, std::vector<T>, G>` | 空 | `G` は `minheap` なら「大きい方が先」の比較（`std::greater<T>` か生成したもの）、`maxheap` なら 4.3 の比較 |
@@ -688,6 +689,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `range` | `kp_range`、`kp_range_excl`・`kp_range_incl`・`kp_range_rev`・`kp_range_step`・`kp_range_contains`・`kp_range_len`・`kp_range_sum`・`kp_range_at` | `core`（デバッグ用は `fail`） |
 | `idx` | `kp_idx`（デバッグ用だけ）、`kp_slice_vec<T>`・`kp_slice_vec_incl<T>`・`kp_slice_vec_range<T>`・`kp_slice_str` とそれぞれの `_c` 版 | `range`（デバッグ用は `fail`） |
 | `coll` | `kp_vec_pop<T>`・`kp_deq_pop_front<T>` など、`kp_heap_pop<H>`・`kp_heap_of<H>`、`kp_ordset_of<O>`、`kp_set_ge<S>` などの探索と `map` 用の `kp_map_ge<M>` など、`kp_set_min<S>`、`kp_ms_remove_one<S>`、`kp_oset_contains<O>`・`kp_oset_kth<O>`、`kp_map_cref<M>`・`kp_map_get_or<M>`・`kp_map_of<M>`、`kp_contains_eq<C, E>`、`kp_chmin<T>`・`kp_chmax<T>`・`kp_chmin_by<T, C>`・`kp_chmin_map<M>`、`kp_key_less<T, F, L>`。空の検査をするものはデバッグ用の `_c` 版を持つ | `core`（デバッグ用は `fail`） |
+| `ordmset` | `kp_ordmset<T, C>`（`insert`・`remove_one`・`remove_all`・`count`・`rank`・`contains`・`find_by_order`・`lower_bound`・`upper_bound` と反復子）、`kp_ordmset_less<T, C>` | `core`。pb_ds の include も出す |
 | `builtin` | `kp_sum_coll<C>`、`kp_max_vec<C>`・`kp_max_by<C, L>`、`kp_sorted<C, L>`（`C` は `std::vector<T>` か `std::string`、`L` は比較）、`kp_reversed<C>`、`kp_vec_count<T, E>`・`kp_vec_insert<T>`・`kp_vec_remove_at<T>`・`kp_vec_extend<T>`・`kp_vec_concat<T>`、`kp_max_by_key<T, K, F, L>`・`kp_min_by_key<T, K, F, L>`・`kp_find<T, F>`・`kp_find_or<T, F>`・`kp_fold<T, J, F>`（`F` はクロージャの構造体、`K` はキー、`J` は畳み込みの値の型）、`kp_prefix<T>`、`kp_compress<T, L>`、`kp_rle<T, E>`・`kp_rle_vec_bool`、`kp_all_vec_bool`・`kp_any_vec_bool`、`kp_lower_bound<T, L>`、`kp_yesno`、`kp_utf8_chars`、`kp_next_permutation<T, L>`、`kp_mex`、`kp_transpose<R>`・`kp_rotate_cw<R>`・`kp_rotate_ccw<R>`（`R` は行の型。行の長さをデバッグ用で検査）、`kp_prefix2d<T>` | `coll`（デバッグ用は `ovf`・`fail`。`kp_sum_coll` の整数の溢れの検査） |
 | `text` | `kp_str_count`・`kp_str_replace`・`kp_str_split`・`kp_str_join`・`kp_str_upper`・`kp_str_lower`、`kp_char_is_digit` など。探す文字列が空かをデバッグ用の `_c` 版で検査する。`char` の引数は呼び出し側で `std::string((std::size_t)1, c)` にする。`starts_with`・`ends_with` は `std::string` のメソッドをそのまま使う | `core`（デバッグ用は `fail`） |
 | `rng` | `kp_rng`（`std::mt19937_64`。シードは 2 段目の `kp_seed`、`@seed` が無ければ実行時刻）、`kp_rand`、`kp_shuffle<T>`、`kp_rand_choice<T>`、デバッグ用の `kp_rand_c`（`lo > hi` を検査）・`kp_rand_choice_c<T>`（空の配列を検査） | `core`（デバッグ用は `fail`） |
@@ -750,6 +752,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `remove_one`・`count` | `kp_ms_remove_one<S>(s, x)`（`find` して 1 つだけ `erase`）・`(i64)s.count(x)` |
 | `ge`・`gt`・`le`・`lt` | `set` 系は `kp_set_ge<S>(s, x)`、既定値付きは `kp_set_ge_or<S>(s, x, d)`（`x`・`d`・戻り値はどれも要素の型）。`map` は別の関数 `kp_map_ge<M>(m, k)`・`kp_map_ge_or<M>(m, k, d)` で、`k` はキーの型、`d` と戻り値は `std::pair<K, V>`（`*it` の `std::pair<const K, V>` から作り直す）。`gt`・`le`・`lt` も同じ組で作る |
 | `kth`・`rank`（`ordset`） | `kp_oset_kth<S>(s, i)`（`*s.find_by_order(i)`、範囲の検査付き）・`(i64)s.order_of_key(x)` |
+| `kth`・`rank`・`count`・`remove_one`・`remove_all`（`ordmultiset`） | `kth` は `ordset` と同じ `kp_oset_kth<S>(s, i)`、ほかは `s.rank(x)` のようにメソッドを呼ぶ |
 | `top`・`min()`・`max()` | `kp_heap_top<H>(h)`・`kp_set_min<S>(s)` など（空の検査付き） |
 | `m.get(k, d)`・`m.remove(k)` | `kp_map_get_or<M>(m, k, d)`・`m.erase(k)` |
 | `r.rev()`・`r.step(k)`（範囲） | `kp_range_rev(r)`・`kp_range_step(r, k)` |
@@ -809,7 +812,7 @@ ACL が `int` や `std::vector<int>` を返すところは、必ず `i64` の表
 
 | 段 | 中身 | ここに置く理由 |
 | --- | --- | --- |
-| 1 | `#include <bits/stdc++.h>`。ACL を使えば `#include <atcoder/all>`、`ordset` を使えば `<ext/pb_ds/assoc_container.hpp>` と `<ext/pb_ds/tree_policy.hpp>` | 以降のすべてが標準ライブラリと ACL を使う。`using namespace std;` は書かない（`count`・`next` などとの衝突を避けるため。利用者の名前には `u_` が付くが、ランタイムの名前も守る） |
+| 1 | `#include <bits/stdc++.h>`。ACL を使えば `#include <atcoder/all>`、`ordset`・`ordmultiset` を使えば `<ext/pb_ds/assoc_container.hpp>` と `<ext/pb_ds/tree_policy.hpp>`。デバッグ用では、この 2 つの間だけ `_GLIBCXX_DEBUG` と `_GLIBCXX_DEBUG_ASSERT` などを `#pragma push_macro` で外す（pb_ds の検査は、キーを `<<` で書けないとコンパイルできず、操作のたびに木全体を何重にも調べて 2,000 件でも終わらない） | 以降のすべてが標準ライブラリと ACL を使う。`using namespace std;` は書かない（`count`・`next` などとの衝突を避けるため。利用者の名前には `u_` が付くが、ランタイムの名前も守る） |
 | 2 | ランタイムの `core` の型の別名（`using i64 = long long;` など）と、ファイル先頭の設定の定数（`constexpr int kp_prec = 15;`、`kp_yes_str`・`kp_no_str`、`kp_seed` と `@seed` があるかの印） | 3 以降のすべてで使う |
 | 3 | 固定のランタイム断片を依存の順に（8.1） | 利用者の型に依存しない。`kp_hash_int` などの関数オブジェクトもここで完成する |
 | 4 | 構造体と列挙型の前方宣言（`struct u_P;`、`enum class u_Dir : int;`）と、クロージャの構造体の前方宣言（`struct kp_clos_1;`） | 5 の比較の関数オブジェクトの宣言で名前を使う。クロージャの名前は、要素の型がクロージャのセグ木（`segtree(A, op = \|a, b\| a, e = \|x\| x)` など）で、7 の切り出した関数と型の別名が使う |

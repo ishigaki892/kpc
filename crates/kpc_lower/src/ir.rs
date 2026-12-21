@@ -371,6 +371,7 @@ pub enum RuntimeId {
     Range,
     Idx,
     Coll,
+    Ordmset,
     Builtin,
     Text,
     Rng,
@@ -390,7 +391,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 28] = [
+    pub const ALL: [RuntimeId; 29] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -403,6 +404,7 @@ impl RuntimeId {
         RuntimeId::Range,
         RuntimeId::Idx,
         RuntimeId::Coll,
+        RuntimeId::Ordmset,
         RuntimeId::Builtin,
         RuntimeId::Text,
         RuntimeId::Rng,
@@ -426,6 +428,7 @@ impl RuntimeId {
         use RuntimeId::*;
         match self {
             Core => (&[], &[]),
+            Ordmset => (&[Core], &[]),
             Fail => (&[Core], &[]),
             Inf => (&[Core], &[]),
             Div => (&[Core], &[Fail]),
@@ -505,7 +508,7 @@ pub struct CppProgram {
     pub globals: Vec<CGlobal>,
     /// 型ごとに生成した補助関数（要求された順）。
     pub helpers: Vec<GenHelper>,
-    /// pb_ds（`ordset`）の include が要るか。
+    /// pb_ds（`ordset`・`ordmultiset`）の include が要るか。
     pub pbds: bool,
     /// gen のプログラムか（`main(argc, argv)` で kpc stress のシードを受け取る）。
     pub is_gen: bool,

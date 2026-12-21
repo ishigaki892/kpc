@@ -46,8 +46,31 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         w.line("#include <atcoder/all>".into());
     }
     if prog.pbds {
+        // pb_ds のデバッグ用の検査は、キーを `<<` で書けないとコンパイルできず、操作のたびに
+        // 木とリストの全体を何重にもなめて終わらなくなるので、include の間だけ外す。
+        const OFF: [&str; 3] = [
+            "_GLIBCXX_DEBUG_ASSERT",
+            "_GLIBCXX_DEBUG_PEDASSERT",
+            "_GLIBCXX_DEBUG_ONLY",
+        ];
+        let debug = prog.mode == Mode::Debug;
+        if debug {
+            w.line("#pragma push_macro(\"_GLIBCXX_DEBUG\")".into());
+            w.line("#undef _GLIBCXX_DEBUG".into());
+            for m in OFF {
+                w.line(format!("#pragma push_macro(\"{m}\")"));
+                w.line(format!("#undef {m}"));
+                w.line(format!("#define {m}(x)"));
+            }
+        }
         w.line("#include <ext/pb_ds/assoc_container.hpp>".into());
         w.line("#include <ext/pb_ds/tree_policy.hpp>".into());
+        if debug {
+            for m in OFF {
+                w.line(format!("#pragma pop_macro(\"{m}\")"));
+            }
+            w.line("#pragma pop_macro(\"_GLIBCXX_DEBUG\")".into());
+        }
     }
     w.blank();
     // 2 段目

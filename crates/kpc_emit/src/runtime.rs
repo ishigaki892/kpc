@@ -42,6 +42,7 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/coll.both.cpp"),
             include_str!("../runtime/coll.debug.cpp"),
         ),
+        RuntimeId::Ordmset => (include_str!("../runtime/ordmset.both.cpp"), ""),
         RuntimeId::Builtin => (
             include_str!("../runtime/builtin.both.cpp"),
             include_str!("../runtime/builtin.debug.cpp"),
