@@ -171,7 +171,7 @@ fn missing_acl_is_an_environment_error() {
         &mut |_| {},
     );
     assert!(
-        matches!(&r, Err(RunFailure::NoAcl(m)) if m.contains("kpc.aclDir") && m.contains("KPC_ACL_DIR")),
+        matches!(&r, Err(RunFailure::Env(m)) if m.contains("kpc.aclDir") && m.contains("KPC_ACL_DIR")),
         "{r:?}"
     );
     // ACL を使わないプログラムでは確かめない
@@ -186,4 +186,38 @@ fn missing_acl_is_an_environment_error() {
     assert!(r.is_ok(), "{r:?}");
     let _ = std::fs::remove_dir_all(&work);
     let _ = std::fs::remove_dir_all(&empty);
+}
+
+/// 古い g++（`-std=gnu++23` を知らない）は変換器のバグではなく環境のエラーにする。
+#[cfg(unix)]
+#[test]
+fn old_gxx_is_an_environment_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let work = dir("oldgxx");
+    std::fs::create_dir_all(&work).unwrap();
+    let fake = work.join("g++-old");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'g++ (GCC) 9.4.0'; exit 0; fi\necho \"g++: error: unrecognized command line option '-std=gnu++23'; did you mean '-std=gnu++2a'?\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let old = Tools {
+        gxx: Some(fake.to_string_lossy().into_owned()),
+        acl_dir: None,
+        sanitize: false,
+    };
+    let r = LspDriver.run_samples(
+        PROGRAM.as_bytes(),
+        None,
+        &old,
+        &work,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert!(
+        matches!(&r, Err(RunFailure::Env(m)) if m.contains("-std=gnu++23") && m.contains("KPC_GXX")),
+        "{r:?}"
+    );
+    let _ = std::fs::remove_dir_all(&work);
 }

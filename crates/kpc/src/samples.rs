@@ -87,7 +87,7 @@ pub fn build_debug(
             warnings: outcome.diagnostics,
         }),
         Err(CompileError::Cancelled) => Err(BuildError::Cancelled),
-        Err(CompileError::NoAcl(m)) => Err(BuildError::Env(m)),
+        Err(CompileError::Env(m)) => Err(BuildError::Env(m)),
         Err(CompileError::Failed(msg)) => {
             // 内部エラー：#line を外した C++ も残す（全体 8 章）。
             let plain = dir.join(format!("{tag}.noline.cpp"));
@@ -267,7 +267,7 @@ fn compile_for_run(
         BuildError::Diagnostics(d) => RunFailure::Convert(d),
         BuildError::Io(m) => RunFailure::Io(m),
         BuildError::Internal(m) => RunFailure::Internal(m),
-        BuildError::Env(m) => RunFailure::NoAcl(m),
+        BuildError::Env(m) => RunFailure::Env(m),
         // 言語サーバーの受け止め（再現用の本文を残す）に任せる
         BuildError::Panic { msg, .. } => std::panic::resume_unwind(Box::new(msg)),
         BuildError::Cancelled => RunFailure::Cancelled,

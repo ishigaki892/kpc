@@ -158,8 +158,7 @@ impl Gxx {
     pub fn compile(&self, cpp: &Path, exe: &Path, mode: Mode) -> Result<(), String> {
         self.compile_cancellable(cpp, exe, mode, &AtomicBool::new(false))
             .map_err(|e| match e {
-                CompileError::Failed(m) => m,
-                CompileError::NoAcl(m) => m,
+                CompileError::Failed(m) | CompileError::Env(m) => m,
                 CompileError::Cancelled => unreachable!(),
             })
     }
@@ -174,7 +173,7 @@ impl Gxx {
     ) -> Result<(), CompileError> {
         // ACL を含む C++ だけ、先に ACL があるかを確かめる（無いのは環境の問題で、変換器のバグではない）
         if std::fs::read_to_string(cpp).is_ok_and(|t| uses_acl(&t)) {
-            self.check_acl().map_err(CompileError::NoAcl)?;
+            self.check_acl().map_err(CompileError::Env)?;
         }
         let mut child = Command::new(&self.cmd)
             .args(self.flags(mode))
@@ -184,7 +183,12 @@ impl Gxx {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| CompileError::Failed(format!("{} を起動できない: {e}", self.cmd)))?;
+            .map_err(|e| {
+                CompileError::Env(format!(
+                    "g++（{}）を起動できません: {e}。設定 kpc.gxx か環境変数 KPC_GXX に g++（GCC）のコマンドを指定してください",
+                    self.cmd
+                ))
+            })?;
         let mut err = child.stderr.take().unwrap();
         let reader = std::thread::spawn(move || {
             let mut b = Vec::new();
@@ -213,11 +217,24 @@ impl Gxx {
         if status.success() {
             Ok(())
         } else {
-            Err(CompileError::Failed(
-                String::from_utf8_lossy(&stderr).into_owned(),
-            ))
+            let msg = String::from_utf8_lossy(&stderr).into_owned();
+            Err(if rejects_std(&msg) {
+                CompileError::Env(format!(
+                    "g++（{}）が古く、-std=gnu++23 を受け付けません。設定 kpc.gxx か環境変数 KPC_GXX に新しい g++（GCC 15 など）のコマンドを指定してください",
+                    self.cmd
+                ))
+            } else {
+                CompileError::Failed(msg)
+            })
         }
     }
+}
+
+/// g++ が `-std=gnu++23` を知らないと言っているか（GCC 10 以前の
+/// `g++: error: unrecognized command line option '-std=gnu++23'`）。
+fn rejects_std(msg: &str) -> bool {
+    msg.lines()
+        .any(|l| l.contains("unrecognized command") && l.contains(BASE_FLAGS[0]))
 }
 
 /// コンパイルの失敗。
@@ -225,8 +242,9 @@ impl Gxx {
 pub enum CompileError {
     /// g++ のメッセージ全文。
     Failed(String),
-    /// C++ が ACL を含むのに `atcoder/all` が見つからない（環境の問題。設定の仕方を含む文）。
-    NoAcl(String),
+    /// 環境のエラー：C++ が ACL を含むのに `atcoder/all` が見つからない、g++ が
+    /// `-std=gnu++23` を受け付けない、g++ を起動できない（設定の仕方を含む文）。
+    Env(String),
     Cancelled,
 }
 
