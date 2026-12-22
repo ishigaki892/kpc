@@ -16,6 +16,20 @@ inline i128 kp_abs_i128_c(i128 x, kp_span sp) {
     }
     return kp_abs_i128(x);
 }
+inline i64 kp_abs_diff_i64_c(i64 a, i64 b, kp_span sp) {
+    i64 r = 0;
+    if (__builtin_sub_overflow(a < b ? b : a, a < b ? a : b, &r)) {
+        kp_fail(sp, "X0003", "int のオーバーフローです (abs_diff(" + std::to_string(a) + ", " + std::to_string(b) + "))");
+    }
+    return r;
+}
+inline i128 kp_abs_diff_i128_c(i128 a, i128 b, kp_span sp) {
+    i128 r = 0;
+    if (__builtin_sub_overflow(a < b ? b : a, a < b ? a : b, &r)) {
+        kp_fail(sp, "X0003", "i128 のオーバーフローです (abs_diff)");
+    }
+    return r;
+}
 inline i128 kp_isqrt_i128_c(i128 n, kp_span sp) {
     if (n < 0) {
         kp_fail(sp, "X0019", "isqrt の引数が負です");

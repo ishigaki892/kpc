@@ -53,7 +53,9 @@ fn builtin_cost(b: Builtin) -> &'static str {
             "O(1)"
         }
         B::Chmin | B::Chmax | B::IsInf | B::Yesno | B::Floor | B::Ceil | B::Round => "O(1)",
-        B::Abs | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => "O(1)",
+        B::Abs | B::AbsDiff | B::Sqrt | B::Pow | B::Sin | B::Cos | B::Atan2 | B::Log | B::Exp => {
+            "O(1)"
+        }
         B::Tan | B::Asin | B::Acos | B::Atan | B::Hypot | B::Log2 | B::Log10 => "O(1)",
         B::BitLength | B::Ctz | B::Icbrt => "O(1)",
         B::Digits | B::FromDigits => "O(桁数)",
@@ -246,6 +248,10 @@ fn builtin_text(b: Builtin) -> Doc {
         B::Abs => d(
             "abs(x: int | i128 | float | f80) -> 同じ型",
             "絶対値。`abs(INT_MIN)` のように結果が収まらなければエラー",
+        ),
+        B::AbsDiff => d(
+            "abs_diff(x: J, y: J) -> J",
+            "x と y の差の絶対値（`int`・`i128`・`float`・`f80`）。型が違えば暗黙の型変換でそろえる。結果が収まらなければエラー",
         ),
         B::Sqrt => d(
             "sqrt(x: float | f80) -> 同じ型",
@@ -598,7 +604,7 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::Vec, "push" | "pop")
         | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
         (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
-        (R::Num, "max" | "min") => "O(1)",
+        (R::Num, "max" | "min" | "abs_diff") => "O(1)",
         (R::Num, "bit") => "O(1)",
         (R::Vec, "insert" | "remove_at" | "count" | "index") => "O(n)",
         (R::Vec, "extend") => "O(足す要素の数)（償却）",
@@ -673,6 +679,10 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Num, "min") => d(
             "x.min(y: J) -> J",
             "x と y の小さい方（`min(x, y)` と同じ）。型が違えば暗黙の型変換でそろえる",
+        ),
+        (R::Num, "abs_diff") => d(
+            "x.abs_diff(y: J) -> J",
+            "x と y の差の絶対値（`abs_diff(x, y)` と同じ）。型が違えば暗黙の型変換でそろえる。結果が収まらなければエラー",
         ),
         (R::Num | R::Other, "bit") => d(
             "x.bit(i: int) -> bool",
@@ -933,6 +943,7 @@ const METHOD_FORM: &[Builtin] = &[
     Builtin::Len,
     Builtin::Max,
     Builtin::Min,
+    Builtin::AbsDiff,
     Builtin::Sum,
     Builtin::Sorted,
     Builtin::Reversed,
@@ -983,7 +994,7 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
                 b,
                 Builtin::Len | Builtin::Sorted | Builtin::Reversed | Builtin::Rle
             ),
-            Ty::Vec(_) => true,
+            Ty::Vec(_) => *b != Builtin::AbsDiff,
             _ if matches!(
                 b,
                 Builtin::MaxByKey
@@ -992,12 +1003,13 @@ pub fn methods_for(t: &Ty) -> Vec<(&'static str, Doc)> {
                     | Builtin::Fold
                     | Builtin::ArgMax
                     | Builtin::ArgMin
-            ) =>
+                    | Builtin::AbsDiff
+            ) && r != Recv::Num =>
             {
                 false
             }
             Ty::Int | Ty::I128 | Ty::Float | Ty::F80 => {
-                matches!(b, Builtin::Max | Builtin::Min)
+                matches!(b, Builtin::Max | Builtin::Min | Builtin::AbsDiff)
             }
             Ty::Range => matches!(b, Builtin::Len | Builtin::Sum),
             _ => coll,

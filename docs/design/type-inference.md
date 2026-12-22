@@ -678,7 +678,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 - 位置・長さ・個数・添字・頂点の番号を表す引数（`rand(lo, hi)`、`kth(i)`、`dsu(n)` の `n`、`merge(a, b)`、`segtree` の `set(p, x)` の `p`、`bfs(g, s)` の `s` など）は、表に書いていなくても `⊑ Int`。`int` に広げられない型（`float` など）を渡したら T0001
 - 【書】は受け手（または第 1 引数）を書き換える。第 1 引数は書き込みの文脈になる
 - 組み込み関数のうち、第 1 引数がコレクションのもの（`len`・`max`・`min`・`sum`・`sorted`・`reversed`・`argmax`・`argmin`・`max_by_key`・`min_by_key`・`find`・`fold`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle`）はメソッドの形 `a.sum()` でも呼べる。メソッドの形は利用者の同名の宣言に隠されない
-- 数値（`int`・`i128`・`float`・`f80`）には `x.max(y)`・`x.min(y)` の形がある。`max(x, y)`・`min(x, y)` と同じ規則（`x ⊑ J`、`y ⊑ J`）で、引数は 1 個だけ。受け手が数値の下限だけのときも待たずに解く
+- 数値（`int`・`i128`・`float`・`f80`）には `x.max(y)`・`x.min(y)` の形がある。`max(x, y)`・`min(x, y)` と同じ規則（`x ⊑ J`、`y ⊑ J`）で、引数は 1 個だけ。受け手が数値の下限だけのときも待たずに解く。`x.abs_diff(y)` も同じ形で `abs_diff(x, y)` と同じ規則
 - 整数（`int`・`i128`）には `x.bit(i)`（`i ⊑ Int` → `Bool`）がある。整数かは `NumCheck` で型の確定時に確かめる
 - `comb`・`perm` の値は保留の制約 `ModCtx` で見張る。落ち着いた呼び出しが無くなったところで（未確定のインスタンスを作る前）、ソースの早いものから 1 つずつ、同じインスタンスの中の流入の先・演算の相手と結果・複合代入の左辺・比較の相手を値の型変数から順にたどり、最初に見つかった modint にする。見つからなければ `mod` の値の `Mint`、`mod` も無ければ T0024
 - `enumerate`・`zip` と列挙（`combinations`・`permutations`・`product`・`subsets`・`windows`・`pairwise`）は `for` と内包表記の中だけで使え、型は 5.6 の `for` の規則で決める（この表には載せない）。それ以外の位置は T0022
@@ -714,6 +714,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `transpose(g)` / `rotate_cw(g)` / `rotate_ccw(g)` | `Vec(R)`（`R` は `Vec(T)` か `Str`） | `Vec(R)` |
 | `prefix2d(g)` | `Vec(Vec(N))`（`N` は modint を除く） | 同じ型 |
 | `abs(x)` | `N`（modint を除く） | 同じ型 |
+| `abs_diff(x, y)` | `x ⊑ J`、`y ⊑ J`（`J` は modint を除く `N`） | `J` |
 | `sqrt(x)` / `sin(x)` / `cos(x)` / `tan(x)` / `asin(x)` / `acos(x)` / `atan(x)` / `log(x)` / `log2(x)` / `log10(x)` / `exp(x)` | `x ⊑ J`、`Float ⊑ J`（`J` は新しい型変数） | `J`（`Float` か `F80`） |
 | `pow(x, y)` / `atan2(y, x)` / `hypot(x, y)` | 各引数 `⊑ J`、`Float ⊑ J`。`pow` の引数が両方とも整数（整数リテラルを含む）なら T0001（`x ** y` を案内する。型の確定時に見る） | `J`（`Float` か `F80`） |
 | `gcd(a, b)` / `lcm(a, b)` / `floor_div(a, b)` / `ceil_div(a, b)` | `Z`、各引数 `⊑ J` | `J` |

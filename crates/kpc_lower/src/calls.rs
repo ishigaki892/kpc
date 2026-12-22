@@ -403,6 +403,17 @@ impl Builder<'_> {
                 }
                 _ => call("std::fabs", vec![], vs, None),
             },
+            Builtin::AbsDiff => {
+                self.use_rt(RuntimeId::Num);
+                match &ty {
+                    Ty::Int | Ty::I128 => {
+                        let f = format!("kp_abs_diff_{}", int_suffix(&ty));
+                        call(&f, vec![], vs, pos)
+                    }
+                    Ty::F80 => call("kp_abs_diff_f80", vec![], vs, None),
+                    _ => call("kp_abs_diff_f64", vec![], vs, None),
+                }
+            }
             Builtin::Sqrt
             | Builtin::Pow
             | Builtin::Sin

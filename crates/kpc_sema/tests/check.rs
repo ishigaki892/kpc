@@ -419,6 +419,14 @@ fn array_functions() {
 fn number_max_min_methods() {
     ok("x = 3\ny: int = x.max(5)\nz: float = x.min(1.5)\nw: i128 = i128(2).max(x)\nprint(y, z, w)");
     err("x = 3\nprint(x.max())", &["T0007@2:7"]);
+    ok(
+        "x = 3\ny: int = x.abs_diff(5)\nz: float = abs_diff(x, 1.5)\nw: i128 = i128(2).abs_diff(x)\nprint(y, z, w)",
+    );
+    ok("fn f(a, b) { return a.abs_diff(b) }\nprint(f(1, 2), f(1.5, 2))");
+    err("x = 3\nprint(x.abs_diff())", &["T0007@2:7"]);
+    err("print(abs_diff(1))", &["T0007@1:7"]);
+    err("mod 7\nx = mint(3)\nprint(x.abs_diff(2))", &["T0001@3:7"]);
+    err("print(\"a\".abs_diff(\"b\"))", &["T0009@1:11"]);
     err("x = 3\nprint(x.max(1, 2))", &["T0007@2:7"]);
     err("x = 3\nprint(x.max(\"a\"))", &["T0001@2:13"]);
     err("mod 7\nx = mint(3)\nprint(x.max(2))", &["S0007@3:7"]);

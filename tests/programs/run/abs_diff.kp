@@ -1,0 +1,12 @@
+read n: int, a: [int; n]
+print(abs_diff(a[0], a[1]), a[1].abs_diff(a[0]), a[0].abs_diff(a[0]))
+print(3.abs_diff(10), (3 - 5).abs_diff(1), abs_diff(-3, -7))
+f = 1.5
+print(f.abs_diff(4), a[0].abs_diff(f), abs_diff(1, f))
+b = i128(10) ** 20
+print(b.abs_diff(n), n.abs_diff(b))
+g: f80 = 2.5
+print(g.abs_diff(1))
+print(INT_MAX.abs_diff(0), abs_diff(INT_MIN, -1))
+fn dist(p: (int, int), q: (int, int)) { return p.0.abs_diff(q.0) + p.1.abs_diff(q.1) }
+print(dist((1, 5), (4, 1)))

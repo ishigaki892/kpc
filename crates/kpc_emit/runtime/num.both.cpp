@@ -64,6 +64,18 @@ inline i64 kp_abs_i64(i64 x) {
 inline i128 kp_abs_i128(i128 x) {
     return x < 0 ? -x : x;
 }
+inline i64 kp_abs_diff_i64(i64 a, i64 b) {
+    return a < b ? b - a : a - b;
+}
+inline i128 kp_abs_diff_i128(i128 a, i128 b) {
+    return a < b ? b - a : a - b;
+}
+inline double kp_abs_diff_f64(double a, double b) {
+    return std::fabs(a - b);
+}
+inline long double kp_abs_diff_f80(long double a, long double b) {
+    return std::fabs(a - b);
+}
 inline i128 kp_isqrt_i128(i128 n) {
     u128 r = (u128)std::sqrt((double)n);
     // 倍精度の近似をニュートン法で直してから、1 ずつ合わせる

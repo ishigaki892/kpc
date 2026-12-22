@@ -797,6 +797,14 @@ impl Infer<'_> {
                 );
                 true
             }
+            B::AbsDiff => {
+                if !self.arity(b, &pos, 2, 2, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                self.abs_diff(pos[0], pos[1], out, span);
+                true
+            }
             B::Sqrt
             | B::Sin
             | B::Cos
@@ -1186,6 +1194,21 @@ impl Infer<'_> {
         }
     }
 
+    /// `abs_diff(x, y)` と `x.abs_diff(y)`。`max(x, y)` と同じく 1 つの数値の型にそろえる。
+    fn abs_diff(&mut self, x: ArgV, y: ArgV, out: TyVar, span: Span) {
+        for a in [x, y] {
+            self.flow(a.var, out, Some(self.here(a.node)), a.span);
+        }
+        self.watch(
+            Deferred::NumCheck {
+                v: out,
+                what: NumKind::NonModint,
+                span,
+            },
+            &[],
+        );
+    }
+
     fn int_check(&mut self, a: &ArgV) {
         self.watch(
             Deferred::NumCheck {
@@ -1331,26 +1354,32 @@ impl Infer<'_> {
         if !self.has_shape(recv) {
             return false;
         }
-        // 数値の `x.max(y)`・`x.min(y)` は `max(x, y)`・`min(x, y)` と同じ（9.1）。どの数値でも
+        // 数値の `x.max(y)`・`x.min(y)`・`x.abs_diff(y)` は `max(x, y)` などと同じ（9.1）。どの数値でも
         // 同じ規則なので、下限だけの受け手でも待たない。
         if self.num_of(recv).is_some()
-            && let Some(b @ (Builtin::Max | Builtin::Min)) =
-                method_form(self.interner.resolve(name))
+            && let Some(b) = match self.interner.resolve(name) {
+                "max" => Some(Builtin::Max),
+                "min" => Some(Builtin::Min),
+                "abs_diff" => Some(Builtin::AbsDiff),
+                _ => None,
+            }
         {
             if !self.method_arity(b.name(), args.len(), 1, 1, span) {
                 self.set_error(out);
                 return true;
             }
-            for a in [
-                ArgV {
-                    var: recv,
-                    node: recv_node,
-                    span: self.span(recv_node),
-                    name: None,
-                },
-                args[0],
-            ] {
-                self.flow(a.var, out, Some(self.here(a.node)), a.span);
+            let x = ArgV {
+                var: recv,
+                node: recv_node,
+                span: self.span(recv_node),
+                name: None,
+            };
+            if b == Builtin::AbsDiff {
+                self.abs_diff(x, args[0], out, span);
+            } else {
+                for a in [x, args[0]] {
+                    self.flow(a.var, out, Some(self.here(a.node)), a.span);
+                }
             }
             self.callees.insert(self.here(node), CallTarget::Builtin(b));
             return true;
