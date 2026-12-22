@@ -29,7 +29,7 @@ code --install-extension kpc-0.1.0.vsix
 `snippets/` にある。拡張には組み込んでいないので、使う人が自分で入れる。
 
 - `kp.json`：VS Code の「スニペット: スニペットの構成」で `kp` を選び、開いたファイルに中身を貼る
-- `template.kp`：新しい `.kp` の書き始めに写す
+- `templates.kp`：新しい `.kp` の書き始めに写す
 
 ## 通しの確認（`npm run e2e`）
 
