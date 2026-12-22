@@ -35,3 +35,7 @@ kpc --help
 ## VS Code
 
 拡張は `editors/vscode/` にあります。
+
+## ライセンス
+
+MIT（`LICENSE`）。変換器とランタイムは無保証です。
