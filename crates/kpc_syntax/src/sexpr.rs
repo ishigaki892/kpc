@@ -11,6 +11,8 @@ pub struct SexprPrinter<'a> {
     pub interner: &'a Interner,
     pub strs: &'a StrTable,
     pub strip_paren: bool,
+    /// 後ろに文が続く式文の `;` を区別しない（整形の確かめ用。値にも意味にも関わらない）。
+    pub loose_semi: bool,
 }
 
 /// 最上位の項目を 1 行に 1 つずつ書く。
@@ -19,6 +21,18 @@ pub fn ast_to_sexpr(ast: &Ast, interner: &Interner, strs: &StrTable) -> String {
         interner,
         strs,
         strip_paren: false,
+        loose_semi: false,
+    };
+    p.items(&ast.items)
+}
+
+/// [`ast_to_sexpr`] と同じ。ただし文の間の `;` の有無を区別しない。
+pub(crate) fn ast_to_sexpr_loose(ast: &Ast, interner: &Interner, strs: &StrTable) -> String {
+    let p = SexprPrinter {
+        interner,
+        strs,
+        strip_paren: false,
+        loose_semi: true,
     };
     p.items(&ast.items)
 }
@@ -26,8 +40,11 @@ pub fn ast_to_sexpr(ast: &Ast, interner: &Interner, strs: &StrTable) -> String {
 impl SexprPrinter<'_> {
     pub fn items(&self, items: &[Item]) -> String {
         let mut out = String::new();
-        for it in items {
-            out.push_str(&self.item(it));
+        for (i, it) in items.iter().enumerate() {
+            match &it.kind {
+                ItemKind::Stmt(s) => out.push_str(&self.stmt_at(s, i + 1 == items.len())),
+                _ => out.push_str(&self.item(it)),
+            }
             out.push('\n');
         }
         out
@@ -165,11 +182,25 @@ impl SexprPrinter<'_> {
     }
 
     pub fn block(&self, b: &Block) -> String {
-        let mut v: Vec<String> = b.stmts.iter().map(|s| self.stmt(s)).collect();
+        let mut v: Vec<String> = b
+            .stmts
+            .iter()
+            .enumerate()
+            .map(|(i, s)| self.stmt_at(s, b.tail.is_none() && i + 1 == b.stmts.len()))
+            .collect();
         if let Some(t) = &b.tail {
             v.push(format!(":tail {}", self.expr(t)));
         }
         self.list("block", v)
+    }
+
+    fn stmt_at(&self, s: &Stmt, last: bool) -> String {
+        match &s.kind {
+            StmtKind::Expr { expr, .. } if self.loose_semi && !last => {
+                self.list("expr", vec![self.expr(expr)])
+            }
+            _ => self.stmt(s),
+        }
     }
 
     pub fn stmt(&self, s: &Stmt) -> String {

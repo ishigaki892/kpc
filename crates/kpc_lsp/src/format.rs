@@ -51,8 +51,8 @@ struct LineEdit {
     text: Vec<u8>,
 }
 
-/// 整形の前後を行のかたまりごとの編集にする。整形は空白と改行しか変えないので、空白でない文字を
-/// 数えれば、対応する行の切れ目が正確に分かる。
+/// 整形の前後を行のかたまりごとの編集にする。整形が変えるのは空白・改行と、文の間の `;` だけ
+/// なので、それ以外の文字を数えれば、対応する行の切れ目が正確に分かる。
 fn line_edits(old: &[u8], new: &[u8]) -> Vec<LineEdit> {
     let (a, b) = (lines(old), lines(new));
     let (mut i, mut j) = (0, 0);
@@ -105,11 +105,11 @@ struct Line<'a> {
     /// 改行を含む
     text: &'a [u8],
     blank: bool,
-    /// この行の終わりまでの、空白でないバイトの数
+    /// この行の終わりまでの、空白と `;` でないバイトの数
     count: usize,
 }
 
-/// 先頭から `n` 行の、空白でないバイトの数。
+/// 先頭から `n` 行の、空白と `;` でないバイトの数。
 fn count(ls: &[Line], n: usize) -> usize {
     if n == 0 { 0 } else { ls[n - 1].count }
 }
@@ -123,7 +123,7 @@ fn lines(s: &[u8]) -> Vec<Line<'_>> {
         let skip = if lo == 0 { bom } else { 0 };
         let n = text[skip..]
             .iter()
-            .filter(|b| !b.is_ascii_whitespace())
+            .filter(|b| !b.is_ascii_whitespace() && **b != b';')
             .count();
         total += n;
         out.push(Line {

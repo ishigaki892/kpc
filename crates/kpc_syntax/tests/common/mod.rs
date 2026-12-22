@@ -63,6 +63,7 @@ pub fn parse_bytes(src: &[u8], strip_paren: bool) -> Parsed {
         interner: &interner,
         strs: &strs,
         strip_paren,
+        loose_semi: false,
     };
     let sexpr = p.items(&r.ast.items);
     let file = SourceFile::new("main.kp", src.to_vec());

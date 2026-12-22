@@ -22,6 +22,7 @@ fn parse_and_print(src: &[u8]) -> (String, String, String, String) {
             interner: &interner,
             strs: &strs,
             strip_paren: strip,
+            loose_semi: false,
         }
         .items(&r.ast.items)
     };

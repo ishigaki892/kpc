@@ -36,6 +36,7 @@ fn edits_give_the_formatted_text() {
         "a=1".into(),
         "a = 1\n\n\n\n".into(),
         "\n\n\na=1\nb = 2\n".into(),
+        "x = 1\nfor i in 0..3 { if i == 1 { continue }; print(i); }\na = 1; b = 2\n;c = \";\"\nd = 1\n".into(),
         "\u{feff}a=1\nb = 2\n".into(),
         "a = 1\r\nb=2\r\n\r\n\r\nc = 3\r\n".into(),
         "if a\n{\nb=1 }\nelse\n{ c = 2\n}\nprint( \"あ😀\" )// 😀\n".into(),

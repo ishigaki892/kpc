@@ -39,12 +39,12 @@ fn spaces() {
             ("x=1+2*3", "x = 1 + 2 * 3"),
             ("x  =  -1  -  - y", "x = -1 - -y"),
             ("x+=2 ** 3/^2", "x += 2 ** 3 /^ 2"),
-            ("a<?=b;c>?=d", "a <?= b; c >?= d"),
+            ("a<?=b;c>?=d", "a <?= b\nc >?= d"),
             ("x = ! a&&~b|c^d", "x = !a && ~b | c ^ d"),
             ("x = a not   in b", "x = a not in b"),
             ("x=1<=a<b", "x = 1 <= a < b"),
             // 範囲・添字・呼び出し
-            ("for i in 0 .. n{f (i)}", "for i in 0..n { f(i) }"),
+            ("for i in 0 .. n{f (i)}", "for i in 0..n {\n    f(i)\n}"),
             (
                 "for i in (0 ..= n) . rev ( ) {}",
                 "for i in (0..=n).rev() {}",
@@ -89,10 +89,10 @@ fn spaces() {
             ),
             ("mod  998244353", "mod 998244353"),
             ("@ precision   10", "@precision 10"),
-            ("'a :loop{break  'a}", "'a: loop { break 'a }"),
+            ("'a :loop{break  'a}", "'a: loop {\n    break 'a\n}"),
             (
                 "if a{b}else if c {d} else{ }",
-                "if a { b } else if c { d } else {}",
+                "if a {\n    b\n} else if c {\n    d\n} else {}",
             ),
             (
                 "x = match y{-1=>2,0|1=>3,2 ..=5=>4,_=>{5}}",
@@ -129,10 +129,10 @@ fn operator_names() {
 
 #[test]
 fn line_breaks_and_indent() {
-    // 1 行のブロックと並べた文はそのまま。複数行なら `{` の後と `}` の前で改行する
+    // 並べた文は分ける。複数行のブロックなら `{` の後と `}` の前で改行する
     check(
         "if a\n{\n  x=1;y=2\n }\n else\n {\n\n\n  z=3 }",
-        "if a {\n    x = 1; y = 2\n} else {\n    z = 3\n}\n",
+        "if a {\n    x = 1\n    y = 2\n} else {\n    z = 3\n}\n",
     );
     check("if a { x = 1\ny = 2 }", "if a {\n    x = 1\n    y = 2\n}\n");
     check("while a {\n}", "while a {}\n");
@@ -175,6 +175,76 @@ fn line_breaks_and_indent() {
     );
 }
 
+/// 1 行に書いたブロックと並べた文（5.3）。
+#[test]
+fn one_line_blocks() {
+    // 文として書いたものは改行する
+    check(
+        "for i in 0..N { if i == 1 { continue }; print(i) }",
+        "for i in 0..N {\n    if i == 1 {\n        continue\n    }\n    print(i)\n}\n",
+    );
+    check("while a { a = f() }", "while a {\n    a = f()\n}\n");
+    check(
+        "testcases { read n: int; print(n) }",
+        "testcases {\n    read n: int\n    print(n)\n}\n",
+    );
+    check(
+        "if a { if b { c } else { d } } else { e }",
+        "if a {\n    if b {\n        c\n    } else {\n        d\n    }\n} else {\n    e\n}\n",
+    );
+    // 値を使う `if`、短い関数、クロージャ、`match` の分岐は 1 行のまま
+    lines(&[
+        ("let x = if a {1} else {2}", "let x = if a { 1 } else { 2 }"),
+        (
+            "x = if a {t = 1; t} else {2}",
+            "x = if a { t = 1; t } else { 2 }",
+        ),
+        (
+            "fn f(a: int) -> int { a+1 }",
+            "fn f(a: int) -> int { a + 1 }",
+        ),
+        (
+            "fn f(a) { if a {1} else {2} }",
+            "fn f(a) { if a { 1 } else { 2 } }",
+        ),
+        (
+            "a.each(|x| { y = x; if y {f(y)} })",
+            "a.each(|x| { y = x; if y { f(y) } })",
+        ),
+        (
+            "match a { 0 => { b = 1; c = 2 }, _ => {} }",
+            "match a { 0 => { b = 1; c = 2 }, _ => {} }",
+        ),
+        ("struct P { x: int, y: int }", "struct P { x: int, y: int }"),
+    ]);
+    // 文が 2 つ以上か、`if`・ループの文のある関数は改行する
+    check(
+        "fn f(a) { b = a; b*b }",
+        "fn f(a) {\n    b = a\n    b * b\n}\n",
+    );
+    check(
+        "fn f(a) { if a { return } }",
+        "fn f(a) {\n    if a {\n        return\n    }\n}\n",
+    );
+    // 複数行のクロージャの中の文
+    check(
+        "a.each(|x| {\ny = x; if y {f(y)}\n})",
+        "a.each(|x| {\n    y = x\n    if y {\n        f(y)\n    }\n})\n",
+    );
+    // ブロックの値を変える末尾の `;` と、行末に書いた `;` は残す
+    check("fn f() { a; b; }", "fn f() {\n    a\n    b;\n}\n");
+    check("if a { b; }", "if a {\n    b;\n}\n");
+    check("a = 1;\nb = 2; // c\nc = 3", "a = 1;\nb = 2; // c\nc = 3\n");
+    // 行頭に置くと読み方や警告が変わるものの前では `;` を残す
+    check("a; -b", "a;\n-b\n");
+    // コメント
+    check("a = 1; /* b の */ b = 2", "a = 1\n/* b の */ b = 2\n");
+    check(
+        "if a { /* c */ b = 1 } // d",
+        "if a {\n    /* c */ b = 1\n} // d\n",
+    );
+}
+
 #[test]
 fn comments() {
     check(
@@ -209,7 +279,7 @@ fn comments() {
         "if a {\n    /* 一\n  二\n*/\n    b = 1\n}\n",
     );
     check("/* a */b=1", "/* a */ b = 1\n");
-    check("a=1 /* c */;b=2", "a = 1 /* c */; b = 2\n");
+    check("a=1 /* c */;b=2", "a = 1 /* c */\nb = 2\n");
     check("// だけ", "// だけ\n");
 }
 
@@ -219,7 +289,7 @@ fn comment_in_expression_keeps_the_statement() {
         "x=1\ny=a+/* 重み */b\nz=2",
         "x = 1\ny=a+/* 重み */b\nz = 2\n",
     );
-    check("f(a, /* x */ b);g( 1 )", "f(a, /* x */ b); g(1)\n");
+    check("f(a, /* x */ b);g( 1 )", "f(a, /* x */ b)\ng(1)\n");
     // 字下げだけ合わせる。文字列の中の行はずらさない
     check(
         "if a {\n  x=a+ // 左  \n    b+\"\"\"p  \n  q\"\"\"\n  y=1\n}",
@@ -303,6 +373,61 @@ fn perturb(src: &[u8], rng: &mut Rng) -> Vec<u8> {
         }
     }
     out
+}
+
+/// 文の間の改行を `;` に替えて 1 行に詰める（コメントのあるファイルは使わない）。
+fn join_lines(src: &[u8]) -> Option<Vec<u8>> {
+    use kpc_syntax::TokenKind as K;
+    use kpc_syntax::token::Punct;
+    let (mut i, mut st) = (kpc_syntax::new_interner(), kpc_base::StrTable::new());
+    let mut sink = kpc_base::DiagnosticSink::new();
+    let (toks, comments) = kpc_syntax::lex_with_comments(src, &mut i, &mut st, &mut sink);
+    if !comments.is_empty() {
+        return None;
+    }
+    let mut out = src.to_vec();
+    for w in toks.windows(3).rev() {
+        if w[1].kind != K::Newline {
+            continue;
+        }
+        let bare =
+            matches!(w[0].kind, K::Punct(Punct::LBrace)) || w[2].kind == K::Punct(Punct::RBrace);
+        let new: &[u8] = if bare { b" " } else { b"; " };
+        out.splice(
+            w[0].span.hi as usize..w[2].span.lo as usize,
+            new.iter().copied(),
+        );
+    }
+    Some(out)
+}
+
+#[test]
+fn joined_lines_are_split() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs");
+    let mut files = Vec::new();
+    kp_files(&root, &mut files);
+    files.sort();
+    let mut rng = Rng(0x0f1e_2d3c_4b5a_6978);
+    let mut done = 0;
+    for f in files {
+        let src = std::fs::read(&f).unwrap();
+        let Some(text) = join_lines(&src) else {
+            continue;
+        };
+        // そのままと、でたらめな位置にコメントを入れたもの
+        let mut texts: Vec<Vec<u8>> = (0..8).map(|_| add_comments(&text, &mut rng)).collect();
+        texts.push(text);
+        for text in texts {
+            match format(&text) {
+                Ok(_) => done += 1,
+                Err(FmtError::Syntax(_)) => {}
+                Err(FmtError::Bug(m)) => {
+                    panic!("{}: {m}\n{}", f.display(), String::from_utf8_lossy(&text))
+                }
+            }
+        }
+    }
+    assert!(done > 300, "{done}");
 }
 
 /// トークンの間のでたらめな位置にコメントを差し込む。

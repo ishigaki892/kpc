@@ -1,6 +1,7 @@
 //! 整形（`docs/design/fmt.md`）。
 //!
 //! トークンとコメントを位置の順に 1 本に並べ（[`Atom`]）、その間の空白と改行だけを決め直して書く。
+//! 例外は 1 つで、1 行に並べた文を分けるとき、間の `;` を改行に置き換える（[`split_lines`]）。
 //! トークンとコメントは元の本文の範囲を写すので、リテラルの綴りもコメントも失わない。AST は
 //! 「文はどこから始まるか」「この `-` は単項か」「この `{` はどの構文のものか」を引くのに使う
 //! （[`Roles`]）。
@@ -8,7 +9,7 @@
 //! 書き戻した本文は必ずもう一度読んで確かめる（6 章）。
 
 use crate::ast::*;
-use crate::sexpr::ast_to_sexpr;
+use crate::sexpr::ast_to_sexpr_loose;
 use crate::token::{Keyword, Punct, TokenKind, new_interner};
 use crate::visit::{self, Visitor};
 use kpc_base::{DiagnosticSink, Span, StrTable};
@@ -125,7 +126,7 @@ fn read(src: &[u8]) -> Result<Read, DiagnosticSink> {
         atoms,
         comments,
         roles,
-        sexpr: ast_to_sexpr(&r.ast, &interner, &strs),
+        sexpr: ast_to_sexpr_loose(&r.ast, &interner, &strs),
     })
 }
 
@@ -222,6 +223,10 @@ struct Roles {
     bodies: BTreeMap<u32, u32>,
     /// （この位置より後の最初の `{`, 構文の始まり）。`{` の位置を AST が持たないもの
     brace_after: Vec<(u32, u32)>,
+    /// 1 行に書いてあっても改行するブロックの `{`（5.3）
+    split: BTreeSet<u32>,
+    /// ブロックと最上位の、2 つ目からの文の始まり
+    seps: BTreeSet<u32>,
 }
 
 struct RoleVisitor<'a> {
@@ -238,6 +243,8 @@ impl Roles {
         visit::walk_ast(&mut v, ast);
         let mut r = v.r;
         r.item_lo = r.items.iter().map(|s| s.lo).collect();
+        r.seps
+            .extend(ast.items.iter().skip(1).map(|it| ast.span(it.id).lo));
         r
     }
 
@@ -270,6 +277,41 @@ impl RoleVisitor<'_> {
     fn body(&mut self, b: &Block, owner: u32) {
         self.r.bodies.insert(self.lo(b.id), owner);
     }
+
+    /// 値を使わない位置の式。`if`・ループ・ブロックの本体を改行する。
+    fn split(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::If { then, els, .. } => {
+                self.split_block(then);
+                if let Some(x) = els {
+                    self.split(x);
+                }
+            }
+            ExprKind::Loop { body, .. }
+            | ExprKind::While { body, .. }
+            | ExprKind::For { body, .. } => self.split_block(body),
+            ExprKind::Block(b) => self.split_block(b),
+            _ => {}
+        }
+    }
+    fn split_block(&mut self, b: &Block) {
+        self.r.split.insert(self.lo(b.id));
+        if let Some(t) = &b.tail {
+            self.split(t);
+        }
+    }
+}
+
+/// ブロックの最後にあっても、値のためでなく文として書かれたもの。`else` のある `if` は、関数の値の
+/// ことがあるので含めない。
+fn is_flow(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::If { els: None, .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::While { .. }
+            | ExprKind::For { .. }
+    )
 }
 
 impl Visitor for RoleVisitor<'_> {
@@ -297,6 +339,7 @@ impl Visitor for RoleVisitor<'_> {
             }
             ItemKind::Testcases { body, .. } | ItemKind::Gen(body) | ItemKind::Brute(body) => {
                 self.body(body, lo);
+                self.split_block(body);
             }
             _ => {}
         }
@@ -306,6 +349,21 @@ impl Visitor for RoleVisitor<'_> {
     fn visit_fn(&mut self, f: &FnDecl) {
         let lo = self.lo(f.id);
         self.body(&f.body, lo);
+        // 短い関数（中身が 1 つで、`if` やループの文でない）は 1 行のまま
+        let long = match (f.body.stmts.as_slice(), &f.body.tail) {
+            ([], None) => false,
+            ([], Some(t)) => is_flow(t),
+            ([s], None) => match &s.kind {
+                StmtKind::Expr { expr, .. } => {
+                    is_flow(expr) || matches!(expr.kind, ExprKind::If { .. })
+                }
+                _ => false,
+            },
+            _ => true,
+        };
+        if long {
+            self.r.split.insert(self.lo(f.body.id));
+        }
         visit::walk_fn(self, f);
     }
 
@@ -313,12 +371,25 @@ impl Visitor for RoleVisitor<'_> {
         self.r.blocks.insert(self.lo(b.id));
         if let Some(t) = &b.tail {
             self.item(t.id);
+            if is_flow(t) {
+                self.split(t);
+            }
         }
+        let los = b
+            .stmts
+            .iter()
+            .map(|s| s.id)
+            .chain(b.tail.iter().map(|t| t.id));
+        let los: Vec<u32> = los.skip(1).map(|id| self.lo(id)).collect();
+        self.r.seps.extend(los);
         visit::walk_block(self, b);
     }
 
     fn visit_stmt(&mut self, s: &Stmt) {
         self.item(s.id);
+        if let StmtKind::Expr { expr, .. } = &s.kind {
+            self.split(expr);
+        }
         visit::walk_stmt(self, s);
     }
 
@@ -385,10 +456,11 @@ fn write(src: &[u8], r: &Read) -> Vec<u8> {
     let mut roles = r.roles.clone();
     roles.complete(&r.atoms);
     let atoms = keep_commented_items(src, &r.atoms, &roles);
+    let (atoms, brk) = breaks(src, atoms, &roles);
     let w = Writer {
         src,
-        brk: breaks(src, &atoms, &roles),
         atoms,
+        brk,
         roles,
     };
     w.run()
@@ -495,8 +567,56 @@ fn keep_commented_items(src: &[u8], atoms: &[Atom], roles: &Roles) -> Vec<Atom> 
     out
 }
 
-/// それぞれの前の改行の数（0・1・2。2 は空行 1 つ）。5.3 の表。
-fn breaks(src: &[u8], atoms: &[Atom], roles: &Roles) -> Vec<usize> {
+/// 1 行に書いたブロックと、1 行に並べた文を分ける（5.3）。消す `;` の番号を返す。
+///
+/// 1 行に書いてあって [`Roles::split`] に無いブロック（値を使う `if`、短い関数、クロージャ、`match`、
+/// 定義）は、中ごとそのまま残す。
+fn split_lines(atoms: &[Atom], roles: &Roles, brk: &mut [usize]) -> BTreeSet<usize> {
+    let mut kept: Vec<(usize, usize)> = Vec::new(); // 残すブロック。重ならず、位置の順
+    for (o, c) in matching(atoms) {
+        if !is_block_brace(&atoms[o], roles)
+            || c == o + 1
+            || kept.last().is_some_and(|&(_, k)| o < k)
+            || brk[o + 1..=c].iter().any(|&b| b > 0)
+        {
+            continue;
+        }
+        if roles.split.contains(&atoms[o].lo) {
+            brk[o + 1] = 1;
+            brk[c] = 1;
+        } else {
+            kept.push((o, c));
+        }
+    }
+    let mut drop = BTreeSet::new();
+    for n in 1..atoms.len() {
+        let k = kept.partition_point(|&(_, c)| c < n);
+        if !roles.seps.contains(&atoms[n].lo) || kept.get(k).is_some_and(|&(o, _)| o < n) {
+            continue;
+        }
+        // 前の文との間の `;` とコメントのうち、同じ行にあるもの
+        let mut j = n;
+        while brk[j] == 0 && (atoms[j - 1].is(Punct::Semi) || atoms[j - 1].is_comment()) {
+            j -= 1;
+        }
+        let semis: Vec<usize> = (j..n).filter(|&i| atoms[i].is(Punct::Semi)).collect();
+        let Some(&last) = semis.last() else {
+            continue;
+        };
+        let gap = semis.iter().map(|&i| brk[i]).max().unwrap_or(0).max(1);
+        brk[last + 1] = brk[last + 1].max(gap);
+        // 行頭に来ると前の行の続きに読まれるものと、警告（P1001）の出る `-` の前は `;` を残す
+        let a = &atoms[n];
+        let joins = [Punct::Dot, Punct::DotDot, Punct::DotDotEq, Punct::Minus];
+        if !joins.iter().any(|&p| a.is(p)) {
+            drop.extend(semis);
+        }
+    }
+    drop
+}
+
+/// それぞれの前の改行の数（0・1・2。2 は空行 1 つ）。5.3 の表。改行に置き換えた `;` は除いて返す。
+fn breaks(src: &[u8], atoms: Vec<Atom>, roles: &Roles) -> (Vec<Atom>, Vec<usize>) {
     let mut brk: Vec<usize> = (0..atoms.len())
         .map(|i| match i {
             0 => 0,
@@ -513,7 +633,11 @@ fn breaks(src: &[u8], atoms: &[Atom], roles: &Roles) -> Vec<usize> {
             brk[i] = 0;
         }
     }
-    for (o, c) in matching(atoms) {
+    let drop = split_lines(&atoms, roles, &mut brk);
+    let keep = |i: &usize| !drop.contains(i);
+    let mut brk: Vec<usize> = (0..atoms.len()).filter(keep).map(|i| brk[i]).collect();
+    let atoms: Vec<Atom> = (0..atoms.len()).filter(keep).map(|i| atoms[i]).collect();
+    for (o, c) in matching(&atoms) {
         if c == o + 1 {
             brk[c] = 0; // 空の括弧
             continue;
@@ -531,7 +655,7 @@ fn breaks(src: &[u8], atoms: &[Atom], roles: &Roles) -> Vec<usize> {
             brk[c] = brk[c].min(1);
         }
     }
-    brk
+    (atoms, brk)
 }
 
 struct Writer<'a> {
