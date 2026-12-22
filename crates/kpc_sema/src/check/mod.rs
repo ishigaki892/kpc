@@ -503,10 +503,7 @@ impl Checker<'_> {
         if t.is_error() {
             return;
         }
-        let ok = matches!(
-            t,
-            Ty::Bool | Ty::Vec(_) | Ty::Coll(..) | Ty::Str | Ty::Never
-        );
+        let ok = matches!(t, Ty::Bool | Ty::Vec(_) | Ty::Coll(..) | Ty::Never);
         if !ok {
             let d = Diagnostic::new(
                 codes::BAD_CONDITION,
@@ -518,6 +515,7 @@ impl Checker<'_> {
             )
             .help(match t {
                 Ty::Int | Ty::I128 => "整数なら `x != 0` のように比べる",
+                Ty::Str => "空でないかは `len(s) > 0`、空かは `len(s) == 0` と書く",
                 _ => "比較の式にする",
             });
             self.push(d);
