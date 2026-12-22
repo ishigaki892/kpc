@@ -184,6 +184,99 @@
         ],
         "description": "クラスカル法（edges: [(u, v, 重み)]。最小全域木の重みの和が cost）"
     },
+    "二分探索": {
+        "prefix": "bisect",
+        "body": [
+            "// ok は条件を満たす側、ng は満たさない側の端（ok > ng でもよい）",
+            "ok, ng = ${1:0}, ${2:n + 1}",
+            "while abs_diff(ok, ng) > 1 {",
+            "\tmid = (ok + ng) / 2",
+            "\tif ${3:mid * mid <= n} { ok = mid } else { ng = mid }",
+            "}",
+            "${0:}"
+        ],
+        "description": "答えで二分探索（終わったとき ok が境目の値）"
+    },
+    "状態付きダイクストラ法": {
+        "prefix": "dijkstra_state",
+        "body": [
+            "// dist[頂点][状態]。例は「1 回だけ辺の重みを半分にできる」（状態 1 = 使った後）",
+            "dist = [[INF; ${4:2}]; ${1:n}]",
+            "dist[${3:0}][0] = 0",
+            "pq = minheap[(0, ${3:0}, 0)]",
+            "while pq {",
+            "\t(d, v, k) = pq.pop()",
+            "\tif d > dist[v][k] { continue }",
+            "\tfor (u, w) in ${2:g}[v] {",
+            "\t\tif chmin(dist[u][k], d + w) { pq.push((d + w, u, k)) }",
+            "\t\t// 状態が変わる移動",
+            "\t\tif k == 0 && chmin(dist[u][1], d + w / 2) { pq.push((d + w / 2, u, 1)) }",
+            "\t}",
+            "}",
+            "${0:}"
+        ],
+        "description": "状態付きダイクストラ法（g: [[(行き先, 重み)]]。答えは min(dist[t])）"
+    },
+    "重み付きUnionFind": {
+        "prefix": "wdsu",
+        "body": [
+            "// pot[v] は根から見た v の値",
+            "struct WDsu { par: [int], pot: [int] }",
+            "impl WDsu {",
+            "\t// (根, 根から見た v の値)",
+            "\tfn find(ref self, v) -> (int, int) {",
+            "\t\tif self.par[v] < 0 { return (v, 0) }",
+            "\t\t(r, d) = self.find(self.par[v])",
+            "\t\tself.par[v] = r",
+            "\t\tself.pot[v] += d",
+            "\t\t(r, self.pot[v])",
+            "\t}",
+            "\tfn same(ref self, a, b) -> bool { self.find(a).0 == self.find(b).0 }",
+            "\t// (b の値) - (a の値)。same(a, b) のときだけ意味がある",
+            "\tfn diff(ref self, a, b) -> int { self.find(b).1 - self.find(a).1 }",
+            "\t// (b の値) - (a の値) = w とする。矛盾すれば false",
+            "\tfn merge(ref self, a, b, w) -> bool {",
+            "\t\t(ra, da) = self.find(a)",
+            "\t\t(rb, db) = self.find(b)",
+            "\t\tx = w + da - db",
+            "\t\tif ra == rb { return x == 0 }",
+            "\t\tif self.par[ra] <= self.par[rb] {",
+            "\t\t\tself.par[ra] += self.par[rb]",
+            "\t\t\tself.par[rb] = ra",
+            "\t\t\tself.pot[rb] = x",
+            "\t\t} else {",
+            "\t\t\tself.par[rb] += self.par[ra]",
+            "\t\t\tself.par[ra] = rb",
+            "\t\t\tself.pot[ra] = -x",
+            "\t\t}",
+            "\t\ttrue",
+            "\t}",
+            "}",
+            "fn wdsu(n) { WDsu([-1; n], [0; n]) }",
+            "${0:}"
+        ],
+        "description": "重み付きUnionFind（main の外に置く。uf = wdsu(n) で作る）"
+    },
+    "bitDP（巡回セールスマン）": {
+        "prefix": "bitdp",
+        "body": [
+            "// dp[s][v]: 訪れた頂点の集合が s、今いる頂点が v のときの最小の距離",
+            "dp = [[INF; ${1:n}]; 1 << ${1:n}]",
+            "dp[1][0] = 0",
+            "for s in 1..(1 << ${1:n}) {",
+            "\tfor v in 0..${1:n} {",
+            "\t\tif is_inf(dp[s][v]) { continue }",
+            "\t\tfor u in 0..${1:n} {",
+            "\t\t\tif s.bit(u) { continue }",
+            "\t\t\tchmin(dp[s | (1 << u)][u], dp[s][v] + ${2:d}[v][u])",
+            "\t\t}",
+            "\t}",
+            "}",
+            "ans = min([dp[^1][v] + ${2:d}[v][0] for v in 0..${1:n}]) // 0 に戻らないなら min(dp[^1])",
+            "${0:}"
+        ],
+        "description": "bitDP（0 から全頂点を回って 0 に戻る最短。d[v][u] は距離）"
+    },
     "セグ木（区間和）": {
         "prefix": "seg_sum",
         "body": [
