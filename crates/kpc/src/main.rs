@@ -9,6 +9,9 @@
 //! - `kpc test <file.kp>`：デバッグ用をコンパイルし、すべての `sample` を動かして照合する
 //! - `kpc stress <file.kp> [--iter N] [--seed S]`：本体・`gen`・`brute` を別々に変換・コンパイルし、
 //!   `gen` の出力を本体と `brute` に与えて比べる。食い違ったら入力とシードを表示する
+//! - `kpc profile [--gen] [--seed S] [--limit 秒] [--json] <file.kp>`：標準入力（`--gen` なら `gen` の
+//!   出力）で 1 回動かし、行ごとの実行回数を表示する（`docs/design/visual.md` 2 章）。C++ だけなら
+//!   `kpc build --profile`
 //! - `kpc fmt [--check] <file.kp>`：整形してファイルを書き換える。`--check` は書き換えずに、変わる
 //!   最初の行を表示して終了コード 1（`docs/design/fmt.md`）
 //! - `kpc lsp`：言語サーバー（標準入出力で LSP を話す。`docs/design/lsp.md`）
@@ -27,7 +30,7 @@ const STACK_SIZE: usize = 256 << 20;
 /// サンプル・ストレステストの 1 回の実行の時間の上限。
 const RUN_LIMIT: std::time::Duration = kpc::samples::RUN_LIMIT;
 
-const USAGE: &str = "使い方: kpc build [--debug] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc run [--no-input] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc fmt [--check] <file.kp>\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
+const USAGE: &str = "使い方: kpc build [--debug|--profile] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc run [--no-input] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc profile [--gen] [--seed S] [--limit 秒] [--json] <file.kp>\n       kpc fmt [--check] <file.kp>\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
 
 /// `kpc --help` で使い方の後に出す、環境変数の説明。
 const ENV_HELP: &str = "環境変数:\n  KPC_GXX       g++ のコマンド名（無ければ g++-15・g++-16・g++-14・g++ の順に GCC を探す）\n  KPC_ACL_DIR   ACL（ac-library）の場所。atcoder/all がある親のディレクトリ（g++ に -I で渡す）\n  KPC_SANITIZE  0 にするとデバッグ用のコンパイルでサニタイザを外す\nエディタ（kpc lsp）では設定 kpc.gxx・kpc.aclDir・kpc.sanitize が環境変数より先に効く";
@@ -49,6 +52,7 @@ fn run() -> ExitCode {
         Some("test") => return test(&args[2..]),
         Some("run") => return run_program(&args[2..]),
         Some("stress") => return stress(&args[2..]),
+        Some("profile") => return profile(&args[2..]),
         Some("fmt") => return fmt(&args[2..]),
         Some("lsp") => return lsp(&args[2..]),
         Some("--help" | "-h" | "help") => {
@@ -183,6 +187,7 @@ fn replace_file(path: &Path, body: &[u8]) -> std::io::Result<()> {
 fn build(args: &[String]) -> ExitCode {
     let mut mode = Mode::Submit;
     let mut line_directives = true;
+    let mut profile = false;
     let mut out: Option<String> = None;
     let mut input: Option<String> = None;
     let mut it = args.iter();
@@ -190,6 +195,7 @@ fn build(args: &[String]) -> ExitCode {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--debug" => mode = Mode::Debug,
+            "--profile" => profile = true,
             "--no-line" => line_directives = false,
             "--gen" => root = kpc::RootKind::Gen,
             "--brute" => root = kpc::RootKind::Brute,
@@ -215,6 +221,10 @@ fn build(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
+    if profile && mode == Mode::Debug {
+        eprintln!("--profile と --debug は一緒に使えない\n{USAGE}");
+        return ExitCode::from(2);
+    }
     let path = Path::new(&input);
     let text = match std::fs::read(path) {
         Ok(t) => t,
@@ -226,6 +236,8 @@ fn build(args: &[String]) -> ExitCode {
     let out = out.unwrap_or_else(|| {
         let ext = if mode == Mode::Debug {
             "debug.cpp"
+        } else if profile {
+            "profile.cpp"
         } else {
             "cpp"
         };
@@ -241,6 +253,7 @@ fn build(args: &[String]) -> ExitCode {
         mode,
         root,
         line_directives,
+        profile,
         src_name: file_name(&input),
         out_name: if out == "-" {
             "main.cpp".into()
@@ -254,6 +267,7 @@ fn build(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     };
     if mode == Mode::Submit
+        && !profile
         && let Some(w) = kpc::samples::size_warning(&emitted.cpp)
     {
         eprintln!("{w}");
@@ -298,6 +312,7 @@ fn build_debug(text: &[u8], src_name: &str, root: kpc::RootKind, tag: &str) -> O
             mode: Mode::Debug,
             root,
             line_directives: true,
+            profile: false,
             src_name: src_name.to_string(),
             out_name: format!("{tag}.cpp"),
         };
@@ -589,6 +604,139 @@ fn stress(args: &[String]) -> ExitCode {
     println!("{iter} 回とも一致");
     let _ = std::fs::remove_dir_all(work_dir());
     ExitCode::SUCCESS
+}
+
+/// `kpc profile`：行ごとの実行回数（`docs/design/visual.md` 2 章）。
+fn profile(args: &[String]) -> ExitCode {
+    use std::io::{IsTerminal, Read};
+    let (mut use_gen, mut json) = (false, false);
+    let (mut seed, mut limit) = (1u64, 10u64);
+    let mut input: Vec<String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--gen" => use_gen = true,
+            "--json" => json = true,
+            "--seed" | "--limit" => {
+                let v = it.next().and_then(|s| s.parse::<u64>().ok());
+                match v {
+                    Some(v) if a == "--seed" => seed = v,
+                    Some(v) if (1..=3600).contains(&v) => limit = v,
+                    _ => {
+                        eprintln!("{a} の後の数が正しくない\n{USAGE}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            s if s.starts_with('-') => {
+                eprintln!("知らないオプション: {s}\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            s => input.push(s.to_string()),
+        }
+    }
+    if input.len() != 1 {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let (path, text) = match read_input(&input) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let name = file_name_of(&path);
+    let dir = work_dir();
+    let r = profile_run(&text, &name, &dir, use_gen.then_some(seed), limit, || {
+        let mut b = Vec::new();
+        std::io::stdin().read_to_end(&mut b).map(|_| b)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let (out, run) = match r {
+        Ok(x) => x,
+        Err(m) => {
+            eprint!("{}", show(m.as_bytes()));
+            return ExitCode::from(1);
+        }
+    };
+    let p = kpc::profile::parse(&out);
+    let Some(p) = p else {
+        let why = failure(&run).unwrap_or_else(|| "結果が無い".into());
+        eprintln!("計測できなかった: {why}\n{}", show(&run.stderr));
+        return ExitCode::from(1);
+    };
+    if json {
+        print!("{out}");
+    } else {
+        let color = std::io::stdout().is_terminal();
+        print!("{}", kpc::profile::render(&text, &p, color));
+    }
+    if !p.finished {
+        eprintln!("{limit} 秒で終わらなかったので、そこまでの回数");
+    }
+    eprint!("{}", show(&run.stderr));
+    ExitCode::SUCCESS
+}
+
+/// 計測用にコンパイルして 1 回動かす。`seed` があれば `gen` の出力を、無ければ `stdin` を入力にする。
+/// 結果の JSON と実行の結果を返す。
+fn profile_run(
+    text: &[u8],
+    name: &str,
+    dir: &Path,
+    seed: Option<u64>,
+    limit: u64,
+    stdin: impl FnOnce() -> std::io::Result<Vec<u8>>,
+) -> Result<(String, kpc::judge::Run), String> {
+    let compile = |root: kpc::RootKind, profile: bool, tag: &str| {
+        let outcome = kpc::convert(
+            text,
+            &kpc::Options {
+                mode: Mode::Submit,
+                root,
+                line_directives: false,
+                profile,
+                src_name: name.to_string(),
+                out_name: format!("{tag}.cpp"),
+            },
+        );
+        let Some(e) = outcome.emitted else {
+            return Err(outcome.diagnostics);
+        };
+        if profile {
+            eprint!("{}", outcome.diagnostics);
+        }
+        let Some(g) = kpc::gxx::find() else {
+            return Err("g++ が見つからない（KPC_GXX で指定できる）".into());
+        };
+        let (cpp, exe) = (dir.join(format!("{tag}.cpp")), dir.join(tag));
+        std::fs::write(&cpp, e.cpp).map_err(|e| format!("{}: 書けない: {e}", cpp.display()))?;
+        g.compile(&cpp, &exe, Mode::Submit)?;
+        Ok(exe)
+    };
+    let main = compile(kpc::RootKind::Top, true, "main")?;
+    let io = |e: std::io::Error| format!("実行できない: {e}");
+    let input = match seed {
+        None => stdin().map_err(io)?,
+        Some(s) => {
+            let exe = compile(kpc::RootKind::Gen, false, "gen")?;
+            let g = kpc::judge::run(&exe, &[s.to_string()], &[], RUN_LIMIT).map_err(io)?;
+            if let Some(why) = failure(&g) {
+                return Err(format!(
+                    "gen が失敗した（シード {s}）: {why}\n{}",
+                    show(&g.stderr)
+                ));
+            }
+            g.stdout
+        }
+    };
+    let out = dir.join("profile.json");
+    let env = [
+        ("KPC_PROFILE_OUT", out.to_string_lossy().into_owned()),
+        ("KPC_PROFILE_LIMIT_MS", (limit * 1000).to_string()),
+    ];
+    // 時間切れの結果はプログラムが自分で書くので、外から止めるのは余裕を見て少し後
+    let wait = std::time::Duration::from_secs(limit + 5);
+    let run = kpc::judge::run_with_env(&main, &env, &input, wait).map_err(io)?;
+    Ok((std::fs::read_to_string(&out).unwrap_or_default(), run))
 }
 
 /// `kpc lsp`：言語サーバー。

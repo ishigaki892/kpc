@@ -62,6 +62,7 @@ pub fn build_debug(
         mode: Mode::Debug,
         root,
         line_directives: true,
+        profile: false,
         src_name: src_name.to_string(),
         out_name: format!("{tag}.cpp"),
     };
@@ -130,6 +131,7 @@ impl Driver for LspDriver {
             mode: if submit { Mode::Submit } else { Mode::Debug },
             root: RootKind::Top,
             line_directives: true,
+            profile: false,
             src_name: "main.kp".into(),
             out_name: "main.cpp".into(),
         };

@@ -110,8 +110,28 @@ pub fn run_cancellable(
     limit: Duration,
     cancel: &AtomicBool,
 ) -> std::io::Result<Run> {
-    let mut child = Command::new(exe)
-        .args(args)
+    run_command(Command::new(exe).args(args), input, limit, cancel)
+}
+
+/// [`run`] と同じ。環境変数を足して動かす。
+pub fn run_with_env(
+    exe: &Path,
+    env: &[(&str, String)],
+    input: &[u8],
+    limit: Duration,
+) -> std::io::Result<Run> {
+    let mut c = Command::new(exe);
+    c.envs(env.iter().map(|(k, v)| (k, v)));
+    run_command(&mut c, input, limit, &AtomicBool::new(false))
+}
+
+fn run_command(
+    command: &mut Command,
+    input: &[u8],
+    limit: Duration,
+    cancel: &AtomicBool,
+) -> std::io::Result<Run> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -65,6 +65,7 @@ fn diagnostics_match_build() {
             mode: kpc::Mode::Debug,
             root: kpc::RootKind::Top,
             line_directives: true,
+            profile: false,
             src_name: "main.kp".into(),
             out_name: "main.cpp".into(),
         };

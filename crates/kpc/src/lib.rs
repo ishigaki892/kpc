@@ -5,6 +5,7 @@
 
 pub mod gxx;
 pub mod judge;
+pub mod profile;
 pub mod samples;
 
 use kpc_base::{DiagnosticSink, SourceFile, StrTable};
@@ -20,6 +21,8 @@ pub struct Options {
     pub root: RootKind,
     /// デバッグ用に `#line` を入れるか（`--no-line` で false）。
     pub line_directives: bool,
+    /// 行ごとの実行回数を数える C++ にするか（`--profile`。`mode` は提出用にする）。
+    pub profile: bool,
     /// `#line` と実行時エラーに書く元のファイル名。
     pub src_name: String,
     /// 出力のファイル名（`#line` で出力の行に戻すときに書く）。
@@ -130,6 +133,7 @@ fn convert_inner(text: &[u8], opts: &Options) -> Outcome {
             src_name: opts.src_name.clone(),
             out_name: opts.out_name.clone(),
             line_directives: opts.line_directives,
+            profile: opts.profile,
         },
     );
     Outcome {

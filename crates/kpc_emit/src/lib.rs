@@ -21,6 +21,8 @@ pub struct EmitOptions {
     pub out_name: String,
     /// デバッグ用で `#line` を入れるか（`--no-line` で外す）。
     pub line_directives: bool,
+    /// 行ごとの実行回数を数えるコードを入れるか（`kpc build --profile`。提出用の C++ が元）。
+    pub profile: bool,
 }
 
 pub struct Emitted {
@@ -40,6 +42,9 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         src,
         opts,
         mode: prog.mode,
+        prof: Vec::new(),
+        prof_at: 0,
+        prof_loops: 0,
     };
     w.header();
     // 1 段目
@@ -118,6 +123,11 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
             for l in dbg.lines() {
                 w.line(l.to_string());
             }
+        }
+    }
+    if opts.profile {
+        for l in include_str!("../runtime/prof.cpp").lines() {
+            w.line(l.to_string());
         }
     }
     w.blank();
@@ -228,9 +238,7 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
     for f in &prog.funcs {
         w.at_source(f.span);
         w.line(format!("{} {{", signature(f)));
-        w.indent += 1;
-        w.stmts(&f.body);
-        w.indent -= 1;
+        w.fn_body(f.span, &f.body);
         w.line("}".into());
         w.at_output();
         w.blank();
@@ -238,9 +246,7 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
     for f in prog.acls.iter().flat_map(|a| &a.funcs) {
         w.at_source(f.span);
         w.line(format!("{} {{", signature(f)));
-        w.indent += 1;
-        w.stmts(&f.body);
-        w.indent -= 1;
+        w.fn_body(f.span, &f.body);
         w.line("}".into());
         w.at_output();
         w.blank();
@@ -248,13 +254,12 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
     for c in &prog.closures {
         w.at_source(c.op.span);
         w.line(format!("{} const {{", signature(&c.op)));
-        w.indent += 1;
-        w.stmts(&c.op.body);
-        w.indent -= 1;
+        w.fn_body(c.op.span, &c.op.body);
         w.line("}".into());
         w.at_output();
         w.blank();
     }
+    w.prof_loops = 0;
     // 12 段目：main。@stack があれば最上位の文を kp_main_body() に出す（9.1）
     w.at_output();
     if prog.settings.stack.is_some() {
@@ -292,6 +297,9 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
     w.line("return 0;".into());
     w.indent -= 1;
     w.line("}".into());
+    if opts.profile {
+        w.profile_tables();
+    }
 
     let (lldb, gdb) = if prog.mode == Mode::Debug {
         debugger_settings(prog)
@@ -316,6 +324,15 @@ pub fn strip_line_directives(cpp: &str) -> String {
     s
 }
 
+/// 回数を数える場所の種類。元の位置と合わせて 1 つの場所を表す。
+#[derive(Clone, Copy, PartialEq)]
+enum Counted {
+    Call,
+    Stmt,
+    /// 関数の中で何番目のループか（1 つの文が 2 重のループになることがある）
+    Loop(u32),
+}
+
 struct Writer<'a> {
     out: Vec<String>,
     indent: usize,
@@ -327,6 +344,13 @@ struct Writer<'a> {
     src: &'a SourceFile,
     opts: &'a EmitOptions,
     mode: Mode,
+    /// 回数を数える場所（`opts.profile` のときだけ）。同じ関数の別インスタンスの同じ場所は
+    /// 1 つの番号にまとめて合計する。
+    prof: Vec<(u32, Counted)>,
+    /// 今の文の元の位置。
+    prof_at: u32,
+    /// 今の関数で出したループの数。
+    prof_loops: u32,
 }
 
 impl Writer<'_> {
@@ -378,6 +402,60 @@ impl Writer<'_> {
         self.user_line = None;
     }
 
+    /// 関数の本体。呼ばれた回数を、定義の書いてある行で数える。
+    fn fn_body(&mut self, span: kpc_base::Span, body: &[CStmt]) {
+        self.indent += 1;
+        self.prof_at = span.lo;
+        self.prof_loops = 0;
+        self.count(Counted::Call);
+        self.stmts(body);
+        self.indent -= 1;
+    }
+
+    /// 今の位置に来た回数を数える（`opts.profile` のときだけ）。
+    fn count(&mut self, kind: Counted) {
+        if !self.opts.profile {
+            return;
+        }
+        let key = (self.prof_at, kind);
+        let i = self.prof.iter().position(|k| *k == key);
+        let i = i.unwrap_or_else(|| {
+            self.prof.push(key);
+            self.prof.len() - 1
+        });
+        self.line(format!("kp_prof_hit({i});"));
+    }
+
+    /// ループの本体。1 周ごとにループの書いてある行も数える（内包表記などの 1 行のループも重さが見える）。
+    fn loop_body(&mut self, body: &[CStmt]) {
+        let at = self.prof_at;
+        self.indent += 1;
+        self.prof_loops += 1;
+        self.count(Counted::Loop(self.prof_loops));
+        self.stmts(body);
+        self.indent -= 1;
+        self.prof_at = at;
+    }
+
+    /// 数える場所の表。空の配列は作れないので、1 つ余分に取る。
+    fn profile_tables(&mut self) {
+        let n = self.prof.len();
+        let lines: Vec<String> = self
+            .prof
+            .iter()
+            .map(|(lo, _)| self.src.line_col(*lo).line.to_string())
+            .collect();
+        self.blank();
+        self.line(format!("u64 kp_prof_n[{}]{{}};", n + 1));
+        self.line(format!(
+            "const int kp_prof_line[{}] = {{{}}};",
+            n + 1,
+            lines.join(", ")
+        ));
+        self.line(format!("const int kp_prof_size = {n};"));
+        self.line("static kp_prof_guard kp_prof;".into());
+    }
+
     /// 0 段目：先頭コメント（9.4）。
     fn header(&mut self) {
         let name = &self.opts.src_name;
@@ -411,7 +489,11 @@ impl Writer<'_> {
 
     fn stmt(&mut self, s: &CStmt) {
         match s {
-            CStmt::Line(span) => self.at_source(*span),
+            CStmt::Line(span) => {
+                self.at_source(*span);
+                self.prof_at = span.lo;
+                self.count(Counted::Stmt);
+            }
             CStmt::Decl { .. } => {
                 let t = self.decl_text(s);
                 self.line(format!("{t};"));
@@ -461,9 +543,7 @@ impl Writer<'_> {
             CStmt::While { cond, body } => {
                 let c = self.expr(cond, 0);
                 self.line(format!("while ({c}) {{"));
-                self.indent += 1;
-                self.stmts(body);
-                self.indent -= 1;
+                self.loop_body(body);
                 self.line("}".into());
             }
             CStmt::For {
@@ -476,9 +556,7 @@ impl Writer<'_> {
                 let c = self.expr(cond, 0);
                 let st = self.expr(step, 0);
                 self.line(format!("for ({i}; {c}; {st}) {{"));
-                self.indent += 1;
-                self.stmts(body);
-                self.indent -= 1;
+                self.loop_body(body);
                 self.line("}".into());
             }
             CStmt::RangeFor {
@@ -495,9 +573,7 @@ impl Writer<'_> {
                     RefKind::Ref => format!("{}&", ctype(ty)),
                 };
                 self.line(format!("for ({t} {var} : {it}) {{"));
-                self.indent += 1;
-                self.stmts(body);
-                self.indent -= 1;
+                self.loop_body(body);
                 self.line("}".into());
             }
             CStmt::Block(b) => {
