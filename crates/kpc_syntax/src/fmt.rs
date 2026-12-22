@@ -879,7 +879,13 @@ impl Writer<'_> {
             .iter()
             .rposition(|&b| b == b'\n')
             .map_or(0, |p| p + 1);
-        let delta = (line * 4) as isize - width(&self.src[line_lo..]).0 as isize;
+        // 行の頭が前の複数行のコメントの中なら、その行の字下げは分からないのでずらさない
+        let i = self.atoms.partition_point(|x| (x.lo as usize) < line_lo);
+        let delta = if i > 0 && self.atoms[i - 1].hi as usize > line_lo {
+            0
+        } else {
+            (line * 4) as isize - width(&self.src[line_lo..]).0 as isize
+        };
         let lines: Vec<&[u8]> = text.split(|&b| b == b'\n').collect();
         for (k, l) in lines.iter().enumerate() {
             // `fixed` は「この行の頭が文字列・ブロックコメントの中」

@@ -295,6 +295,11 @@ fn comment_in_expression_keeps_the_statement() {
         "if a {\n  x=a+ // 左  \n    b+\"\"\"p  \n  q\"\"\"\n  y=1\n}",
         "if a {\n    x=a+ // 左\n      b+\"\"\"p  \n  q\"\"\"\n    y = 1\n}\n",
     );
+    // 複数行のコメントの終わりと同じ行から始まる文
+    check(
+        "/* a\n   b */ for i in 5/* c */..n {\n    f(i)\n}",
+        "/* a\n   b */ for i in 5/* c */..n {\n    f(i)\n}\n",
+    );
     // 外側の文は整形する
     check(
         "if a{\nx=1+/* c */2\ny=3\n}",
