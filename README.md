@@ -1,6 +1,6 @@
 # kpc
 
-競技プログラミング専用の言語（拡張子 `.kp`）を、AtCoder に提出できる C++ 1 ファイルに変換する変換器です。言語仕様は `docs/spec.md`、設計は `docs/design/` にあります。
+競技プログラミング専用の言語（拡張子 `.kp`）を、AtCoder に提出できる C++ 1 ファイルに変換する変換器です。文法のまとめは [`docs/grammar.md`](docs/grammar.md)、言語仕様は `docs/spec.md`、設計は `docs/design/` にあります。
 
 ## 入れ方
 
