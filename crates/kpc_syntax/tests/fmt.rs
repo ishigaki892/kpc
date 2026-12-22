@@ -245,6 +245,75 @@ fn one_line_blocks() {
     );
 }
 
+/// 値の `if` をつないだ演算子の後ろで改行する（5.3）。
+#[test]
+fn joined_ifs() {
+    check(
+        "a = if x {1} else {0} + if y {1} else {0} + if z {1} else if zz {2} else {0}",
+        "a = if x { 1 } else { 0 } +\n    if y { 1 } else { 0 } +\n    if z { 1 } else if zz { 2 } else { 0 }\n",
+    );
+    // 両側に `if` がある演算子だけ。1 行に `if` が 1 つずつになる
+    check(
+        "a = n + 2 * if x {1} else {0} - if y {1} else {0} * 3 + 4",
+        "a = n + 2 * if x { 1 } else { 0 } -\n    if y { 1 } else { 0 } * 3 + 4\n",
+    );
+    lines(&[
+        ("a = n+if x {1} else {0}", "a = n + if x { 1 } else { 0 }"),
+        ("a = if x {1} else {0}+n", "a = if x { 1 } else { 0 } + n"),
+        (
+            "a = f(if x {1} else {0})+if y {1} else {0}",
+            "a = f(if x { 1 } else { 0 }) + if y { 1 } else { 0 }",
+        ),
+        (
+            "a = [if x {1} else {0},if y {1} else {0}]",
+            "a = [if x { 1 } else { 0 }, if y { 1 } else { 0 }]",
+        ),
+        (
+            "s = f\"{if x {1} else {0} + if y {1} else {0}}\"",
+            "s = f\"{if x {1} else {0} + if y {1} else {0}}\"",
+        ),
+    ]);
+    // 括弧と単項の中の `if` も数える
+    check(
+        "a = (if x {1} else {0})+ -(if y {1} else {0})",
+        "a = (if x { 1 } else { 0 }) +\n    -(if y { 1 } else { 0 })\n",
+    );
+    check(
+        "print(if x {1} else {0}+if y {1} else {0}, 2)",
+        "print(if x { 1 } else { 0 } +\n    if y { 1 } else { 0 }, 2)\n",
+    );
+    // もう改行してあるもの、複数行の `if`
+    check(
+        "a = if x {1} else {0} +\nif y {\n1\n} else {\n0\n} + if z {1} else {0}",
+        "a = if x { 1 } else { 0 } +\n    if y {\n        1\n    } else {\n        0\n    } +\n    if z { 1 } else { 0 }\n",
+    );
+    // 直にこの形のある短い関数は改行する
+    check(
+        "fn f(x, y) { if x {1} else {0} + if y {1} else {0} }",
+        "fn f(x, y) {\n    if x { 1 } else { 0 } +\n        if y { 1 } else { 0 }\n}\n",
+    );
+    check(
+        "for i in 0..n { a += if x {1} else {0} + if y {1} else {0} }",
+        "for i in 0..n {\n    a += if x { 1 } else { 0 } +\n        if y { 1 } else { 0 }\n}\n",
+    );
+    // 1 行のまま残すブロックの中は変えない
+    lines(&[
+        (
+            "a.each(|x| { f(if x {1} else {0}+if y {1} else {0}) })",
+            "a.each(|x| { f(if x { 1 } else { 0 } + if y { 1 } else { 0 }) })",
+        ),
+        (
+            "a = if z { if x {1} else {0}+if y {1} else {0} } else { 0 }",
+            "a = if z { if x { 1 } else { 0 } + if y { 1 } else { 0 } } else { 0 }",
+        ),
+    ]);
+    // 途中にコメントのある文は元のまま
+    check(
+        "a=if x {1} else {0} + /* c */ if y {1} else {0}",
+        "a=if x {1} else {0} + /* c */ if y {1} else {0}\n",
+    );
+}
+
 #[test]
 fn comments() {
     check(

@@ -227,6 +227,10 @@ struct Roles {
     split: BTreeSet<u32>,
     /// ブロックと最上位の、2 つ目からの文の始まり
     seps: BTreeSet<u32>,
+    /// 値の `if` をつないだ二項演算子の、右側の始まり。ここで改行する（5.3）
+    joins: BTreeSet<u32>,
+    /// 関数の本体の `{`
+    fns: BTreeSet<u32>,
 }
 
 struct RoleVisitor<'a> {
@@ -314,6 +318,16 @@ fn is_flow(e: &Expr) -> bool {
     )
 }
 
+/// 演算子でつないだ項のどれかが `if` か。括弧と単項の中も見る。
+fn joins_if(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::If { .. } => true,
+        ExprKind::Paren(x) | ExprKind::Unary { expr: x, .. } => joins_if(x),
+        ExprKind::Binary { lhs, rhs, .. } => joins_if(rhs) || joins_if(lhs),
+        _ => false,
+    }
+}
+
 impl Visitor for RoleVisitor<'_> {
     fn visit_item(&mut self, it: &Item) {
         self.item(it.id);
@@ -349,6 +363,7 @@ impl Visitor for RoleVisitor<'_> {
     fn visit_fn(&mut self, f: &FnDecl) {
         let lo = self.lo(f.id);
         self.body(&f.body, lo);
+        self.r.fns.insert(self.lo(f.body.id));
         // 短い関数（中身が 1 つで、`if` やループの文でない）は 1 行のまま
         let long = match (f.body.stmts.as_slice(), &f.body.tail) {
             ([], None) => false,
@@ -405,6 +420,9 @@ impl Visitor for RoleVisitor<'_> {
         match &e.kind {
             ExprKind::Unary { .. } | ExprKind::FromEnd(_) => {
                 self.r.prefix.insert(lo);
+            }
+            ExprKind::Binary { lhs, rhs, .. } if joins_if(rhs) && joins_if(lhs) => {
+                self.r.joins.insert(self.lo(rhs.id));
             }
             ExprKind::Closure { .. } => {
                 self.r.closures.insert(lo);
@@ -570,8 +588,22 @@ fn keep_commented_items(src: &[u8], atoms: &[Atom], roles: &Roles) -> Vec<Atom> 
 /// 1 行に書いたブロックと、1 行に並べた文を分ける（5.3）。消す `;` の番号を返す。
 ///
 /// 1 行に書いてあって [`Roles::split`] に無いブロック（値を使う `if`、短い関数、クロージャ、`match`、
-/// 定義）は、中ごとそのまま残す。
+/// 定義）は、中ごとそのまま残す。ただし、値の `if` をつないだ式（[`Roles::joins`]）が直にある関数は
+/// 改行する。
 fn split_lines(atoms: &[Atom], roles: &Roles, brk: &mut [usize]) -> BTreeSet<usize> {
+    // `joins` を直に含むブロックの `{`
+    let mut joined: BTreeSet<usize> = BTreeSet::new();
+    let mut st: Vec<usize> = Vec::new();
+    for (i, a) in atoms.iter().enumerate() {
+        if a.opens() {
+            st.push(i);
+        } else if a.closes() {
+            st.pop();
+        }
+        if roles.joins.contains(&a.lo) {
+            joined.extend(st.iter().rfind(|&&o| is_block_brace(&atoms[o], roles)));
+        }
+    }
     let mut kept: Vec<(usize, usize)> = Vec::new(); // 残すブロック。重ならず、位置の順
     for (o, c) in matching(atoms) {
         if !is_block_brace(&atoms[o], roles)
@@ -581,7 +613,8 @@ fn split_lines(atoms: &[Atom], roles: &Roles, brk: &mut [usize]) -> BTreeSet<usi
         {
             continue;
         }
-        if roles.split.contains(&atoms[o].lo) {
+        let lo = atoms[o].lo;
+        if roles.split.contains(&lo) || (roles.fns.contains(&lo) && joined.contains(&o)) {
             brk[o + 1] = 1;
             brk[c] = 1;
         } else {
@@ -591,7 +624,13 @@ fn split_lines(atoms: &[Atom], roles: &Roles, brk: &mut [usize]) -> BTreeSet<usi
     let mut drop = BTreeSet::new();
     for n in 1..atoms.len() {
         let k = kept.partition_point(|&(_, c)| c < n);
-        if !roles.seps.contains(&atoms[n].lo) || kept.get(k).is_some_and(|&(o, _)| o < n) {
+        if kept.get(k).is_some_and(|&(o, _)| o < n) {
+            continue;
+        }
+        if roles.joins.contains(&atoms[n].lo) {
+            brk[n] = brk[n].max(1);
+        }
+        if !roles.seps.contains(&atoms[n].lo) {
             continue;
         }
         // 前の文との間の `;` とコメントのうち、同じ行にあるもの
