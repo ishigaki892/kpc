@@ -11,6 +11,7 @@ pub mod resolve;
 pub mod ty;
 pub mod typed;
 pub mod visit;
+pub mod watch;
 
 pub use dump::{dump_types, instance_name, instance_title};
 pub use hir::Hir;

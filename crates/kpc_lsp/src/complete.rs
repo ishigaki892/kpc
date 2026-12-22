@@ -550,7 +550,7 @@ fn keywords() -> Vec<Item> {
         .filter(|k| !matches!(k, Keyword::SelfKw))
         .map(|k| Item::new(k.as_str(), lt::CompletionItemKind::KEYWORD, G_KEYWORD))
         .chain(
-            ["directed", "undirected"]
+            ["directed", "undirected", "watch"]
                 .into_iter()
                 .map(|k| Item::new(k, lt::CompletionItemKind::KEYWORD, G_KEYWORD)),
         )

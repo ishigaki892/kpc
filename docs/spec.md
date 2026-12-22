@@ -581,6 +581,7 @@ read N: int, rows: [[int]; N]
 - f 文字列：`print(f"{x} {y}")`
 - `yesno(cond)`：`cond` に応じて文字列 `"Yes"` / `"No"` を**返す**関数。出力はしないので `print(yesno(ok))` と書く。表記はファイル先頭の `@yes "YES"` などで変えられる
 - `dbg(x)`：変数名と値を標準エラー出力に表示する。提出用のコードでは消える
+- `watch dist, g as tree`：変数の値の移り変わりを記録する印。`kpc build --trace` の C++ だけが記録し、提出用・デバッグ用のコードでは消える
 
 ### ファイル先頭の設定
 

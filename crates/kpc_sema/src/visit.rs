@@ -182,6 +182,11 @@ pub fn stmt_in<'a>(hir: &'a Hir, s: &'a HirStmt, cl: bool, f: &mut dyn FnMut(Nod
                 expr_in(hir, c, cl, f);
             }
         }
+        HirStmtKind::Watch(items) => {
+            for it in items {
+                expr_in(hir, &it.var, cl, f);
+            }
+        }
         HirStmtKind::Const(_) | HirStmtKind::Fn(_) => {}
     }
 }

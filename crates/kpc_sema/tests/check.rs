@@ -534,3 +534,20 @@ fn s1001_unused_value() {
         "a = [1, 2]\na.pop()\nshuffle(a)\nnext_permutation(a)\nchmin(a[0], 1)\nrand(1, 2)\nprint(a)\nh = minheap[1]\nh.pop()\nd = dsu(2)\nd.merge(0, 1)",
     );
 }
+
+#[test]
+fn s0019_watch() {
+    ok(
+        "g = [[1], [0]]\np = [0, 0]\nh = minheap[3, 1]\nd = dsu(3)\ng2 = [[(1, 2.5)]]\n\
+        watch g, g as graph, g as tree, g as grid, p as tree, p as heap, h, h as list, d as tree, g2 as graph",
+    );
+    err("x = 1\nwatch x as list", &["S0019@2:12"]);
+    err("g = [1.5]\nwatch g as graph", &["S0019@2:12"]);
+    err("g = [1]\nwatch g as foo", &["S0019@2:12"]);
+    err("const N = 3\nwatch N", &["S0019@2:7"]);
+    err("f = |x: int| x\nwatch f", &["S0019@2:7"]);
+    err("f = fenwick(3)\nwatch f", &["S0019@2:7"]);
+    err("r = 0..3\nwatch r", &["S0019@2:7"]);
+    // 実行文なので、`fn main` があれば最上位には書けない
+    err("x = 1\nwatch x\nfn main() { }", &["S0004@2:1"]);
+}

@@ -317,6 +317,19 @@ impl Printer<'_> {
                 self.w("global ");
                 self.sep_list(ns, ", ", |p, n| p.name(n));
             }
+            StmtKind::Watch(items) => {
+                self.w("watch ");
+                self.sep_list(items, ", ", |p, it| {
+                    // 最初の項目の前に括弧があると、関数の呼び出しに読まれる
+                    if let ExprKind::Name(n) = &it.var.kind {
+                        p.name(n);
+                    }
+                    if let Some(v) = &it.view {
+                        p.w(" as ");
+                        p.name(v);
+                    }
+                });
+            }
             StmtKind::Fn(f) => self.fn_decl(f),
             StmtKind::Expr { expr, semi } => {
                 self.expr(expr);

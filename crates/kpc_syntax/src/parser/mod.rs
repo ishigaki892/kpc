@@ -56,6 +56,8 @@ pub fn parse(
         brute: interner.intern("brute"),
         int1: interner.intern("int1"),
         line: interner.intern("line"),
+        watch: interner.intern("watch"),
+        as_: interner.intern("as"),
         error: interner.intern("<error>"),
     };
     let mut p = Parser {
@@ -129,6 +131,8 @@ struct Names {
     line: Sym,
     /// 名前を読めなかった所に入れる名前。
     error: Sym,
+    watch: Sym,
+    as_: Sym,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

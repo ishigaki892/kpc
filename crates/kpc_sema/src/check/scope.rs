@@ -150,6 +150,11 @@ impl Builder<'_, '_> {
                 let ts = self.s.new_scope(Some(sc), u);
                 self.block(&tc.body, ts, u);
             }
+            HirStmtKind::Watch(items) => {
+                for it in items {
+                    self.expr(&it.var, sc, unit);
+                }
+            }
             HirStmtKind::Const(_) => {}
             HirStmtKind::Fn(f) => self.func(*f, sc),
         }

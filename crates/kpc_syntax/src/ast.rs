@@ -233,6 +233,8 @@ pub enum StmtKind {
     Read(Vec<ReadItem>),
     Nonlocal(Vec<Ident>),
     Global(Vec<Ident>),
+    /// `watch dist, g as tree`（可視化 3 章）。
+    Watch(Vec<WatchItem>),
     /// ネストした関数。
     Fn(FnDecl),
     /// `semi` は `;` が付いていたか。
@@ -240,6 +242,14 @@ pub enum StmtKind {
         expr: Expr,
         semi: bool,
     },
+}
+
+/// `watch` の 1 つ。`var` は変数の名前（`ExprKind::Name`）、`view` は `as` の後の見せ方。
+#[derive(Clone, PartialEq, Debug)]
+pub struct WatchItem {
+    pub id: NodeId,
+    pub var: Expr,
+    pub view: Option<Ident>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

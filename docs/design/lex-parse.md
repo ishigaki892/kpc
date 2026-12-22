@@ -87,7 +87,7 @@ enum TokenKind {
 | --- | --- | --- |
 | 文と式のキーワード | `fn` `let` `const` `mut` `ref` `self` `if` `else` `match` `for` `in` `not` `while` `loop` `break` `continue` `return` `struct` `impl` `enum` `nonlocal` `global` `read` `testcases` `memo` `true` `false` | 予約語。変数名に使えない |
 | 型名 | `int` `i128` `float` `f80` `bool` `char` `str` `mint` `dmint` `range` `deque` `set` `multiset` `ordset` `ordmultiset` `map` `hashmap` `hashset` `minheap` `maxheap` | 予約語（全体設計書 未決 5 の決定） |
-| 文脈キーワード | `mod` `sample` `gen` `brute` `int1` `line` | 識別子として出し、構文解析が決まった位置でだけキーワードとして読む（6.2・6.10） |
+| 文脈キーワード | `mod` `sample` `gen` `brute` `int1` `line` `watch` | 識別子として出し、構文解析が決まった位置でだけキーワードとして読む（6.2・6.4・6.10） |
 | 名前解決が決める名前 | `undirected` `directed`、`INF` `INT_MIN` `INT_MAX` `I128_MIN` `I128_MAX` `PI` `E` `DIR4` `DIR8`、組み込み関数 | 構文解析では普通の名前。意味は名前解決が決める（12 章の修正 4） |
 
 `.` と `::` の直後では、上の 2 種類の予約語もすべてメンバー名として読む（`a.map(...)`、`x.in` も構文上は読める）。このため識別子の表には最初から予約語の綴りも登録しておき、`Kw` から `Sym` をすぐ引けるようにする。
@@ -345,7 +345,7 @@ const_item   = 'const' IDENT [ ':' type ] '=' expr ;
 
 ```
 block        = '{' sep_list( stmt, SEP ) '}' ;
-stmt         = let_stmt | const_item | decl_stmt | read_stmt | assign_stmt
+stmt         = let_stmt | const_item | decl_stmt | read_stmt | watch_stmt | assign_stmt
              | fn_item | expr_stmt ;
 let_stmt     = 'let' IDENT [ ':' type ] '=' expr
              | 'let' let_place { ',' let_place } [ ':' type ] '=' expr { ',' expr } ;   (* 型は左辺全体のタプルの型。 先頭が ( か _、または名前の次が , のとき *)
@@ -353,6 +353,8 @@ let_place    = IDENT | '_' | '(' let_place ',' [ let_place { ',' let_place } [ '
 decl_stmt    = ( 'nonlocal' | 'global' ) IDENT { ',' IDENT } ;
 read_stmt    = 'read' read_item { ',' read_item } ;
 read_item    = IDENT ':' read_type ;
+watch_stmt   = 'watch' watch_item { ',' watch_item } ;    (* 同じ行の次のトークンが識別子のときだけ *)
+watch_item   = IDENT [ 'as' IDENT ] ;
 assign_stmt  = expr { ',' expr } '=' expr { ',' expr }     (* 左辺は読んだ後で作り直す。8.4 *)
              | IDENT ':' type '=' expr
              | expr assign_op expr ;
@@ -363,6 +365,7 @@ expr_stmt    = expr ;
 
 - `const_item` は最上位だけ（6.2）。文法上はここにも置き、ブロックの中なら P0016 にする
 - `nonlocal` と `global` は、関数・クロージャ・`testcases` の本体の先頭（ほかの文より前）にだけ書ける。後ろに書いたとき、最上位に書いたとき、`if`・`for` などの内側のブロックに書いたときはどれも P0015
+- `watch` は、文の先頭で同じ行の次が識別子のときだけ文として読む。`watch = 3`・`watch(x)` は普通の名前。`as` も `watch` の項目の中だけのキーワードで、見せ方の名前が合うかは意味検査が見る（S0019。可視化 3.1）。`watch g[0]` のように名前の後に `[`・`(`・`.` が続けば P0038
 - どの文も、同じ行に次の文を続けるには `;` が要る。`}` で終わる式やネストした関数の定義も同じ（4.7）
 - 代入の読み方は 8.4 で詳しく書く。左辺と右辺の数の扱いは 7.7
 - `let` の左辺は名前 1 つか、名前と `_` のタプル（入れ子も）。`let a, b = 1, 2` のように括弧なしでも書け、左辺と右辺の数の扱いは 7.7 と同じ。左辺は代入と同じく式として読んでから作り直し（8.4）、要素やフィールドが混じっていれば P0034。型注釈は後ろにまとめて `let (a, b): (int, float) = v` と書く（型は左辺全体のタプルの型。`let a, b: (int, float) = 1, 2` も同じ）
@@ -905,6 +908,7 @@ NodeId は構文解析が振り、名前解決も型推論も同じ番号を使�
 | P0034 | `let` のタプルの左辺の誤り | `let (a, b[0]) = v` | 要素なら「`let` を外す」 |
 | P0036 | ラベルの後にループが無い | `'a: x = 1` |  |
 | P0037 | 空の `memo[]` | `memo[] fn f(i)` |  |
+| P0038 | `watch` に変数の名前でない式 | `watch g[0]` | 変数の全体を `watch` するか、見たい値を変数に入れる |
 | P1001（警告） | 行頭の `-` で始まる、値を使わない式文 | `a = b` の次の行の `-c` | 前の行に続けるなら行末に `-` |
 
 全体設計書 6.1 で名前解決が検査すると決めたもの（ループの外の `break`、`loop` 以外の `break 値`、関数の外の `return`、既定値の並び）は、構文解析では検査しない。まだ使っていない番号（P0014、P0035）は実装中に足すもののために空けてある。

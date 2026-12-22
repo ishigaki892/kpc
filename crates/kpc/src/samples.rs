@@ -63,6 +63,7 @@ pub fn build_debug(
         root,
         line_directives: true,
         profile: false,
+        trace: false,
         src_name: src_name.to_string(),
         out_name: format!("{tag}.cpp"),
     };
@@ -132,6 +133,7 @@ impl Driver for LspDriver {
             root: RootKind::Top,
             line_directives: true,
             profile: false,
+            trace: false,
             src_name: "main.kp".into(),
             out_name: "main.cpp".into(),
         };

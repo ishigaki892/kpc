@@ -1754,6 +1754,15 @@ impl<'a> Resolver<'a> {
                 }
                 HirStmtKind::Read(v)
             }
+            ast::StmtKind::Watch(items) => HirStmtKind::Watch(
+                items
+                    .iter()
+                    .map(|it| HirWatch {
+                        var: self.expr(&it.var, true),
+                        view: it.view.map(|n| (n.sym, n.id)),
+                    })
+                    .collect(),
+            ),
             ast::StmtKind::Global(names) => {
                 for n in names {
                     self.declare_global(*n);

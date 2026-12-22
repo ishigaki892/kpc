@@ -38,6 +38,7 @@ pub mod codes {
     pub const MEMO_KEY: Code = Code::new(Stage::S, 16);
     pub const GEN_TOUCHES_TOP: Code = Code::new(Stage::S, 17);
     pub const FLOAT_RANGE: Code = Code::new(Stage::S, 18);
+    pub const BAD_WATCH: Code = Code::new(Stage::S, 19);
     pub const UNUSED_VALUE: Code = Code::new(Stage::S, 1001);
 }
 
@@ -293,7 +294,63 @@ impl Checker<'_> {
                 self.expr(v);
             }
             HirStmtKind::Fn(_) => {}
+            HirStmtKind::Watch(items) => {
+                for it in items {
+                    self.expr(&it.var);
+                    self.watch(it);
+                }
+            }
         }
+    }
+
+    /// `watch x as view`（可視化 3.1）：変数で、値を記録できる型で、見せ方が型に合うか（S0019）。
+    fn watch(&mut self, it: &HirWatch) {
+        let at = self.span(it.var.id);
+        let is_var = matches!(&it.var.kind, HirExprKind::Var(s)
+            if !matches!(self.hir.sym(*s).kind, SymbolKind::Const(_)));
+        if !is_var {
+            if !self.ty(it.var.id).is_error() {
+                let d = Diagnostic::new(codes::BAD_WATCH, at, "`watch` に書けるのは変数だけ")
+                    .help("値の変わる変数を書く");
+                self.push(d);
+            }
+            return;
+        }
+        let t = self.ty(it.var.id).clone();
+        if t.is_error() {
+            return;
+        }
+        if !crate::watch::recordable(self.hir, self.typed, &t) {
+            let d = Diagnostic::new(
+                codes::BAD_WATCH,
+                at,
+                format!("型 {} の値は `watch` で記録できない", self.show(&t)),
+            )
+            .help("中身を `[int]` などの変数に写して、そちらを `watch` する");
+            self.push(d);
+            return;
+        }
+        let Some((sym, id)) = it.view else {
+            return;
+        };
+        use crate::watch::View;
+        let name = self.interner.resolve(sym).to_string();
+        let d = match View::from_name(&name) {
+            Some(v) if v.fits(&t) => return,
+            Some(v) => Diagnostic::new(
+                codes::BAD_WATCH,
+                self.span(id),
+                format!("型 {} の値は `{name}` で見せられない", self.show(&t)),
+            )
+            .help(v.wants()),
+            None => Diagnostic::new(
+                codes::BAD_WATCH,
+                self.span(id),
+                format!("`{name}` という見せ方は無い"),
+            )
+            .help("`as` の後には list・grid・graph・tree・heap のどれかを書く。省けば型で決まる"),
+        };
+        self.push(d);
     }
 
     fn read_ty(&mut self, t: &HirReadType) {

@@ -174,6 +174,23 @@ fn decode(text: &str, toks: &[lt::SemanticToken]) -> String {
 }
 
 #[test]
+fn semantic_watch() {
+    let text = "g = [[1]]\nwatch g as tree, g\nwatch = 1\n";
+    let s = analyze(text.as_bytes(), 1, Encoding::Utf16);
+    let toks = syntax::semantic_tokens(&s, false, &|_| None);
+    let d = decode(text, &toks.data);
+    let kw: Vec<&str> = d.lines().filter(|l| l.contains(" keyword ")).collect();
+    assert_eq!(
+        kw,
+        [
+            "1:0 5 keyword watch",
+            "1:8 2 keyword as",
+            "1:11 4 keyword tree"
+        ]
+    );
+}
+
+#[test]
 fn semantic_lexical() {
     let text = "mod 7\nsample \"\"\"\n\"\"\" -> \"\"\"\n\"\"\"\nread n: int1, s: line\n'outer: for i in 0..n {\n    x = f\"{i}あ\" + \"\"\"a\nbc\"\"\"\n    break 'outer\n}\ngen { print(1.5, 'c', true) }\n";
     let s = analyze(text.as_bytes(), 1, Encoding::Utf16);

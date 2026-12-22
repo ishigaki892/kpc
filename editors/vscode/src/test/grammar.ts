@@ -71,6 +71,8 @@ async function main(): Promise<void> {
   assert.strictEqual(find("mod 998244353", "mod"), "keyword.other.kp");
   assert.strictEqual(find("gen {", "gen"), "keyword.other.kp");
   assert.notStrictEqual(find("gen = 3", "gen"), "keyword.other.kp");
+  assert.strictEqual(find("watch g as tree", "watch"), "keyword.other.kp");
+  assert.notStrictEqual(find("watch = 3", "watch"), "keyword.other.kp");
   assert.notStrictEqual(find("x = mod + 1", "mod"), "keyword.other.kp");
   assert.strictEqual(find("// if 1", "// if 1"), "comment.line.double-slash.kp");
   console.log("grammar: ok");

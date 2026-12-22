@@ -1,0 +1,22 @@
+// `watch` は提出用・デバッグ用では何もしない（可視化 3 章）
+struct P { x: int, s: str }
+g = [[1, 2], [0], [0]]
+dist = [-1; 3]
+q = deque[0]
+p = P { x: 1, s: "a" }
+watch dist, q, p
+watch g as graph
+dist[0] = 0
+while len(q) > 0 {
+    v = q.pop_front()
+    watch v
+    for u in g[v] {
+        if dist[u] == -1 {
+            dist[u] = dist[v] + 1
+            q.push_back(u)
+        }
+    }
+}
+p.x += 1
+watch = 3
+print(watch, p.x, dist)

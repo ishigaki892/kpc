@@ -253,6 +253,17 @@ impl SexprPrinter<'_> {
                 self.list("nonlocal", ns.iter().map(|n| self.name(n)).collect())
             }
             StmtKind::Global(ns) => self.list("global", ns.iter().map(|n| self.name(n)).collect()),
+            StmtKind::Watch(items) => self.list(
+                "watch",
+                items
+                    .iter()
+                    .map(|it| {
+                        let mut v = vec![self.expr(&it.var)];
+                        v.extend(it.view.as_ref().map(|n| self.name(n)));
+                        self.paren_list(v)
+                    })
+                    .collect(),
+            ),
             StmtKind::Fn(f) => self.fn_decl(f),
             StmtKind::Expr { expr, semi } => {
                 self.list(if *semi { "expr;" } else { "expr" }, vec![self.expr(expr)])

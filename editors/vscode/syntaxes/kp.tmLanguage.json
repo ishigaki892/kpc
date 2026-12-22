@@ -154,8 +154,8 @@
       }
     },
     "context-keywords": {
-      "comment": "文脈キーワード：行頭の mod・sample・gen・brute（識別子としても使えるので、続く形で見分ける）",
-      "match": "^\\s*(?:(mod)\\b(?=[ \\t]+\\w)|(sample)\\b(?=\\s*\\\"|\\s*$)|(gen|brute)\\b(?=\\s*\\{))",
+      "comment": "文脈キーワード：行頭の mod・sample・gen・brute・watch（識別子としても使えるので、続く形で見分ける）",
+      "match": "^\\s*(?:(mod)\\b(?=[ \\t]+\\w)|(sample)\\b(?=\\s*\\\"|\\s*$)|(gen|brute)\\b(?=\\s*\\{)|(watch)\\b(?=[ \\t]+(?!in\\b)[A-Za-z_]))",
       "captures": {
         "1": {
           "name": "keyword.other.kp"
@@ -164,6 +164,9 @@
           "name": "keyword.other.kp"
         },
         "3": {
+          "name": "keyword.other.kp"
+        },
+        "4": {
           "name": "keyword.other.kp"
         }
       }

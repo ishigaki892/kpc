@@ -23,6 +23,8 @@ pub struct EmitOptions {
     pub line_directives: bool,
     /// 行ごとの実行回数を数えるコードを入れるか（`kpc build --profile`。提出用の C++ が元）。
     pub profile: bool,
+    /// `watch` の値を記録するコードを入れるか（`kpc build --trace`。デバッグ用の C++ が元）。
+    pub trace: bool,
 }
 
 pub struct Emitted {
@@ -123,6 +125,11 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
             for l in dbg.lines() {
                 w.line(l.to_string());
             }
+        }
+    }
+    if opts.trace {
+        for l in include_str!("../runtime/trace.cpp").lines() {
+            w.line(l.to_string());
         }
     }
     if opts.profile {
@@ -286,6 +293,9 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         w.line("int main() {".into());
         w.indent += 1;
     }
+    if opts.trace {
+        w.line("kp_trace_start();".into());
+    }
     w.line("std::ios::sync_with_stdio(false);".into());
     w.line("std::cin.tie(nullptr);".into());
     w.line("std::cout << std::fixed << std::setprecision(kp_prec);".into());
@@ -294,6 +304,9 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         None => w.stmts(&prog.main),
     }
     w.at_output();
+    if opts.trace {
+        w.line("kp_trace_finish();".into());
+    }
     w.line("return 0;".into());
     w.indent -= 1;
     w.line("}".into());
@@ -408,6 +421,9 @@ impl Writer<'_> {
         self.prof_at = span.lo;
         self.prof_loops = 0;
         self.count(Counted::Call);
+        if self.opts.trace {
+            self.line("kp_trace_frame kp_tf;".into());
+        }
         self.stmts(body);
         self.indent -= 1;
     }
@@ -493,6 +509,10 @@ impl Writer<'_> {
                 self.at_source(*span);
                 self.prof_at = span.lo;
                 self.count(Counted::Stmt);
+                if self.opts.trace {
+                    let l = self.src.line_col(span.lo).line;
+                    self.line(format!("kp_trace_step({l});"));
+                }
             }
             CStmt::Decl { .. } => {
                 let t = self.decl_text(s);
@@ -603,6 +623,10 @@ impl Writer<'_> {
             CStmt::Goto(l) => self.line(format!("goto {l};")),
             CStmt::Label(l) => self.line(format!("{l}:;")),
             CStmt::Return(None) => self.line("return;".into()),
+            // 変数をそのまま返すと C++ が中身を移し、`watch` を外すときに空に見えるので写しを返す
+            CStmt::Return(Some(CExpr::Var(n))) if self.opts.trace => {
+                self.line(format!("return std::as_const({n});"));
+            }
             CStmt::Return(Some(e)) => {
                 let t = self.expr(e, 0);
                 self.line(format!("return {t};"));

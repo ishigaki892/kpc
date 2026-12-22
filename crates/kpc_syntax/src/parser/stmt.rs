@@ -75,6 +75,13 @@ impl<'a> Parser<'a> {
                     ItemKind::Brute(body)
                 })
             }
+            // `watch x`：同じ行の次が識別子のときだけ（`watch = 1`・`watch(x)` は普通の名前）
+            TokenKind::Ident(s)
+                if s == self.names.watch
+                    && matches!(self.toks[self.peek_index() + 1].kind, TokenKind::Ident(_)) =>
+            {
+                Entry::Stmt(self.watch_stmt())
+            }
             TokenKind::Ident(_) if self.peek_n(1) == TokenKind::Punct(Punct::Colon) => {
                 Entry::Stmt(self.annot_assign())
             }
@@ -288,6 +295,36 @@ impl<'a> Parser<'a> {
             StmtKind::Global(names)
         } else {
             StmtKind::Nonlocal(names)
+        }
+    }
+
+    fn watch_stmt(&mut self) -> StmtKind {
+        self.bump(); // watch
+        let mut items = Vec::new();
+        loop {
+            let lo = self.lo();
+            let name = self.expect_ident("変数名");
+            let var = Expr {
+                id: self.new_id(self.span_from(lo)),
+                kind: ExprKind::Name(name),
+            };
+            let next = self.toks[self.peek_index()];
+            if let TokenKind::Punct(Punct::LBracket | Punct::LParen | Punct::Dot) = next.kind {
+                self.error(
+                    Diagnostic::new(code(38), next.span, "`watch` に書けるのは変数の名前だけ")
+                        .help("変数の全体を `watch` するか、見たい値を変数に入れる"),
+                );
+            }
+            let view = (self.peek() == TokenKind::Ident(self.names.as_)).then(|| {
+                self.bump();
+                self.expect_ident("見せ方の名前（`list`・`grid`・`graph`・`tree`・`heap`）")
+            });
+            let id = self.new_id(self.span_from(lo));
+            items.push(WatchItem { id, var, view });
+            if !self.is(Punct::Comma) {
+                return StmtKind::Watch(items);
+            }
+            self.bump_op();
         }
     }
 

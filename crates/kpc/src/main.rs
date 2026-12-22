@@ -4,6 +4,8 @@
 //!   （`--gen` / `--brute` はその根のプログラム）。出力の既定は
 //!   提出用が `<名前>.cpp`、デバッグ用が `<名前>.debug.cpp`（`-o -` で標準出力）。デバッグ用は
 //!   `<出力>.lldbinit`・`<出力>.gdbinit` も書く
+//! - `kpc build --trace`：デバッグ用に `watch` の記録を足した C++（既定は `<名前>.trace.cpp`。
+//!   `docs/design/visual.md` 3 章）
 //! - `kpc run [--no-input] <file.kp>`：デバッグ用をコンパイルして 1 回動かす。標準入力は端末に
 //!   つないだまま（`--no-input` で空）。終了コードはプログラムのもの（実行時エラーは 101）
 //! - `kpc test <file.kp>`：デバッグ用をコンパイルし、すべての `sample` を動かして照合する
@@ -30,7 +32,7 @@ const STACK_SIZE: usize = 256 << 20;
 /// サンプル・ストレステストの 1 回の実行の時間の上限。
 const RUN_LIMIT: std::time::Duration = kpc::samples::RUN_LIMIT;
 
-const USAGE: &str = "使い方: kpc build [--debug|--profile] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc run [--no-input] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc profile [--gen] [--seed S] [--limit 秒] [--json] <file.kp>\n       kpc fmt [--check] <file.kp>\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
+const USAGE: &str = "使い方: kpc build [--debug|--profile|--trace] [--no-line] [--gen|--brute] [-o <出力>] <file.kp>\n       kpc run [--no-input] <file.kp>\n       kpc test <file.kp>\n       kpc stress <file.kp> [--iter N] [--seed S]\n       kpc profile [--gen] [--seed S] [--limit 秒] [--json] <file.kp>\n       kpc fmt [--check] <file.kp>\n       kpc lsp\n       kpc <lex|parse> <file.kp>\n       kpc --help";
 
 /// `kpc --help` で使い方の後に出す、環境変数の説明。
 const ENV_HELP: &str = "環境変数:\n  KPC_GXX       g++ のコマンド名（無ければ g++-15・g++-16・g++-14・g++ の順に GCC を探す）\n  KPC_ACL_DIR   ACL（ac-library）の場所。atcoder/all がある親のディレクトリ（g++ に -I で渡す）\n  KPC_SANITIZE  0 にするとデバッグ用のコンパイルでサニタイザを外す\nエディタ（kpc lsp）では設定 kpc.gxx・kpc.aclDir・kpc.sanitize が環境変数より先に効く";
@@ -188,6 +190,7 @@ fn build(args: &[String]) -> ExitCode {
     let mut mode = Mode::Submit;
     let mut line_directives = true;
     let mut profile = false;
+    let mut trace = false;
     let mut out: Option<String> = None;
     let mut input: Option<String> = None;
     let mut it = args.iter();
@@ -196,6 +199,7 @@ fn build(args: &[String]) -> ExitCode {
         match a.as_str() {
             "--debug" => mode = Mode::Debug,
             "--profile" => profile = true,
+            "--trace" => trace = true,
             "--no-line" => line_directives = false,
             "--gen" => root = kpc::RootKind::Gen,
             "--brute" => root = kpc::RootKind::Brute,
@@ -221,9 +225,12 @@ fn build(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    if profile && mode == Mode::Debug {
-        eprintln!("--profile と --debug は一緒に使えない\n{USAGE}");
+    if profile && (trace || mode == Mode::Debug) {
+        eprintln!("--profile は --debug・--trace と一緒に使えない\n{USAGE}");
         return ExitCode::from(2);
+    }
+    if trace {
+        mode = Mode::Debug;
     }
     let path = Path::new(&input);
     let text = match std::fs::read(path) {
@@ -234,7 +241,9 @@ fn build(args: &[String]) -> ExitCode {
         }
     };
     let out = out.unwrap_or_else(|| {
-        let ext = if mode == Mode::Debug {
+        let ext = if trace {
+            "trace.cpp"
+        } else if mode == Mode::Debug {
             "debug.cpp"
         } else if profile {
             "profile.cpp"
@@ -254,6 +263,7 @@ fn build(args: &[String]) -> ExitCode {
         root,
         line_directives,
         profile,
+        trace,
         src_name: file_name(&input),
         out_name: if out == "-" {
             "main.cpp".into()
@@ -313,6 +323,7 @@ fn build_debug(text: &[u8], src_name: &str, root: kpc::RootKind, tag: &str) -> O
             root,
             line_directives: true,
             profile: false,
+            trace: false,
             src_name: src_name.to_string(),
             out_name: format!("{tag}.cpp"),
         };
@@ -694,6 +705,7 @@ fn profile_run(
                 root,
                 line_directives: false,
                 profile,
+                trace: false,
                 src_name: name.to_string(),
                 out_name: format!("{tag}.cpp"),
             },

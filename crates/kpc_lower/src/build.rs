@@ -218,6 +218,10 @@ pub struct Builder<'a> {
     /// セグ木の生成の実引数（場所の番号ごと。下げた後で `op` などを関数に切り出す）。
     pub acl_args: HashMap<u32, Vec<HirArg>>,
     pub mode: Mode,
+    /// `watch` の記録を入れるか（`kpc build --trace`）。
+    pub trace: bool,
+    /// 下げた `watch` の変数の数（場所の番号）。
+    pub watches: u32,
     /// 型ごとに生成した補助関数（C++出力 8.2）と、その名前。
     pub helpers: Vec<GenHelper>,
     pub helper_names: BTreeSet<String>,
@@ -579,6 +583,9 @@ impl<'a> Builder<'a> {
     pub(crate) fn stmts(&mut self, cx: &mut FnCx, ss: &[HirStmt], out: &mut Vec<CStmt>) {
         self.hoist(cx, ss, out);
         for s in ss {
+            if matches!(s.kind, HirStmtKind::Watch(_)) && !self.trace {
+                continue;
+            }
             out.push(CStmt::Line(self.span(s.id)));
             self.stmt(cx, s, out);
         }
@@ -677,7 +684,7 @@ impl<'a> Builder<'a> {
             }
             HirStmtKind::Assign { lhs, rhs, .. } if lhs.len() == 1 => {
                 let l = self.expr(cx, &rhs[0]);
-                out.extend(l.pre);
+                self.extend_pre(s, l.pre, out);
                 match l.val {
                     Val::Expr(v) => self.assign(cx, &lhs[0], v, out),
                     Val::Unit => unreachable!("値なしの代入は型推論が止める"),
@@ -687,7 +694,7 @@ impl<'a> Builder<'a> {
             HirStmtKind::Assign { lhs, rhs, .. } if rhs.len() == 1 => {
                 // `a, b = e` は `(a, b) = e` と同じ（6.4 の 3）
                 let l = self.expr(cx, &rhs[0]);
-                out.extend(l.pre);
+                self.extend_pre(s, l.pre, out);
                 if let Val::Expr(v) = l.val {
                     let ts: Vec<Ty> = lhs.iter().map(|p| self.place_ty(cx, p)).collect();
                     self.unpack(cx, lhs, &Ty::Tuple(ts), v, out);
@@ -742,6 +749,7 @@ impl<'a> Builder<'a> {
                 }
             }
             HirStmtKind::Const(c) => self.const_def(cx, *c, out),
+            HirStmtKind::Watch(items) => self.watch_stmt(cx, s, items, out),
             HirStmtKind::Fn(f) => self.fn_def(cx, *f, out),
             HirStmtKind::Testcases(t) => self.testcases_stmt(cx, *t, out),
         }
@@ -919,7 +927,7 @@ impl<'a> Builder<'a> {
         use kpc_syntax::ast::CompoundOp as C;
         // 右辺を先に評価する（6.4）。
         let l = self.expr(cx, rhs);
-        out.extend(l.pre);
+        self.extend_pre(s, l.pre, out);
         let Val::Expr(mut rv) = l.val else { return };
         let mut ppre = Vec::new();
         let place_ty = self.place_ty(cx, lhs);

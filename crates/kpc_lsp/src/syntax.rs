@@ -552,7 +552,7 @@ pub struct Colored {
     pub mods: u32,
 }
 
-/// 文脈キーワード（`gen`・`brute`・`sample`・`mod`・`line`・`int1`）が、回復した AST で
+/// 文脈キーワード（`gen`・`brute`・`sample`・`mod`・`watch`・`line`・`int1`）が、回復した AST で
 /// キーワードとして読まれた位置。
 fn context_keywords(snap: &Snapshot) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::new();
@@ -592,6 +592,9 @@ fn context_keywords(snap: &Snapshot) -> Vec<(u32, u32)> {
     struct ReadPrims {
         out: Vec<Span>,
         spans: Vec<Span>,
+        /// `watch` の文の先頭と、見せ方の名前の位置
+        watch: Vec<u32>,
+        views: Vec<u32>,
     }
     impl Visitor for ReadPrims {
         fn visit_read_type(&mut self, t: &ReadType) {
@@ -600,12 +603,34 @@ fn context_keywords(snap: &Snapshot) -> Vec<(u32, u32)> {
             }
             visit::walk_read_type(self, t);
         }
+
+        fn visit_stmt(&mut self, s: &Stmt) {
+            if let StmtKind::Watch(items) = &s.kind {
+                self.watch.push(self.spans[s.id.index()].lo);
+                let views = items.iter().filter_map(|it| it.view);
+                self.views
+                    .extend(views.map(|n| self.spans[n.id.index()].lo));
+            }
+            visit::walk_stmt(self, s);
+        }
     }
     let mut rp = ReadPrims {
         out: Vec::new(),
         spans: ast.spans.clone(),
+        watch: Vec::new(),
+        views: Vec::new(),
     };
     visit::walk_ast(&mut rp, ast);
+    out.extend(rp.watch.into_iter().map(|lo| (lo, ty("keyword"))));
+    for lo in rp.views {
+        // 見せ方の名前と、その前の `as`
+        let i = toks.partition_point(|t| t.span.lo < lo);
+        out.extend(
+            toks[i.saturating_sub(1)..=i]
+                .iter()
+                .map(|t| (t.span.lo, ty("keyword"))),
+        );
+    }
     out.extend(rp.out.into_iter().map(|s| (s.lo, ty("type"))));
     out.sort();
     out

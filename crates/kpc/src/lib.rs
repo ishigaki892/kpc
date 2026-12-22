@@ -23,6 +23,8 @@ pub struct Options {
     pub line_directives: bool,
     /// 行ごとの実行回数を数える C++ にするか（`--profile`。`mode` は提出用にする）。
     pub profile: bool,
+    /// `watch` の値を記録する C++ にするか（`--trace`。`mode` はデバッグ用にする）。
+    pub trace: bool,
     /// `#line` と実行時エラーに書く元のファイル名。
     pub src_name: String,
     /// 出力のファイル名（`#line` で出力の行に戻すときに書く）。
@@ -125,7 +127,9 @@ fn convert_inner(text: &[u8], opts: &Options) -> Outcome {
             internal: None,
         };
     };
-    let prog = kpc_lower::lower(&hir, &typed, &interner, &strs, &src, opts.mode, root);
+    let prog = kpc_lower::lower(
+        &hir, &typed, &interner, &strs, &src, opts.mode, root, opts.trace,
+    );
     let emitted = kpc_emit::emit(
         &prog,
         &src,
@@ -134,6 +138,7 @@ fn convert_inner(text: &[u8], opts: &Options) -> Outcome {
             out_name: opts.out_name.clone(),
             line_directives: opts.line_directives,
             profile: opts.profile,
+            trace: opts.trace,
         },
     );
     Outcome {

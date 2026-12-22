@@ -341,6 +341,25 @@ fn statements_and_items() {
     );
     ok("brute { }", &["(brute (block))"]);
     ok("gen = 3", &["(assign gen 3)"]);
+    // `watch` は、同じ行の次が識別子のときだけ文（可視化 3.1）
+    ok(
+        "watch d, g as tree\nwatch as",
+        &["(watch (d) (g tree))", "(watch (as))"],
+    );
+    ok(
+        "watch = 3\nwatch(x)\nwatch.push(1)\nwatch\nx",
+        &[
+            "(assign watch 3)",
+            "(expr (call watch x))",
+            "(expr (method watch push 1))",
+            "(expr watch)",
+            "(expr x)",
+        ],
+    );
+    err("watch g[0]\nx = 1", &["P0038@1:8"]);
+    err("watch g.x", &["P0038@1:8"]);
+    err("watch g as", &["P0001@1:11"]);
+    err("watch g h", &["P0004@1:9"]);
     ok("x; y;", &["(expr; x)", "(expr; y)"]);
     ok(
         "fn f() { g(); 1 }",

@@ -317,6 +317,12 @@ impl Infer<'_> {
                 self.gen_testcases(*tc);
                 false
             }
+            HirStmtKind::Watch(items) => {
+                for it in items {
+                    self.expr(&it.var);
+                }
+                false
+            }
             HirStmtKind::Const(_) => false,
             HirStmtKind::Fn(f) => {
                 let hir = self.hir;

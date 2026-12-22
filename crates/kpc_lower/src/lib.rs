@@ -14,6 +14,7 @@ pub mod ir;
 pub mod lift;
 pub mod strip;
 mod structs;
+mod trace;
 mod types;
 pub mod validate;
 
@@ -23,6 +24,8 @@ use kpc_sema::hir::Hir;
 use kpc_sema::typed::{InstanceKind, TypedHir};
 use std::collections::BTreeSet;
 
+/// `trace` は `watch` の記録を入れるか（`kpc build --trace`。可視化 3.2）。偽なら `watch` は消える。
+#[allow(clippy::too_many_arguments)]
 pub fn lower(
     hir: &Hir,
     typed: &TypedHir,
@@ -31,6 +34,7 @@ pub fn lower(
     src: &SourceFile,
     mode: Mode,
     root: kpc_sema::typed::InstanceId,
+    trace: bool,
 ) -> CppProgram {
     // 段階 A
     let plan = build::plan(hir, typed, interner);
@@ -45,6 +49,8 @@ pub fn lower(
         runtime: Default::default(),
         acl_args: Default::default(),
         mode,
+        trace,
+        watches: 0,
         helpers: Vec::new(),
         helper_names: BTreeSet::new(),
         pbds: false,

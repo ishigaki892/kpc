@@ -365,6 +365,15 @@ pub enum HirStmtKind {
     Const(ConstId),
     /// ネストした関数の定義の位置（memo の入れ物を作る・作り直す位置）。
     Fn(FnId),
+    Watch(Vec<HirWatch>),
+}
+
+/// `watch x as tree` の 1 つ。`var` は意味検査を通れば必ず変数（`HirExprKind::Var`）。
+#[derive(Clone, PartialEq, Debug)]
+pub struct HirWatch {
+    pub var: HirExpr,
+    /// `as` の後の名前と位置。
+    pub view: Option<(Sym, NodeId)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]

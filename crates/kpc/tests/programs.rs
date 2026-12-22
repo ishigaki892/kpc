@@ -43,6 +43,7 @@ fn opts_root(mode: Mode, root: kpc::RootKind) -> Options {
         root,
         line_directives: true,
         profile: false,
+        trace: false,
         src_name: "main.kp".into(),
         out_name: "main.cpp".into(),
     }

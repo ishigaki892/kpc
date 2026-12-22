@@ -197,6 +197,15 @@ pub fn walk_stmt_kind<V: Visitor>(v: &mut V, kind: &StmtKind) {
                 v.visit_ident(n);
             }
         }
+        StmtKind::Watch(items) => {
+            for it in items {
+                v.visit_id(it.id);
+                v.visit_expr(&it.var);
+                if let Some(n) = &it.view {
+                    v.visit_ident(n);
+                }
+            }
+        }
         StmtKind::Fn(f) => v.visit_fn(f),
         StmtKind::Expr { expr, .. } => v.visit_expr(expr),
     }

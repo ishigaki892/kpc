@@ -335,7 +335,7 @@ AST から作る、定義の入れ子の木。関数（ネストした関数を�
 
 **実装の細部**：
 
-- **字句の部分**：型名の予約語は `type`、ほかの予約語（`true`・`false`・`self` を含む）は `keyword`、数は `number`、文字・文字列・f 文字列の文字の部分は `string`、括弧・`,`・`;`・`:`・`::`・`.`・`@` 以外の記号は `operator`。文脈キーワードは `gen`・`brute`・`sample`・`mod` を `keyword`、`read` の `int1`・`line` を `type` にする（`directed`・`undirected` は名前解決の結果で決まるので、名前の部分で `keyword` にする）
+- **字句の部分**：型名の予約語は `type`、ほかの予約語（`true`・`false`・`self` を含む）は `keyword`、数は `number`、文字・文字列・f 文字列の文字の部分は `string`、括弧・`,`・`;`・`:`・`::`・`.`・`@` 以外の記号は `operator`。文脈キーワードは `gen`・`brute`・`sample`・`mod`・`watch`（`as` と見せ方の名前も）を `keyword`、`read` の `int1`・`line` を `type` にする（`directed`・`undirected` は名前解決の結果で決まるので、名前の部分で `keyword` にする）
 - **名前の部分**：利用者の `const` は `variable` に `readonly`・`global`、組み込みの定数は `variable` に `readonly`・`defaultLibrary`、組み込みの名前付き引数（`sep =`）は `parameter` に `defaultLibrary`、`directed`/`undirected` は `keyword`。定義の出現には `declaration` を付ける
 
 ### 7.9 補完
