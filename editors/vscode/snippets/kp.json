@@ -1,0 +1,260 @@
+{
+    "ダメな時": {
+        "prefix": "dame",
+        "body": [
+            "print(-1)",
+            "return"
+        ],
+        "description": "-1 を出して終わる（main・testcases・関数の中だけ）"
+    },
+    "逆for": {
+        "prefix": "rfor",
+        "body": [
+            "for i in (0..${1:n}).rev() {",
+            "\t${0:}",
+            "}"
+        ],
+        "description": "逆順のfor文"
+    },
+    "bit全探索用for": {
+        "prefix": "bit_for",
+        "body": [
+            "for bit in 0..(1 << ${1:n}) {",
+            "\tfor i in 0..${1:n} {",
+            "\t\tif bit.bit(i) {}",
+            "\t}",
+            "\t${0:}",
+            "}"
+        ],
+        "description": "bit全探索用for文"
+    },
+    "順列全探索": {
+        "prefix": "permutation",
+        "body": [
+            "for v in permutations(${1:a}) {",
+            "\t${0:}",
+            "}"
+        ],
+        "description": "順列全探索"
+    },
+    "ユークリッド距離": {
+        "prefix": [
+            "yu",
+            "ユークリッド距離"
+        ],
+        "body": [
+            "(${1:a1} - ${2:b1}) * (${1:a1} - ${2:b1}) + (${3:a2} - ${4:b2}) * (${3:a2} - ${4:b2})"
+        ],
+        "description": "ユークリッド距離の2乗"
+    },
+    "マンハッタン距離": {
+        "prefix": [
+            "man",
+            "マンハッタン距離"
+        ],
+        "body": [
+            "${1:x1}.abs_diff(${2:x2}) + ${3:y1}.abs_diff(${4:y2})"
+        ],
+        "description": "マンハッタン距離"
+    },
+    "nC2": {
+        "prefix": [
+            "nc2",
+            "nC2"
+        ],
+        "body": [
+            "${1:n} * (${1:n} - 1) / 2"
+        ],
+        "description": "nC2"
+    },
+    "nC3": {
+        "prefix": [
+            "nc3",
+            "nC3"
+        ],
+        "body": [
+            "${1:n} * (${1:n} - 1) * (${1:n} - 2) / 6"
+        ],
+        "description": "nC3"
+    },
+    "再帰DFS": {
+        "prefix": "dfs_rec",
+        "body": [
+            "seen = [false; ${1:n}]",
+            "fn dfs(v) {",
+            "\tseen[v] = true",
+            "\tfor u in ${2:g}[v] {",
+            "\t\tif seen[u] { continue }",
+            "\t\tdfs(u)",
+            "\t}",
+            "}",
+            "dfs(${3:0})",
+            "${0:}"
+        ],
+        "description": "再帰DFS（隣接リスト g: [[int]]）"
+    },
+    "非再帰DFS": {
+        "prefix": "dfs_stack",
+        "body": [
+            "seen = [false; ${1:n}]",
+            "seen[${3:0}] = true",
+            "st = [${3:0}]",
+            "while st {",
+            "\tv = st.pop()",
+            "\tfor u in ${2:g}[v] {",
+            "\t\tif seen[u] { continue }",
+            "\t\tseen[u] = true",
+            "\t\tst.push(u)",
+            "\t}",
+            "}",
+            "${0:}"
+        ],
+        "description": "スタックで行きがけに訪れる探索（訪れる順は再帰DFSと違う）"
+    },
+    "BFS": {
+        "prefix": "bfs",
+        "body": [
+            "dist = [-1; ${1:n}]",
+            "dist[${3:0}] = 0",
+            "q = deque[${3:0}]",
+            "while q {",
+            "\tv = q.pop_front()",
+            "\tfor u in ${2:g}[v] {",
+            "\t\tif dist[u] != -1 { continue }",
+            "\t\tdist[u] = dist[v] + 1",
+            "\t\tq.push_back(u)",
+            "\t}",
+            "}",
+            "${0:}"
+        ],
+        "description": "BFS（届かなければ -1。距離だけなら組み込みの bfs(g, s) でよい）"
+    },
+    "グリッドBFS": {
+        "prefix": "grid_bfs",
+        "body": [
+            "dist = [[-1; ${2:w}]; ${1:h}]",
+            "dist[${4:si}][${5:sj}] = 0",
+            "q = deque[(${4:si}, ${5:sj})]",
+            "while q {",
+            "\t(i, j) = q.pop_front()",
+            "\tfor (di, dj) in DIR4 {",
+            "\t\tni, nj = i + di, j + dj",
+            "\t\tif !(0 <= ni < ${1:h} && 0 <= nj < ${2:w}) { continue }",
+            "\t\tif ${3:grid}[ni][nj] == '#' || dist[ni][nj] != -1 { continue }",
+            "\t\tdist[ni][nj] = dist[i][j] + 1",
+            "\t\tq.push_back((ni, nj))",
+            "\t}",
+            "}",
+            "${0:}"
+        ],
+        "description": "グリッドBFS（# が壁。届かなければ -1）"
+    },
+    "ダイクストラ法": {
+        "prefix": "dijkstra",
+        "body": [
+            "dist = [INF; ${1:n}]",
+            "dist[${3:0}] = 0",
+            "pq = minheap[(0, ${3:0})]",
+            "while pq {",
+            "\t(d, v) = pq.pop()",
+            "\tif d > dist[v] { continue }",
+            "\tfor (u, w) in ${2:g}[v] {",
+            "\t\tif chmin(dist[u], d + w) { pq.push((d + w, u)) }",
+            "\t}",
+            "}",
+            "${0:}"
+        ],
+        "description": "ダイクストラ法（g: [[(行き先, 重み)]]。距離だけなら組み込みの dijkstra(g, s) でよい）"
+    },
+    "クラスカル法": {
+        "prefix": "kruskal",
+        "body": [
+            "${2:edges}.sort_by_key(|e| e.2)",
+            "uf = dsu(${1:n})",
+            "cost = 0",
+            "cnt = 0",
+            "for (u, v, w) in ${2:edges} {",
+            "\tif uf.same(u, v) { continue }",
+            "\tuf.merge(u, v)",
+            "\tcost += w",
+            "\tcnt += 1",
+            "}",
+            "// cnt == ${1:n} - 1 なら全体がつながっている",
+            "${0:}"
+        ],
+        "description": "クラスカル法（edges: [(u, v, 重み)]。最小全域木の重みの和が cost）"
+    },
+    "セグ木（区間和）": {
+        "prefix": "seg_sum",
+        "body": [
+            "seg = segtree(${1:a}, op = |a, b| a + b, e = 0)",
+            "// seg.set(i, x)  seg.get(i)  seg.prod(l..r)  seg.all_prod()",
+            "${0:}"
+        ],
+        "description": "セグ木（区間和）"
+    },
+    "セグ木（区間最大値）": {
+        "prefix": "seg_max",
+        "body": [
+            "seg = segtree(${1:a}, op = |a, b| max(a, b), e = -INF)",
+            "// seg.set(i, x)  seg.get(i)  seg.prod(l..r)  seg.all_prod()",
+            "${0:}"
+        ],
+        "description": "セグ木（区間最大値）"
+    },
+    "セグ木（区間最小値）": {
+        "prefix": "seg_min",
+        "body": [
+            "seg = segtree(${1:a}, op = |a, b| min(a, b), e = INF)",
+            "// seg.set(i, x)  seg.get(i)  seg.prod(l..r)  seg.all_prod()",
+            "${0:}"
+        ],
+        "description": "セグ木（区間最小値）"
+    },
+    "セグ木（区間最大＆最小値）": {
+        "prefix": "seg_maxmin",
+        "body": [
+            "seg = segtree([(x, x) for x in ${1:a}], op = |a, b| (max(a.0, b.0), min(a.1, b.1)), e = (-INF, INF))",
+            "// seg.set(i, x)  seg.get(i)  seg.prod(l..r)  seg.all_prod()",
+            "${0:}"
+        ],
+        "description": "セグ木（区間最大＆最小値）"
+    },
+    "セグ木（区間XOR）": {
+        "prefix": "seg_xor",
+        "body": [
+            "seg = segtree(${1:a}, op = |a, b| a ^ b, e = 0)",
+            "// seg.set(i, x)  seg.get(i)  seg.prod(l..r)  seg.all_prod()",
+            "${0:}"
+        ],
+        "description": "セグ木（区間XOR）"
+    },
+    "遅延セグ木（区間加算・区間和）": {
+        "prefix": "lseg_add_sum",
+        "body": [
+            "// 値は (和, 長さ)",
+            "seg = lazy_segtree([(x, 1) for x in ${1:a}],",
+            "\top = |a, b| (a.0 + b.0, a.1 + b.1), e = (0, 0),",
+            "\tmapping = |f, x| (x.0 + f * x.1, x.1),",
+            "\tcomposition = |f, g| f + g,",
+            "\tid = 0)",
+            "// seg.apply(l..r, x)  seg.prod(l..r).0",
+            "${0:}"
+        ],
+        "description": "遅延セグ木（区間加算・区間和）"
+    },
+    "遅延セグ木（区間更新・区間最大値）": {
+        "prefix": "lseg_set_max",
+        "body": [
+            "// INT_MIN は「更新なし」の印",
+            "seg = lazy_segtree(${1:a},",
+            "\top = |a, b| max(a, b), e = -INF,",
+            "\tmapping = |f, x| if f == INT_MIN { x } else { f },",
+            "\tcomposition = |f, g| if f == INT_MIN { g } else { f },",
+            "\tid = INT_MIN)",
+            "// seg.apply(l..r, x)  seg.prod(l..r)",
+            "${0:}"
+        ],
+        "description": "遅延セグ木（区間更新・区間最大値）"
+    }
+}

@@ -24,6 +24,13 @@ code --install-extension kpc-0.1.0.vsix
 
 `kpc` が PATH に無ければ、設定 `kpc.serverPath` に実行ファイルのパスを書く。g++ と ACL は `kpc.gxx`・`kpc.aclDir`（空なら環境変数 `KPC_GXX`・`KPC_ACL_DIR`）。
 
+## テンプレートとスニペット
+
+`snippets/` にある。拡張には組み込んでいないので、使う人が自分で入れる。
+
+- `kp.json`：VS Code の「スニペット: スニペットの構成」で `kp` を選び、開いたファイルに中身を貼る
+- `template.kp`：新しい `.kp` の書き始めに写す
+
 ## 通しの確認（`npm run e2e`）
 
 `src/test/e2e.ts` を、別のユーザーデータで起動した VS Code の拡張機能ホストで動かす。`test-fixture/main.kp` を開き、codeLens・診断・意味トークン・ホバー・補完・インレイヒント・名前の変更・C++ の表示（debug・submit）・提出用のコピー・sample の実行と実行時エラーの診断・サーバーの再起動を VS Code の API 越しに確かめる。環境変数 `KPC_SERVER`（kpc の実行ファイル）、`KPC_GXX`、`KPC_ACL_DIR`、`VSCODE_BIN`（VS Code の実行ファイル）で場所を渡す。クリップボードは確認の後で元に戻す。

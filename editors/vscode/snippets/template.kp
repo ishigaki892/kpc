@@ -1,0 +1,119 @@
+// ============================================================
+// AtCoder KP Template
+// versionβ
+// made by ishigaki122
+// この提出コードは自作IDEを用いています
+// templates: https://github.com/ishigaki892/kpc/tree/master/editors/vscode/snippets
+// libraries:
+// IDE: https://github.com/ishigaki892/acd_studio
+// ============================================================
+
+@eps 1e-5
+@precision 15
+mod 998244353
+//mod 1000000007
+
+// ------------------------------------------------------------
+// 定数
+// ------------------------------------------------------------
+
+const ABC: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const abc: str = "abcdefghijklmnopqrstuvwxyz"
+const NONE = INT_MIN // LazySegTree用
+
+// ------------------------------------------------------------
+// メイン処理
+// ------------------------------------------------------------
+
+// 途中で終えるときは return（main の中だから書ける）
+// 関数を main の中に書くと、n や a を引数で渡さずに使える
+fn main() {
+    read n: int, a: [(int, int); n]
+}
+
+// ------------------------------------------------------------
+// 各種使用例
+// ------------------------------------------------------------
+
+// 数学
+/*
+comb(n, r)          nCr（mod は先頭の設定。r < 0 と r > n は 0。何度呼んでも速い）
+perm(n, r)          nPr
+pow_mod(b, e, m)    b の e 乗を m で割った余り
+mint(b) ** e        先頭の mod での累乗
+inv_mod(x, m)       m を法とする x の逆元
+*/
+
+// 4方向・8方向
+/*
+for (di, dj) in DIR4 {      // 斜めも含めるなら DIR8
+    ni, nj = i + di, j + dj
+    if !(0 <= ni < h && 0 <= nj < w) { continue }
+}
+*/
+
+// ビット
+/*
+bit.bit(i)          下から i 番目（0 始まり）のビットが立っているか
+popcount(bit)       立っているビットの数
+bit | (1 << i)      i 番目を立てる
+bit ^ (1 << i)      i 番目を反転する
+*/
+
+// Scc（強連結成分分解）使用例
+/*
+scc = scc_graph(n)
+scc.add_edge(u, v)
+groups: [[int]] = scc.scc()
+*/
+
+// SegTree（セグメント木）使用例
+/*
+op: 2つの区間の値をまとめる（prodで使用）
+e: opの単位元
+
+区間和
+seg = segtree(a, op = |a, b| a + b, e = 0)
+
+区間最大値
+seg = segtree(a, op = |a, b| max(a, b), e = -INF)
+
+区間最小値
+seg = segtree(a, op = |a, b| min(a, b), e = INF)
+
+区間最大&最小値
+seg = segtree([(x, x) for x in a], op = |a, b| (max(a.0, b.0), min(a.1, b.1)), e = (-INF, INF))
+
+区間XOR
+seg = segtree(a, op = |a, b| a ^ b, e = 0)
+
+操作
+seg.set(i, x)                          1点更新
+seg.get(i)                             1点取得
+seg.prod(l..r)                         [l, r) の値
+seg.all_prod()                         全体の値
+seg.max_right(l, |x| x <= k)           prod(l..r) が条件を満たす最大の r
+seg.min_left(r, |x| x <= k)            prod(l..r) が条件を満たす最小の l
+*/
+
+// LazySegTree（遅延セグメント木）使用例
+/*
+mapping(f, x): 区間の値 x に操作 f をかけた結果を返す
+composition(f, g): 待機中の g の上に新しい f が来たとき、2つをまとめた1つの操作を返す
+id: 何もされない操作をしない時のデフォルト
+
+区間加算・区間和
+seg = lazy_segtree([(x, 1) for x in a], op = |a, b| (a.0 + b.0, a.1 + b.1), e = (0, 0), mapping = |f, x| (x.0 + f * x.1, x.1), composition = |f, g| f + g, id = 0)
+
+区間更新・区間最大値
+seg = lazy_segtree(a, op = |a, b| max(a, b), e = -INF, mapping = |f, x| if f == NONE { x } else { f }, composition = |f, g| if f == NONE { g } else { f }, id = NONE)
+
+操作（ほかは SegTree と同じ）
+seg.apply(l..r, f)                     [l, r) に操作 f をかける
+*/
+
+// sort_by_key
+/*
+(降順, 昇順)
+a.sort_by_key(|x| (-x.0, x.1))
+*/
