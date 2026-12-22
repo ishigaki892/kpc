@@ -9,8 +9,8 @@
 | `docs/spec.md` | 言語仕様書「競プロ専用言語 仕様書 初版」 | 2026-12-18 |
 | `docs/design/overall.md` | 全体設計書（7 段階、段階間のデータ、未決事項 1〜29 の決定） | rev 59 |
 | `docs/design/lex-parse.md` | 字句・構文解析 詳細設計書（トークン、改行規則、文法、AST、NodeId、L/P のエラー） | rev 110 |
-| `docs/design/type-inference.md` | 型推論 詳細設計書（型変数、制約、単相化、T のエラー、型のダンプ） | rev 93 |
-| `docs/design/cpp-output.md` | C++出力 詳細設計書（下げ A〜D、C++ IR、名前、ランタイム、出力 12 段、不変条件） | rev 96 |
+| `docs/design/type-inference.md` | 型推論 詳細設計書（型変数、制約、単相化、T のエラー、型のダンプ） | rev 94 |
+| `docs/design/cpp-output.md` | C++出力 詳細設計書（下げ A〜D、C++ IR、名前、ランタイム、出力 12 段、不変条件） | rev 97 |
 | `docs/design/lsp.md` | LSP 詳細設計書（`kpc lsp`、VS Code の拡張） | rev 70 |
 | `docs/design/fmt.md` | 整形（`kpc fmt`）詳細設計書 | 原本なし |
 
