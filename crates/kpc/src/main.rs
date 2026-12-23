@@ -617,6 +617,21 @@ fn stress(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// 計測の時間（`--limit`）が来てから、外から止めるまでの余裕（秒）。時間はプログラムが動き出してから
+/// 自分で測るので、混んでいて起動が遅れても結果を書けるように長めに取る。ふつうは待たない。
+const PROFILE_GRACE: u64 = 30;
+
+/// 計測の結果が無かった理由。
+fn profile_failure(r: &kpc::judge::Run, limit: u64) -> String {
+    if r.timed_out {
+        return format!(
+            "起動してから {} 秒たっても止まらなかった（`--limit` は {limit} 秒）",
+            limit + PROFILE_GRACE
+        );
+    }
+    failure(r).unwrap_or_else(|| "結果が無い".into())
+}
+
 /// `kpc profile`：行ごとの実行回数（`docs/design/visual.md` 2 章）。
 fn profile(args: &[String]) -> ExitCode {
     use std::io::{IsTerminal, Read};
@@ -670,7 +685,7 @@ fn profile(args: &[String]) -> ExitCode {
     };
     let p = kpc::profile::parse(&out);
     let Some(p) = p else {
-        let why = failure(&run).unwrap_or_else(|| "結果が無い".into());
+        let why = profile_failure(&run, limit);
         eprintln!("計測できなかった: {why}\n{}", show(&run.stderr));
         return ExitCode::from(1);
     };
@@ -746,7 +761,7 @@ fn profile_run(
         ("KPC_PROFILE_LIMIT_MS", (limit * 1000).to_string()),
     ];
     // 時間切れの結果はプログラムが自分で書くので、外から止めるのは余裕を見て少し後
-    let wait = std::time::Duration::from_secs(limit + 5);
+    let wait = std::time::Duration::from_secs(limit + PROFILE_GRACE);
     let run = kpc::judge::run_with_env(&main, &env, &input, wait).map_err(io)?;
     Ok((std::fs::read_to_string(&out).unwrap_or_default(), run))
 }
@@ -763,5 +778,27 @@ fn lsp(args: &[String]) -> ExitCode {
             eprintln!("kpc lsp: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_failure_tells_the_real_wait() {
+        let run = |code, timed_out| kpc::judge::Run {
+            code,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            timed_out,
+            cancelled: false,
+        };
+        assert_eq!(
+            profile_failure(&run(None, true), 1),
+            "起動してから 31 秒たっても止まらなかった（`--limit` は 1 秒）"
+        );
+        assert_eq!(profile_failure(&run(Some(3), false), 1), "終了コード 3");
+        assert_eq!(profile_failure(&run(Some(0), false), 1), "結果が無い");
     }
 }
