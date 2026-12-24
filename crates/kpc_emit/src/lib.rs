@@ -39,7 +39,6 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         out: Vec::new(),
         indent: 0,
         user_line: None,
-        directive_at: None,
         lines_on: prog.mode == Mode::Debug && opts.line_directives,
         src,
         opts,
@@ -349,11 +348,9 @@ enum Counted {
 struct Writer<'a> {
     out: Vec<String>,
     indent: usize,
-    /// 次に書く行が指す元の行（None なら出力の行を指している）。
+    /// 今書いている行が指す元の行（None なら出力の行を指している）。
     user_line: Option<usize>,
     lines_on: bool,
-    /// 最後に入れた `#line` が `out` の何行目か。その後に C++ の行を出したかを見る。
-    directive_at: Option<usize>,
     src: &'a SourceFile,
     opts: &'a EmitOptions,
     mode: Mode,
@@ -367,37 +364,42 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
+    /// C++ の 1 行を書く。元の行を指しているときは、1 行ごとに `#line` を入れる
+    /// （g++ は `#line` の後を 1 行ずつ数えるので、入れないと次の元の行を指してしまう。9.3）。
     fn line(&mut self, text: String) {
+        if let Some(l) = self.user_line {
+            self.out.push(format!(
+                "#line {l} {}",
+                c_string_literal(self.opts.src_name.as_bytes())
+            ));
+        }
         let s = if text.is_empty() {
             String::new()
         } else {
             "    ".repeat(self.indent) + &text
         };
         self.out.push(s);
-        if let Some(l) = &mut self.user_line {
-            *l += 1;
-        }
     }
 
     fn blank(&mut self) {
         self.line(String::new());
     }
 
-    /// 元の位置の行を書く前に呼ぶ。数え上げとずれていれば `#line` を入れる。
+    /// 元の位置の行を書く前に呼ぶ。この後の行は、次に呼ぶまで同じ元の行を指す。
     fn at_source(&mut self, span: kpc_base::Span) {
-        if !self.lines_on {
-            return;
+        if self.lines_on {
+            self.user_line = Some(self.src.line_col(span.lo).line as usize);
         }
-        let l = self.src.line_col(span.lo).line as usize;
-        // 同じ元の行でも、直前の `#line` の後に C++ の行を出していれば入れ直す
-        let written_since = self.directive_at.is_some_and(|i| self.out.len() > i + 1);
-        if self.user_line != Some(l) || written_since {
-            self.directive_at = Some(self.out.len());
-            self.out.push(format!(
-                "#line {l} {}",
-                c_string_literal(self.opts.src_name.as_bytes())
-            ));
-            self.user_line = Some(l);
+    }
+
+    /// 字下げした中身。書き終えたら、元の行を囲む文の行に戻す（閉じ括弧が中の文の行を指さないように）。
+    fn nested(&mut self, body: &[CStmt]) {
+        let at = self.user_line;
+        self.indent += 1;
+        self.stmts(body);
+        self.indent -= 1;
+        if at.is_some() {
+            self.user_line = at;
         }
     }
 
@@ -407,7 +409,6 @@ impl Writer<'_> {
             return;
         }
         let next = self.out.len() + 2;
-        self.directive_at = None;
         self.out.push(format!(
             "#line {next} {}",
             c_string_literal(self.opts.out_name.as_bytes())
@@ -445,11 +446,11 @@ impl Writer<'_> {
     /// ループの本体。1 周ごとにループの書いてある行も数える（内包表記などの 1 行のループも重さが見える）。
     fn loop_body(&mut self, body: &[CStmt]) {
         let at = self.prof_at;
-        self.indent += 1;
         self.prof_loops += 1;
+        self.indent += 1;
         self.count(Counted::Loop(self.prof_loops));
-        self.stmts(body);
         self.indent -= 1;
+        self.nested(body);
         self.prof_at = at;
     }
 
@@ -514,6 +515,7 @@ impl Writer<'_> {
                     self.line(format!("kp_trace_step({l});"));
                 }
             }
+            CStmt::ElseIfAt(span) => self.at_source(*span),
             CStmt::Decl { .. } => {
                 let t = self.decl_text(s);
                 self.line(format!("{t};"));
@@ -525,9 +527,7 @@ impl Writer<'_> {
             CStmt::If { cond, then, els } => {
                 let c = self.expr(cond, 0);
                 self.line(format!("if ({c}) {{"));
-                self.indent += 1;
-                self.stmts(then);
-                self.indent -= 1;
+                self.nested(then);
                 let mut els = els;
                 loop {
                     match els.as_slice() {
@@ -536,24 +536,24 @@ impl Writer<'_> {
                             break;
                         }
                         [
+                            pos @ ..,
                             CStmt::If {
                                 cond,
                                 then,
                                 els: e2,
                             },
-                        ] => {
+                        ] if matches!(pos, [] | [CStmt::ElseIfAt(_)]) => {
+                            if let [CStmt::ElseIfAt(span)] = pos {
+                                self.at_source(*span);
+                            }
                             let c = self.expr(cond, 0);
                             self.line(format!("}} else if ({c}) {{"));
-                            self.indent += 1;
-                            self.stmts(then);
-                            self.indent -= 1;
+                            self.nested(then);
                             els = e2;
                         }
                         _ => {
                             self.line("} else {".into());
-                            self.indent += 1;
-                            self.stmts(els);
-                            self.indent -= 1;
+                            self.nested(els);
                             self.line("}".into());
                             break;
                         }
@@ -598,17 +598,13 @@ impl Writer<'_> {
             }
             CStmt::Block(b) => {
                 self.line("{".into());
-                self.indent += 1;
-                self.stmts(b);
-                self.indent -= 1;
+                self.nested(b);
                 self.line("}".into());
             }
             CStmt::DebugOnly(b) => {
                 if self.mode == Mode::Debug && !b.is_empty() {
                     self.line("{".into());
-                    self.indent += 1;
-                    self.stmts(b);
-                    self.indent -= 1;
+                    self.nested(b);
                     self.line("}".into());
                 }
             }

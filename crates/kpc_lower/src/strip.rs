@@ -66,7 +66,8 @@ fn stmt(s: &mut CStmt) {
         | CStmt::Goto(_)
         | CStmt::Label(_)
         | CStmt::Unreachable(_)
-        | CStmt::Line(_) => {}
+        | CStmt::Line(_)
+        | CStmt::ElseIfAt(_) => {}
     }
 }
 

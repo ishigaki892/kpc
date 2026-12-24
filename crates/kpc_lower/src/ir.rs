@@ -294,6 +294,8 @@ pub enum CStmt {
     Unreachable(Pos),
     /// 元の位置（文字列化がデバッグ用のときだけ `#line` にする。C++出力 3.2）。
     Line(Span),
+    /// `else if` の元の位置。文ではないので、`Line` と違って実行回数や変数の移り変わりには数えない。
+    ElseIfAt(Span),
     /// 文の検査ノード（`dbg` など）：デバッグ用は中の文をブロックにして出し、段階 C が空にする。
     DebugOnly(Vec<CStmt>),
     /// 関数の先頭の再帰の深さの検査 `kp_depth_guard kp_dg(位置);`（文の検査ノード。段階 C が消す）。

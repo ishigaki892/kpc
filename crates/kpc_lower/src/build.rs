@@ -2282,8 +2282,16 @@ impl<'a> Builder<'a> {
                         Box::new(v),
                     )));
                 }
+                self.else_if_at(e, &mut out);
                 out
             }
+        }
+    }
+
+    /// `else` の中身が `else if` のとき、その位置を先頭に付ける（デバッグで止まる行のため）。
+    fn else_if_at(&self, e: &HirExpr, out: &mut Vec<CStmt>) {
+        if matches!(e.kind, HirExprKind::If { .. }) && !out.is_empty() {
+            out.insert(0, CStmt::ElseIfAt(self.span(e.id)));
         }
     }
 
@@ -2390,6 +2398,7 @@ impl<'a> Builder<'a> {
                     if let Val::Expr(x) = l.val {
                         self.discard(x, &mut v);
                     }
+                    self.else_if_at(els.expect("else がある"), &mut v);
                     v
                 }
             },

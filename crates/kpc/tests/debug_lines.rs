@@ -51,6 +51,87 @@ fn same_source_line_gets_its_own_directive() {
     );
 }
 
+/// C++ の各行が指す元の行。g++ と同じく、`#line` の後は 1 行ごとに 1 つ進める。
+fn mapped(cpp: &str) -> Vec<(usize, String)> {
+    let mut at: Option<usize> = None;
+    let mut out = Vec::new();
+    for l in cpp.lines() {
+        if let Some(rest) = l.strip_prefix("#line ") {
+            let (n, name) = rest.split_once(' ').unwrap();
+            at = (name == "\"main.kp\"").then(|| n.parse().unwrap());
+        } else if let Some(n) = &mut at {
+            out.push((*n, l.trim().to_string()));
+            *n += 1;
+        }
+    }
+    out
+}
+
+/// `needle` を含む行が指す元の行（複数あれば全部）。
+fn lines_of(map: &[(usize, String)], needle: &str) -> Vec<usize> {
+    let v: Vec<usize> = map
+        .iter()
+        .filter(|(_, t)| t.contains(needle))
+        .map(|(n, _)| *n)
+        .collect();
+    assert!(!v.is_empty(), "{needle} が無い:\n{map:#?}");
+    v
+}
+
+#[test]
+fn loop_scaffolding_stays_on_its_own_line() {
+    // `for i in 0..=2` は C++ では 10 行ほどになる。どの行も 2 行目を指し、後の文の行に重ならない
+    let src = "\
+fn main() {
+    for i in 0..=2 {
+        print(i)
+    }
+    a = [1]
+    a.push(2)
+    b = 3
+    a.push(b)
+    print(a[0])
+}
+";
+    let map = mapped(&debug_cpp(src));
+    for s in [
+        "kp_range_incl",
+        "while (kp_cnt",
+        "= kp_cur1;",
+        "--kp_cnt",
+        "kp_cur1 = (i64)",
+    ] {
+        assert_eq!(lines_of(&map, s), [2], "{s}");
+    }
+    assert_eq!(lines_of(&map, "kp_print_int(u_i"), [3]);
+    assert_eq!(lines_of(&map, "u_a = "), [5]);
+    assert_eq!(lines_of(&map, "u_b = "), [7]);
+    assert!(map.iter().all(|(n, _)| *n <= 9), "{map:#?}");
+}
+
+#[test]
+fn else_if_points_at_its_own_line() {
+    let src = "\
+read n: int
+if n < 0 {
+    print(1)
+    // 注釈
+
+} else if n < 5 {
+    print(2)
+} else {
+    print(3)
+}
+print(4)
+";
+    let cpp = debug_cpp(src);
+    let map = mapped(&cpp);
+    assert_eq!(lines_of(&map, "if (u_n < 0LL)"), [2]);
+    assert_eq!(lines_of(&map, "} else if (u_n < 5LL)"), [6]);
+    assert_eq!(lines_of(&map, "kp_print_int(2LL)"), [7]);
+    assert_eq!(lines_of(&map, "kp_print_int(4LL)"), [11]);
+}
+
 #[test]
 fn submit_output_has_no_directives() {
     let o = convert(
