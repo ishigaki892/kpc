@@ -12,6 +12,7 @@ mod coll;
 pub mod helpers;
 pub mod ir;
 pub mod lift;
+mod show;
 pub mod strip;
 mod structs;
 mod trace;

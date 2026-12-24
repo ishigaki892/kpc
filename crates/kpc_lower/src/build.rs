@@ -510,7 +510,7 @@ impl<'a> Builder<'a> {
                 return never(vec![CStmt::DebugOnly(inner)]);
             };
             let v = self.pure_or_temp_force(cx, v, &t, &mut inner);
-            let f = self.tostr_fn(&t);
+            let f = self.dbg_fn(&t);
             parts.push(CExpr::call(f, vec![v]));
         }
         let body = parts

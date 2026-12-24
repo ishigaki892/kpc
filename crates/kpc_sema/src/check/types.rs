@@ -2,7 +2,7 @@
 //! 「構造体・列挙型・演算子オーバーロード」の表、全体 6.3、C++出力 4.3。
 
 use crate::hir::*;
-use crate::ty::{CollTy, Ty};
+use crate::ty::{CollTy, OpaqueTy, Ty};
 use crate::typed::TypedHir;
 use std::collections::HashSet;
 
@@ -221,6 +221,30 @@ pub(super) fn printable(t: &Ty) -> bool {
         },
         _ => false,
     }
+}
+
+/// `dbg` に渡せる型：クロージャと ACL の型（とローリングハッシュ）以外（open-questions Q28）。
+pub(super) fn dbg_showable(hir: &Hir, t: &Ty) -> bool {
+    fn go(hir: &Hir, t: &Ty, seen: &mut Vec<StructId>) -> bool {
+        match t {
+            Ty::Closure(_) | Ty::Acl(_) | Ty::Unit => false,
+            Ty::Opaque(o) => *o == OpaqueTy::IntervalSet,
+            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().all(|x| go(hir, x, seen)),
+            Ty::Vec(e) => go(hir, e, seen),
+            Ty::Struct(s) => {
+                if seen.contains(s) {
+                    return true;
+                }
+                seen.push(*s);
+                hir.structs[s.index()]
+                    .fields
+                    .iter()
+                    .all(|f| go(hir, &Ty::from_hir(hir, &f.ty), seen))
+            }
+            _ => true,
+        }
+    }
+    go(hir, t, &mut Vec::new())
 }
 
 /// memo fn（ハッシュ版）のキーにできる型：整数・char・bool・str・それらのタプル（仕様書「memo fn」）。

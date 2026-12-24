@@ -725,6 +725,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | --- | --- | --- |
 | print | タプルか配列を `print` に渡した | `void kp_print_vec_tup_int_char_end(const std::vector<std::pair<i64, char>>& v, const std::string& sep);` |
 | tostr | タプルか配列を f 文字列に埋め込んだ | `std::string kp_tostr_…(const T& x);` |
+| show | `print` で出せない形（`set`・`map`・構造体・列挙型・範囲など）を `dbg` に渡した。デバッグ用だけ（段階 C が消す） | `std::string kp_show_…(const T& x);` |
 | read | タプル・配列・長さ付き配列・`[T; *]` を `read` した | `std::vector<std::pair<i64, i64>> kp_read_vec_tup_int1_int1_end(i64 n);`（名前は read の型で付け、配列は長さの与え方で `vec`・`pvec`・`evec` を分ける。5.3） |
 | less / greater | 4.3 で生成すると決めた型を順序付きのコレクション・ソート・`max` / `min`・`chmin` に使った | `struct kp_less_tup_int_char_end { bool operator()(const std::pair<i64, char>& a, const std::pair<i64, char>& b) const; };` |
 | eq | `char` か構造体を含む型を `==` で比べた、`contains`・`dedup`・`rle` などで等しさが要る | `struct kp_eq_u1_P { bool operator()(const u_P& a, const u_P& b) const; };`（順序の比較は less を使う。`hashset` / `hashmap` / memo fn の表の `E` にもなる） |

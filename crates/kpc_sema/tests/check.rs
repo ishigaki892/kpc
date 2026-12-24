@@ -551,3 +551,12 @@ fn s0019_watch() {
     // 実行文なので、`fn main` があれば最上位には書けない
     err("x = 1\nwatch x\nfn main() { }", &["S0004@2:1"]);
 }
+
+#[test]
+fn s0003_dbg_and_fstr() {
+    ok("struct P { a: int }\ns = set[1]\nm = map[1: P(1)]\ndbg(s, m, 0..3, interval_set())");
+    err("f = |x: int| x\ndbg(f)", &["S0003@2:5"]);
+    err("d = dsu(3)\ndbg(d)", &["S0003@2:5"]);
+    err("s = set[1]\nprint(f\"{s}\")", &["S0003@2:10"]);
+    ok("a = [[(1, 2)]]\nprint(f\"{a}\")");
+}

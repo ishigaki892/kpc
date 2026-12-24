@@ -511,6 +511,8 @@ pub struct GenHelper {
     pub def: String,
     /// 関数オブジェクト（5 段目）か。
     pub functor: bool,
+    /// デバッグ用だけに出すか（`dbg` の補助関数。段階 C が消す）。
+    pub debug: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]

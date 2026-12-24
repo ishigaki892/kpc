@@ -240,6 +240,7 @@ impl Builder<'_> {
                                 ),
                                 def: String::new(),
                                 functor: true,
+                                debug: false,
                             });
                         }
                     }

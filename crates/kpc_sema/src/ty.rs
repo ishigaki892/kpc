@@ -428,3 +428,22 @@ impl fmt::Display for Ty {
         )
     }
 }
+
+/// 文字列にできる型（f 文字列と `dbg` で `print` と同じ形に書けるもの）：数値・`bool`・`char`・
+/// `str` と、それらのタプル・配列。
+pub fn strable(t: &Ty) -> bool {
+    match t {
+        Ty::Int
+        | Ty::I128
+        | Ty::Float
+        | Ty::F80
+        | Ty::Mint(_)
+        | Ty::Dmint(_)
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Str => true,
+        Ty::Tuple(ts) => ts.iter().all(strable),
+        Ty::Vec(e) => strable(e),
+        _ => false,
+    }
+}

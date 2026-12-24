@@ -18,6 +18,7 @@ impl Builder<'_> {
             decl,
             def,
             functor,
+            debug: false,
         });
     }
 

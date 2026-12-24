@@ -16,6 +16,7 @@ pub fn strip(p: &mut CppProgram) {
         }
     }
     stmts(&mut p.main);
+    p.helpers.retain(|h| !h.debug);
 }
 
 fn stmts(ss: &mut [CStmt]) {

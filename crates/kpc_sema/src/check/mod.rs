@@ -11,11 +11,11 @@ mod types;
 use crate::visit;
 
 use crate::hir::*;
-use crate::ty::{CollTy, Ty};
+use crate::ty::{CollTy, Ty, strable};
 use crate::typed::{CallTarget, InstanceId, InstanceKind, RootKind, TypedHir};
 use kpc_base::{Code, Diagnostic, DiagnosticSink, Interner, Span};
 use std::collections::HashSet;
-use types::{Judge, capturing_closures, printable};
+use types::{Judge, capturing_closures, dbg_showable, printable};
 
 /// 意味検査のエラー（docs/errors.md の S の表）。
 pub mod codes {
@@ -596,6 +596,16 @@ impl Checker<'_> {
                 for p in parts {
                     if let HirFStrPart::Expr(x) = p {
                         self.expr(x);
+                        let t = self.ty(x.id).clone();
+                        if !t.is_error() && t != Ty::Never && !strable(&t) {
+                            let d = Diagnostic::new(
+                                codes::NOT_PRINTABLE,
+                                self.span(x.id),
+                                format!("`{}` は f 文字列に入れられない", self.show(&t)),
+                            )
+                            .help("数値・modint・bool・char・str と、それらのタプル・配列を入れられる");
+                            self.push(d);
+                        }
                     }
                 }
             }
@@ -897,6 +907,20 @@ impl Checker<'_> {
                             format!("`{}` は `print` で出せない", self.show(&t)),
                         )
                         .help("数値・modint・bool・char・str と、それらのタプル・1〜2 次元の配列を出せる");
+                        self.push(d);
+                    }
+                }
+            }
+            Builtin::Dbg => {
+                for v in vals {
+                    let t = self.ty(v.id).clone();
+                    if !t.is_error() && !dbg_showable(self.hir, &t) {
+                        let d = Diagnostic::new(
+                            codes::NOT_PRINTABLE,
+                            self.span(v.id),
+                            format!("`{}` は `dbg` で出せない", self.show(&t)),
+                        )
+                        .help("クロージャ・ACL の型・値なしのほかは、すべて出せる");
                         self.push(d);
                     }
                 }

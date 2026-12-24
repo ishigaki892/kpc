@@ -213,6 +213,7 @@ impl Builder<'_> {
             decl: format!("{sig};"),
             def: format!("{sig} {{\n{body}\n}}"),
             functor: false,
+            debug: false,
         });
         name
     }
