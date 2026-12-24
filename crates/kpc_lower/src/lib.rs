@@ -26,6 +26,9 @@ use kpc_sema::hir::Hir;
 use kpc_sema::typed::{InstanceKind, TypedHir};
 use std::collections::BTreeSet;
 
+/// 再帰のあるプログラムをデバッグ用で動かすときのスタック（MiB）。使った分しかメモリは減らない。
+const DEBUG_STACK_MIB: u32 = 1024;
+
 /// `trace` は `watch` の記録を入れるか（`kpc build --trace`。可視化 3.2）。偽なら `watch` は消える。
 #[allow(clippy::too_many_arguments)]
 pub fn lower(
@@ -135,7 +138,15 @@ pub fn lower(
     let mut consts = std::mem::take(&mut b.consts);
     consts.sort_by_key(|(sp, c)| (sp.lo, c.name.clone()));
     let consts: Vec<CConst> = consts.into_iter().map(|(_, c)| c).collect();
-    if hir.settings.stack.is_some() {
+    // デバッグ用は 1 段に使うスタックが大きく、提出用より浅い再帰で落ちるので、再帰があれば
+    // いつも広げる（9.1）
+    let stack = match mode {
+        Mode::Debug if plan.alias.recursive => {
+            Some(hir.settings.stack.unwrap_or(0).max(DEBUG_STACK_MIB))
+        }
+        _ => hir.settings.stack,
+    };
+    if stack.is_some() {
         b.use_rt(RuntimeId::Stack);
     }
     let used = b.runtime.take();
@@ -146,7 +157,7 @@ pub fn lower(
         no: hir.settings.no.clone().unwrap_or_else(|| b"No".to_vec()),
         interactive: hir.settings.interactive,
         seed: hir.settings.seed,
-        stack: hir.settings.stack,
+        stack,
     };
     let mut prog = CppProgram {
         mode,

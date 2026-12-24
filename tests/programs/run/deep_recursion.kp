@@ -1,0 +1,10 @@
+// デバッグ用は 1 段に使うスタックが大きいので、再帰があれば @stack が無くても広げて動かす（C++出力 9.1）
+N = 60000
+g = [[]; N]
+for i in 0..N - 1 { g[i].push(i + 1) }
+fn dfs(v) {
+    c = 1
+    for u in g[v] { c += dfs(u) }
+    c
+}
+print(dfs(0))

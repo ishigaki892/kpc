@@ -28,6 +28,8 @@ pub struct Alias {
     pub vars: HashSet<SymbolId>,
     /// 仮引数を値で受けるクロージャ（組み込みの `map` などが要素の参照を渡すもの）。
     pub closures: HashSet<ClosureId>,
+    /// 自分に戻ってくる呼び出しがあるか（デバッグ用のスタックを広げるかを決める。9.1）。
+    pub recursive: bool,
 }
 
 /// 本体（かその一部）が書き換える変数と、呼び出す本体。
@@ -112,7 +114,10 @@ pub fn analyze(hir: &Hir, typed: &TypedHir) -> Alias {
             break;
         }
     }
-    let mut out = Alias::default();
+    let mut out = Alias {
+        recursive: recursive(&calls),
+        ..Alias::default()
+    };
     for s in &a.sites {
         let mut w = writes[&s.callee].clone();
         w.extend(s.refs.values().flatten());
@@ -137,6 +142,23 @@ pub fn analyze(hir: &Hir, typed: &TypedHir) -> Alias {
         }
     }
     out
+}
+
+/// 呼び出しのつながりに輪があるか。
+fn recursive(calls: &BTreeMap<Owner, BTreeSet<Owner>>) -> bool {
+    calls.keys().any(|&u| {
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<Owner> = calls[&u].iter().copied().collect();
+        while let Some(v) = stack.pop() {
+            if v == u {
+                return true;
+            }
+            if seen.insert(v) {
+                stack.extend(&calls[&v]);
+            }
+        }
+        false
+    })
 }
 
 impl<'a> Analysis<'a> {
