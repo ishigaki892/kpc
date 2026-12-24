@@ -4,6 +4,7 @@
 
 use crate::hir::*;
 
+#[derive(Clone, Copy)]
 pub enum Node<'a> {
     Expr(&'a HirExpr),
     Place(&'a HirPlace),

@@ -5,6 +5,7 @@
 
 use crate::coll::{never, tuple_member, value};
 use crate::ir::*;
+use crate::types::by_value;
 use kpc_base::{Interner, SourceFile, Span, StrTable};
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
@@ -75,6 +76,8 @@ pub struct Plan {
     pub enum_names: Vec<String>,
     /// キャプチャの計画（7.1・7.2）。
     pub lift: crate::lift::Lift,
+    /// 写しで渡す引数・`for` の変数（3.1 の A.8）。
+    pub alias: crate::alias::Alias,
     /// どれかの本体がキャプチャする変数（巻き上げの候補）。
     pub captured: HashSet<SymbolId>,
     /// 型付きのクロージャの表の番号 → 構造体の名前（`kp_clos_<n>`）。
@@ -190,6 +193,7 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
         }
     }
     let lift = crate::lift::analyze(hir, typed);
+    let alias = crate::alias::analyze(hir, typed);
     let captured = lift.caps.values().flatten().copied().collect();
     Plan {
         inst_names,
@@ -198,6 +202,7 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
         struct_names,
         enum_names,
         lift,
+        alias,
         captured,
         closure_names,
         sym_e: interner.get("e"),
@@ -429,6 +434,8 @@ impl<'a> Builder<'a> {
             .map(|(p, t)| CParam {
                 ty: self.cty(t),
                 kind: match p.mode {
+                    // 小さい値は、元の変数が途中で変わっても影響を受けないように値で受ける
+                    PassMode::Plain if by_value(t) => RefKind::Value,
                     PassMode::Plain => RefKind::ConstRef,
                     PassMode::Mut => RefKind::Value,
                     PassMode::Ref => RefKind::Ref,
@@ -1406,7 +1413,8 @@ impl<'a> Builder<'a> {
                         let inst = self
                             .user_op(cx, e.id)
                             .expect("変換器のバグ: neg の呼び出し先が無い");
-                        self.op_call_expr(inst, vec![v])
+                        let vs = self.detach(cx, &[expr], vec![v], &mut pre);
+                        self.op_call_expr(inst, vs)
                     }
                     UnOp::Neg => match ty {
                         Ty::Int | Ty::I128 => {
@@ -1758,7 +1766,8 @@ impl<'a> Builder<'a> {
             let inst = self
                 .user_op(cx, e.id)
                 .expect("変換器のバグ: 構造体の演算子の呼び出し先が無い");
-            return value(pre, self.op_call_expr(inst, vec![a, b]));
+            let vs = self.detach(cx, &[lhs, rhs], vec![a, b], &mut pre);
+            return value(pre, self.op_call_expr(inst, vs));
         }
         let v = match op {
             BinOp::Pow => {

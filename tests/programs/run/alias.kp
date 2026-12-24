@@ -1,0 +1,100 @@
+// 印の無い引数と for の変数は、元の変数が途中で書き換わっても値が変わらない（C++出力 6.6・6.9）
+struct P { a: int, v: [int] }
+impl P {
+    fn add(ref self, o) { self.v.push(9); self.v.push(8); len(o.v) }
+    fn show(self) { box.v.push(1); len(self.v) }
+}
+cnt = 5
+fn f(x) {
+    cnt += 1
+    x
+}
+print(f(cnt), cnt)
+a = [1, 2, 3]
+fn elem(x) {
+    for i in 0..1000 { a.push(i) }
+    x
+}
+print(elem(a[0]))
+a = [1, 2, 3]
+fn whole(b) {
+    a[0] = 9
+    b[0]
+}
+print(whole(a), a[0])
+fn two(b, ref c) {
+    c[0] = 7
+    b[0]
+}
+print(two(a, a), a[0])
+// 呼び出し先のさらに先で書き換える、ref を通して渡す
+fn deep(b) { whole2() + b[1] }
+fn whole2() { a[1] = 50; 0 }
+fn via(ref c) { deep(c) }
+print(deep(a), via(a))
+fn pair(ref c, ref d) { two(c, d) }
+s = [4]
+print(pair(s, s), s[0])
+// 文字列とタプル、名前付き引数
+t = "abc"
+tp = (1, "x")
+fn text(x, y) {
+    global t, tp
+    t = "zz"
+    tp = (2, "y")
+    a[0] = 100
+    f"{x} {y}"
+}
+print(text(t, a[0]), text(y = tp.1, x = t))
+print(text(tp, t), a[0])
+// メソッド
+box = P(1, [1])
+print(box.add(box), len(box.v), box.show())
+// for の変数
+b = [1, 2, 3]
+for x in b {
+    b[0] = 9
+    b[2] = 7
+    print(x, end = " ")
+}
+print()
+g = [[1, 2], [3]]
+for r in g {
+    g[0][0] = 5
+    g[1][0] = 6
+    print(r[0], end = " ")
+}
+print()
+w = [("p", 1), ("q", 2)]
+for (n, k) in w {
+    w[0] = ("zzz", 0)
+    print(n, k, end = " ")
+}
+for (i, (n, k)) in enumerate(w) {
+    w[i] = ("changed", 0)
+    print(i, n, k, end = " ")
+}
+print()
+for mut x in b {
+    fn peek(y) { b[1] = 0; y }
+    print(peek(x), end = " ")
+}
+print()
+fn bump(x) { cnt += 1; x }
+print([bump(q) for q in [cnt, cnt]])
+// クロージャ
+c1 = |x| { cnt += 1; x }
+print(c1(cnt) == cnt - 1)
+c2 = |x| { g[0] = [0]; len(x) }
+g[0] = [1, 2, 3]
+print(c2(g[0]))
+h = [[1, 2], [3, 4]]
+print(h.map(|r| { h[0][0] = 9; h[1][0] = 9; r[0] }))
+// 再帰：自分のローカル変数は別のもの
+fn rec(p, d) {
+    if d == 0 { return len(p) }
+    q = p
+    q.push(d)
+    rec(q, d - 1)
+}
+print(rec([0], 3))

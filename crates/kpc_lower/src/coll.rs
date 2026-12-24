@@ -3,6 +3,7 @@
 
 use crate::build::{Builder, FnCx, Lowered, Val};
 use crate::ir::*;
+use crate::types::by_value;
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
 use kpc_sema::typed::CallTarget;
@@ -1074,6 +1075,8 @@ impl Builder<'_> {
             }
         } else if mutable {
             (elem_cty, RefKind::Ref)
+        } else if matches!(pat.kind, HirForPatKind::Bind(s) if self.copies(s, elem)) {
+            (elem_cty, RefKind::Value)
         } else {
             (elem_cty, RefKind::ConstRef)
         };
@@ -1461,6 +1464,12 @@ impl Builder<'_> {
         }
     }
 
+    /// `mut` の無い `for` の変数を、要素の参照でなく写しで受けるか（6.6）。小さい値と、ループの
+    /// 本体が回している変数を書き換えうるもの。
+    fn copies(&self, s: SymbolId, t: &Ty) -> bool {
+        by_value(t) || self.plan.alias.vars.contains(&s)
+    }
+
     fn pat_mutable(&self, pat: &HirForPat) -> bool {
         match &pat.kind {
             HirForPatKind::Bind(s) => {
@@ -1518,6 +1527,7 @@ impl Builder<'_> {
             HirForPatKind::Bind(s) => {
                 let name = self.var_name(cx, *s);
                 let mutable = self.pat_mutable(pat);
+                let copy = !mutable && self.copies(*s, &part.ty);
                 let (ty, init) = if part.bool_storage {
                     if mutable && part.lvalue {
                         cx.bool_refs.insert(*s);
@@ -1525,7 +1535,7 @@ impl Builder<'_> {
                     } else {
                         (CType::Bool, CExpr::Cast(CType::Bool, Box::new(part.expr)))
                     }
-                } else if part.lvalue {
+                } else if part.lvalue && !copy {
                     (ref_ty(&self.cty(&part.ty), mutable), part.expr)
                 } else {
                     (self.cty(&part.ty), part.expr)
@@ -1534,7 +1544,7 @@ impl Builder<'_> {
                     ty,
                     name,
                     init: Some(init),
-                    konst: !part.lvalue && !mutable,
+                    konst: (!part.lvalue || copy) && !mutable,
                 });
             }
             HirForPatKind::Tuple(ps) => {

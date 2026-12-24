@@ -3,6 +3,7 @@
 use crate::build::{Builder, FnCx, Lowered, Val, user_name};
 use crate::coll::{is_place, is_shared, never, tuple_member, value};
 use crate::ir::*;
+use crate::types::by_value;
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
 use kpc_sema::typed::{CallTarget, InstanceId, InstanceKind};
@@ -101,13 +102,25 @@ impl Builder<'_> {
         let last = parts
             .iter()
             .rposition(|(_, p, v, _)| !p.is_empty() || !v.is_pure());
-        let mut slots: Vec<Option<CExpr>> = vec![None; np];
+        // 呼び出し先が元の変数を書き換えうる引数は写しを渡す（6.9）。写すのは評価した時点の値
+        // なので、それより左の引数も先に評価しておく。
         let ptys = self.typed.instance(inst).params.clone();
+        let copied: Vec<bool> = order
+            .iter()
+            .map(|(pi, x)| {
+                func.params[*pi].mode == PassMode::Plain
+                    && !by_value(&ptys[*pi])
+                    && self.plan.alias.args.contains(&x.id)
+            })
+            .collect();
+        let last = last.max(copied.iter().rposition(|&c| c));
+        let mut slots: Vec<Option<CExpr>> = vec![None; np];
         for (k, (pi, p, v, is_ref)) in parts.into_iter().enumerate() {
             pre.extend(p);
-            let guard = matches!(last, Some(l) if k < l) && !self.is_stable(&v, cx);
+            let guard = copied[k] || matches!(last, Some(l) if k < l) && !self.is_stable(&v, cx);
             // 印なしの引数は読むだけなので、コレクションと ACL の型の場所は写さない（6.1）
             let v = if guard
+                && !copied[k]
                 && func.params[pi].mode == PassMode::Plain
                 && is_shared(&ptys[pi])
                 && is_place(&v)
@@ -154,6 +167,42 @@ impl Builder<'_> {
         } else {
             value(pre, call)
         }
+    }
+
+    /// 演算子とクロージャに渡す、評価済みの値 `vs`。呼び出し先が元の変数を書き換えうるものは
+    /// 写しにする（6.9。利用者の関数は [`Self::user_call`] が自分でする）。
+    pub(crate) fn detach(
+        &mut self,
+        cx: &mut FnCx,
+        es: &[&HirExpr],
+        vs: Vec<CExpr>,
+        pre: &mut Vec<CStmt>,
+    ) -> Vec<CExpr> {
+        let tys: Vec<Ty> = es.iter().map(|e| self.ty_of(cx, e)).collect();
+        let copied: Vec<bool> = es
+            .iter()
+            .zip(&tys)
+            .map(|(e, t)| !by_value(t) && self.plan.alias.args.contains(&e.id))
+            .collect();
+        let Some(last) = copied.iter().rposition(|&c| c) else {
+            return vs;
+        };
+        let mut out = Vec::new();
+        for (k, v) in vs.into_iter().enumerate() {
+            if k > last || !copied[k] && self.is_stable(&v, cx) {
+                out.push(v);
+                continue;
+            }
+            let t = self.fresh(cx, "t");
+            pre.push(CStmt::Decl {
+                ty: self.cty(&tys[k]),
+                name: t.clone(),
+                init: Some(v),
+                konst: false,
+            });
+            out.push(CExpr::Var(t));
+        }
+        out
     }
 
     /// 式の位置に記録された利用者の演算子（構造体の `+` など）の呼び出し先。

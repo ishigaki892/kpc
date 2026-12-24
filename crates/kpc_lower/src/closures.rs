@@ -11,6 +11,7 @@ use crate::build::{Builder, FnCx, Lowered, Val};
 use crate::coll::{never, value};
 use crate::ir::*;
 use crate::lift::{self, CapKey};
+use crate::types::by_value;
 use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
 use kpc_sema::typed::{CallTarget, InstanceId, InstanceKind};
@@ -560,7 +561,11 @@ impl Builder<'_> {
             .zip(&tc.params)
             .map(|(p, t)| CParam {
                 ty: self.cty(t),
-                kind: RefKind::ConstRef,
+                kind: if by_value(t) || self.plan.alias.closures.contains(&cid) {
+                    RefKind::Value
+                } else {
+                    RefKind::ConstRef
+                },
                 name: cx.names[&p.sym].clone(),
             })
             .collect();
@@ -641,6 +646,7 @@ impl Builder<'_> {
         let Some(vs) = self.operands(cx, &refs, &mut pre) else {
             return never(pre);
         };
+        let vs = self.detach(cx, &refs, vs, &mut pre);
         self.use_rt(RuntimeId::Clos);
         let checked = CExpr::Check {
             f: "kp_chk_init".into(),

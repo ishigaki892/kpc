@@ -5,6 +5,7 @@
 //! 内部エラー（変換器のバグ）で止まる（CLAUDE.md 4 章の 2）。
 
 pub mod acl;
+pub mod alias;
 pub mod build;
 mod calls;
 mod closures;

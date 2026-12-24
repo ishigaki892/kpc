@@ -69,7 +69,7 @@ C++ IR は C++ の宣言・文・式・型の木で、名前はすべて確定�
 
 A は HIR の木を書き換えず、「下げの計画」（どのインスタンスを何という名前の C++ の関数にし、どの変数をどこに置き、何を引数で渡すか）を表として作る。B はこの表を見ながら木をたどる。
 
-1. **関数のインスタンス化**：根から届くインスタンスごとに C++ の関数を 1 つ作る。名前は 5 章で決める。仮引数は渡し方で次の型にする。印の無い仮引数は `const T&`、`mut` は `T`、`ref` は `T&`（仕様書「関数の引数の渡し方」）。戻り値の型は型表から必ず明示し、値なしは `void` にする。型推論 6.6 で `Never` だけを返す関数の戻り値は値なしになっているので、これも `void`
+1. **関数のインスタンス化**：根から届くインスタンスごとに C++ の関数を 1 つ作る。名前は 5 章で決める。仮引数は渡し方で次の型にする。印の無い仮引数は、数値・modint・`bool`・`char`・列挙型なら `T`（値で受ける）、それ以外は `const T&`、`mut` は `T`、`ref` は `T&`（仕様書「関数の引数の渡し方」。別名は 10）。戻り値の型は型表から必ず明示し、値なしは `void` にする。型推論 6.6 で `Never` だけを返す関数の戻り値は値なしになっているので、これも `void`
 2. **メソッドと演算子を自由関数にする**：`impl P` のメソッドは `u_P__名前`、演算子は `u_P__op_add` などの自由関数にする（5.3）。`self` は `const u_P& u_self`、`ref self` は `u_P& u_self`。構造体の定義にはフィールドだけを残す
 3. **memo fn の入れ物を決める**：最上位の memo fn の入れ物は常にグローバルに置く（13 章の直し 6）。ブロックの中の memo fn の入れ物は、定義を含むブロックのローカル変数にし、memo fn のキャプチャに加える。定義より前の位置から呼ばれうる（ハッシュ版だけ。配列版は名前解決がエラーにする）なら、入れ物をブロックの先頭へ巻き上げ、定義の位置で空にし直す（7.3）
 4. **ACL の変数の置き方を決める**：`segtree` / `lazy_segtree` を値として含む型（そのものと、入れ子を含むタプルの要素。型注釈の文法に segtree は無いので構造体のフィールドにはならず、コレクションの要素は含まない）の変数のうち、グローバルに置くもの、巻き上げるもの、`if` / `match` / `loop` の値の一時変数になるものは `std::optional` に包む（13 章の直し 1）。既定の構築で `e()` が走るのを避けるため。値を使う側は `*u_seg`（デバッグ用は `kp_opt_get`）で取り出す。巻き上げた `optional` をキャプチャするときは、中身でなく `optional` そのものを指す（作った時点ではまだ空でもよいため。7.1・7.2）。`dsu`・`fenwick` などほかの ACL の型は既定の構築で利用者のコードを呼ばないので包まない
@@ -78,6 +78,11 @@ A は HIR の木を書き換えず、「下げの計画」（どのインスタ�
 7. **変数の置き場所を決める**：関数から参照される最上位の変数はグローバル、それ以外は `main()` のローカル（全体 7.1 A.7）。ネストした関数がキャプチャする変数は、最初の代入が終わるより前にキャプチャが使われうるときだけ、ブロックの先頭へ巻き上げて既定値で宣言する。使われうるのは、ブロックの先頭から最初の代入までのどこか（最初の代入の右辺と、入れ子のブロック・式の中を含む）に、次のどちらかが現れるとき。(1) その変数を（呼び出し先を通して）キャプチャするネストした関数の呼び出し。(2) その変数を、直接またはネストした関数を通してキャプチャするクロージャのリテラル（作った時点で変数のアドレスを取るため）。詳細は 7.2
 8. **`testcases` の本体を関数にする**：本体は引数の無い C++ の関数 `kp_testcases_1` にし、`main()` のループから呼ぶ（7.4）。本体が参照する最上位の変数はグローバルになる（13 章の直し 5）
 9. **名前を確定する**：A の最後に、最上位の C++ の名前（関数のインスタンス、メソッドと演算子、ネストした関数、構造体・列挙型、グローバル変数・定数、memo の入れ物、クロージャ、ACL の関数と型の別名、`testcases` の本体）を 5 章の規則で付け、64 文字を超える名前を切り（5.3）、5.4 の衝突のパスで確定させる。B 以降はこの名前だけを使い、変えない。関数の中の名前（5.2）は B が関数ごとに付け、確定した最上位の名前を避ける
+10. **読み取り専用の名前の別名を調べる**：印の無い引数と `for` の変数が `const T&` で指す変数を、生きている間に書き換えうる所を求める（open-questions Q28）。求めるのは、写して渡す実引数、写しで受ける `for` の変数、仮引数を値で受けるクロージャの 3 つ
+    - 書き換える変数は、本体ごとの直接の書き換え（6 と同じ数え方。グローバルも含む）に、呼び出し先のものを不動点まで足して求める。呼び出し先自身の変数は除く（再帰で自分のローカル変数を渡しても写さない）
+    - 同じ呼び出しで `ref` に渡した変数も、呼び出し先が書き換えるものに数える（`f(a, a)`、`p.add(p)`）
+    - `ref` の仮引数と `for mut` の変数は、渡された（回している）変数の別名として、呼び出しの場所をさかのぼって比べる
+    - 書き換えうるかだけを変数の単位で見るので、別のフィールドの書き換えでも写す。利用者の演算子を複合代入（`p += q`）で呼ぶときと、比較（`fn <` など）がコレクションの中から呼ばれるときは調べない
 
 ### 3.2 段階 B：C++ IR を作る
 
@@ -465,12 +470,12 @@ C++ で順番が決まっているのは、`&&`・`||`・`?:`・カンマ演算�
 | --- | --- |
 | `for i in l..r` | `const i64 kp_e1 = r;` を先に取り、`for (i64 u_i = l; u_i < kp_e1; ++u_i)`。`l` を先に評価するので、`l` が純粋でなければ `l` も一時変数に取る |
 | `for i in` それ以外の範囲 | 仕様書の「一般の範囲のループ」の形。範囲は `kp_range_excl`・`kp_range_incl`・`kp_range_rev`・`kp_range_step` で `kp_range` にしてから使う |
-| `for x in a` | `for (const E& u_x : a)`。`E` は要素の C++ の型 |
+| `for x in a` | `for (const E& u_x : a)`。`E` は要素の C++ の型。`mut` の無い `for` の変数は、数値・modint・`bool`・`char`・列挙型なら `for (E u_x : a)` と値で受ける。ほかの型も、本体が回している変数を書き換えうるとき（3.1 の 10）は値で受ける。下の行の `const K&` なども同じ |
 | `for mut x in a` | `for (E& u_x : a)` |
-| `for c in s`（`str`） | `for (const char& u_c : s)` |
+| `for c in s`（`str`） | `for (char u_c : s)` |
 | `for x in seen`（`[bool]`） | `for (bool u_x : seen)` / `for mut` は `for (char& u_x : seen)` |
 | `for (k, v) in m`（`map`・`hashmap`） | `for (const std::pair<const K, V>& kp_e1 : m) { const K& u_k = kp_e1.first; const V& u_v = kp_e1.second; … }`。`const K` を忘れると要素ごとにコピーが黙って作られるので、必ず書く |
-| `for (u, w) in g[v]` | `for (const std::pair<i64, i64>& kp_e1 : …) { const i64& u_u = kp_e1.first; const i64& u_w = kp_e1.second; … }`。入れ子のタプルのパターンも同じく展開する |
+| `for (u, w) in g[v]` | `for (const std::pair<i64, i64>& kp_e1 : …) { const i64 u_u = kp_e1.first; const i64 u_w = kp_e1.second; … }`。入れ子のタプルのパターンも同じく展開する |
 | `for (i, x) in a.enumerate()` | 配列・`deque`・`str` は添字のループ `for (i64 u_i = 0; u_i < (i64)kp_c1.size(); ++u_i) { const E& u_x = kp_c1[u_i]; … }`。`[bool]` なら `bool u_x = (bool)kp_c1[u_i];` と値で受ける。それ以外は `i64 kp_k1 = -1; for (const E& u_x : c) { ++kp_k1; const i64 u_i = kp_k1; … }`（`continue` で数え忘れないよう先頭で数える） |
 | `for (x, y) in zip(a, b)` | 添字のループで、回数は短い方の長さ（14 章の仮案 9）。配列・`deque`・`str` は添字で要素を取り、範囲は `kp_range_at(r, i)`（`first + i * step` を `i128` で計算する）で取る（`kp_range` は反復子を持たないため）。それ以外（`set` など）は要素を配列に写してから添字で取る（`kp_items<T, C>`）。`[bool]` から取った要素は `(bool)` を挟む |
 | `for (x, y) in product(a, b)` | 添字のループ。`m` を `b` の長さとして、`i` 番目は `(a[i / m], b[i % m])` |
@@ -538,6 +543,7 @@ print(f(), g())        →  i64 kp_t1 = u_f(); i64 kp_t2 = u_g();
 ### 6.9 関数の呼び出し
 
 - **利用者の関数**：呼び出し先のインスタンスの C++ の名前で呼ぶ。実引数の後ろに、ラムダリフティングで足したキャプチャを、呼び出し側のその変数の名前で並べる（7.2）
+- **印の無い実引数**：場所をそのまま渡す。呼び出し先が元の変数を書き換えうるもの（3.1 の 10）だけは、評価した時点の値を一時変数に写して渡す。写すより左の実引数も先に評価する。演算子とクロージャの呼び出しも同じ
 - **`ref` の実引数**：場所をそのまま渡す。map の `m[k]` は書き込みの文脈で下げる
 - **`mut` の実引数**：値を渡す（C++ がコピーする）。引数にそのまま書かれた変数がその後二度と使われないと分かれば `std::move` してよい（最適化。初版では行わない）
 - **省略された既定値**：既定値の写しの表から呼び出しごとの写しを引き、普通の実引数と同じく呼び出し側で下げる。C++ の既定引数は使わない（インスタンスごとに型が違うため）
@@ -557,9 +563,9 @@ struct kp_clos_1 {
     const i64* u_k = nullptr;          // 読むだけのキャプチャ
     i64* u_cnt = nullptr;              // 書き換えるキャプチャ
     bool kp_init = false;              // デバッグ用だけ。段階 C で消す
-    i64 operator()(const i64& u_x) const;
+    i64 operator()(i64 u_x) const;
 };
-i64 kp_clos_1::operator()(const i64& u_x) const { *u_cnt += 1; return u_x * *u_k; }
+i64 kp_clos_1::operator()(i64 u_x) const { *u_cnt += 1; return u_x * *u_k; }
 ```
 
 - **メンバー**：キャプチャした変数ごとにポインタを 1 つ持つ。名前は持ち主の関数の中での変数の C++ の名前と同じにする。クロージャの本体（呼び出し先のネストした関数を含む）が書き換える変数は `T*`、読むだけの変数は `const T*`。`[bool]` を `for mut` で回す変数（C++ では `char&`）は `char*` で持ち、読むときに `(bool)` を挟む。巻き上げた `optional` の ACL の変数は `std::optional<kp_seg_1>*` で持ち、使うときに取り出す（クロージャを作った時点では空でもよいため）
@@ -587,12 +593,12 @@ std::stable_sort(u_a.begin(), u_a.end(),
 ネストした関数は、親のインスタンスごとに最上位の C++ の関数にする（ラムダリフティング）。
 
 ```
-fn solve(a) {                       void u_solve_vec_int__add_int(const i64& u_v, i64& u_cnt, const kp_clos_1& u_f);
+fn solve(a) {                       void u_solve_vec_int__add_int(i64 u_v, i64& u_cnt, const kp_clos_1& u_f);
     k = 3                           i64 u_solve_vec_int(const std::vector<i64>& u_a) {
     cnt = 0                             i64 u_k = 3LL;
     f = |x| x * k                       i64 u_cnt = 0LL;
     fn add(v) { cnt += f(v) }           kp_clos_1 u_f = kp_clos_1{&u_k, true};
-    for x in a { add(x) }               for (const i64& u_x : u_a) { u_solve_vec_int__add_int(u_x, u_cnt, u_f); }
+    for x in a { add(x) }               for (i64 u_x : u_a) { u_solve_vec_int__add_int(u_x, u_cnt, u_f); }
     cnt                                 return u_cnt;
 }                                   }
 ```
@@ -612,8 +618,8 @@ memo fn は「メモを引く外側の関数」と「利用者の本体」の 2 
 
 ```
 std::unordered_map<i64, i64, kp_hash_int> kp_memo_u_grundy_int{};   // ハッシュは 4.3 の kp_hash_<型>
-i64 u_grundy_int__body(const i64& u_n);
-i64 u_grundy_int(const i64& u_n) {
+i64 u_grundy_int__body(i64 u_n);
+i64 u_grundy_int(i64 u_n) {
     const i64* kp_p = kp_memo_find<std::unordered_map<i64, i64, kp_hash_int>>(kp_memo_u_grundy_int, u_n);
     if (kp_p != nullptr) return *kp_p;
     i64 kp_r = u_grundy_int__body(u_n);
@@ -630,7 +636,7 @@ i64 u_grundy_int(const i64& u_n) {
 
 ```
 kp_memo_arr<i64> kp_memo_u_binom{};
-i64 u_binom(const i64& u_n, const i64& u_k) {
+i64 u_binom(i64 u_n, i64 u_k) {
     const size_t kp_ix = kp_memo_idx2<i64>(kp_memo_u_binom, u_n, u_k);   // デバッグ用は kp_memo_idx2_c<i64>(…, 位置) で範囲を検査
     if (kp_memo_u_binom.done[kp_ix]) return kp_memo_u_binom.val[kp_ix];
     i64 kp_r = u_binom__body(u_n, u_k);
@@ -971,8 +977,8 @@ int main() {
     std::vector<i64> u_dp = std::vector<i64>((size_t)(u_W + 1LL), -kp_INF_i64);
     u_dp[0LL] = 0LL;
     for (const std::pair<i64, i64>& kp_e1 : u_items) {
-        const i64& u_w = kp_e1.first;
-        const i64& u_v = kp_e1.second;
+        const i64 u_w = kp_e1.first;
+        const i64 u_v = kp_e1.second;
         {
             kp_range kp_r1 = kp_range_rev(kp_range_incl(u_w, u_W));
             i128 kp_cnt1 = kp_r1.count;
@@ -1014,13 +1020,13 @@ print(yesno(all(seen)))
 ```
 std::vector<std::vector<i64>> u_g{};
 std::vector<char> u_seen{};
-void u_dfs_int(const i64& u_v);
+void u_dfs_int(i64 u_v);
 #line 4 "main.kp"
-void u_dfs_int(const i64& u_v) {
+void u_dfs_int(i64 u_v) {
 #line 4 "main.kp"
     kp_depth_guard kp_dg(kp_span{"main.kp", 4, 1});
     u_seen[kp_idx(u_v, u_seen.size(), kp_span{"main.kp", 5, 5})] = (char)true;
-    for (const i64& u_u : u_g[kp_idx(u_v, u_g.size(), kp_span{"main.kp", 6, 14})]) {
+    for (i64 u_u : u_g[kp_idx(u_v, u_g.size(), kp_span{"main.kp", 6, 14})]) {
         if (!(bool)u_seen[kp_idx(u_u, u_seen.size(), kp_span{"main.kp", 7, 13})]) {
 #line 7 "main.kp"
             u_dfs_int(u_u);
@@ -1078,7 +1084,7 @@ fn find_zero(a: [[int]]) {
 ```
 
 ```
-std::string u_kind_int(const i64& u_x) {
+std::string u_kind_int(i64 u_x) {
     std::string kp_v1{};
     {
         const i64& kp_s1 = u_x;
@@ -1137,14 +1143,14 @@ struct kp_clos_1;
 struct kp_clos_2;
 struct kp_clos_1 {
     const i64* u_k = nullptr;
-    i64 operator()(const i64& u_x) const;
+    i64 operator()(i64 u_x) const;
 };
 struct kp_clos_2 {
     std::pair<i64, i64> operator()(const std::pair<i64, i64>& u_p) const;
 };
 i64 u_solve_vec_int(const std::vector<i64>& u_a);
-void u_solve_vec_int__add_int(const i64& u_v, i64& u_cnt, const kp_clos_1& u_f);
-i64 kp_clos_1::operator()(const i64& u_x) const { return u_x * (*u_k); }
+void u_solve_vec_int__add_int(i64 u_v, i64& u_cnt, const kp_clos_1& u_f);
+i64 kp_clos_1::operator()(i64 u_x) const { return u_x * (*u_k); }
 std::pair<i64, i64> kp_clos_2::operator()(const std::pair<i64, i64>& u_p) const {
     return std::pair<i64, i64>{u_p.second, -u_p.first};
 }
@@ -1152,12 +1158,12 @@ i64 u_solve_vec_int(const std::vector<i64>& u_a) {
     i64 u_k = 3LL;
     i64 u_cnt = 0LL;
     kp_clos_1 u_f = kp_clos_1{&u_k};
-    for (const i64& u_x : u_a) {
+    for (i64 u_x : u_a) {
         u_solve_vec_int__add_int(u_x, u_cnt, u_f);
     }
     return u_cnt;
 }
-void u_solve_vec_int__add_int(const i64& u_v, i64& u_cnt, const kp_clos_1& u_f) {
+void u_solve_vec_int__add_int(i64 u_v, i64& u_cnt, const kp_clos_1& u_f) {
     u_cnt += u_f(u_v);
 }
 int main() {
@@ -1201,14 +1207,14 @@ print(grundy(N), binom(N, N / 2))
 std::unordered_map<i64, i64, kp_hash_int> kp_memo_u_grundy_int{};
 kp_memo_arr<i64> kp_memo_u_binom{};
 …
-i64 u_grundy_int(const i64& u_n) {
+i64 u_grundy_int(i64 u_n) {
     const i64* kp_p = kp_memo_find<std::unordered_map<i64, i64, kp_hash_int>>(kp_memo_u_grundy_int, u_n);
     if (kp_p != nullptr) return *kp_p;
     i64 kp_r = u_grundy_int__body(u_n);
     kp_memo_u_grundy_int.insert_or_assign(u_n, kp_r);
     return kp_r;
 }
-i64 u_grundy_int__body(const i64& u_n) {
+i64 u_grundy_int__body(i64 u_n) {
     if (u_n == 0LL) { return 0LL; }
     std::set<i64, std::less<i64>> u_s{};
     { /* 1..=3 の一般の範囲のループ */ … if (u_k <= u_n) { u_s.insert(u_grundy_int(u_n - u_k)); } … }
@@ -1216,7 +1222,7 @@ i64 u_grundy_int__body(const i64& u_n) {
     while (u_s.contains(u_g)) { u_g += 1LL; }
     return u_g;
 }
-i64 u_binom(const i64& u_n, const i64& u_k) {
+i64 u_binom(i64 u_n, i64 u_k) {
     const size_t kp_ix = kp_memo_idx2<i64>(kp_memo_u_binom, u_n, u_k);
     if (kp_memo_u_binom.done[kp_ix]) return kp_memo_u_binom.val[kp_ix];
     i64 kp_r = u_binom__body(u_n, u_k);
@@ -1224,7 +1230,7 @@ i64 u_binom(const i64& u_n, const i64& u_k) {
     kp_memo_u_binom.done[kp_ix] = 1;
     return kp_r;
 }
-i64 u_binom__body(const i64& u_n, const i64& u_k) {
+i64 u_binom__body(i64 u_n, i64 u_k) {
     i64 kp_v1{};
     if (u_k == 0LL || u_k == u_n) {
         kp_v1 = 1LL;

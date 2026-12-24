@@ -257,3 +257,19 @@ impl Builder<'_> {
         }
     }
 }
+
+/// 印の無い引数と `for` の変数を、参照でなく値で受ける型（小さく、写しても遅くならないもの）。
+pub(crate) fn by_value(t: &Ty) -> bool {
+    matches!(
+        t,
+        Ty::Int
+            | Ty::I128
+            | Ty::Float
+            | Ty::F80
+            | Ty::Mint(_)
+            | Ty::Dmint(_)
+            | Ty::Bool
+            | Ty::Char
+            | Ty::Enum(_)
+    )
+}

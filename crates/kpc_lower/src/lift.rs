@@ -71,36 +71,12 @@ pub fn analyze(hir: &Hir, typed: &TypedHir) -> Lift {
         lift.caps.insert(u, vars);
         lift.memo_caps.insert(u, memos);
     }
-    // 書き換えるメソッドの呼び出しと、利用者の関数を呼ぶメソッドの位置（どのインスタンスでも）。
-    let mut mut_nodes: HashSet<NodeId> = HashSet::new();
-    let mut node_fn: HashMap<NodeId, FnId> = HashMap::new();
-    for ((_, n), t) in &typed.callees {
-        match t {
-            CallTarget::Method { mutates: true, .. } => {
-                mut_nodes.insert(*n);
-            }
-            CallTarget::User { inst, ref_self } => {
-                if *ref_self {
-                    mut_nodes.insert(*n);
-                }
-                if let kpc_sema::typed::InstanceKind::Fn(f) = typed.instance(*inst).kind {
-                    node_fn.insert(*n, f);
-                }
-            }
-            _ => {}
-        }
-    }
+    let (mut_nodes, node_fn) = call_tables(typed);
     // 本体ごとの直接の書き換えと、呼ぶネストした関数・作るクロージャ。
     let mut direct: BTreeMap<Owner, BTreeSet<SymbolId>> = BTreeMap::new();
     let mut edges: BTreeMap<Owner, BTreeSet<Owner>> = BTreeMap::new();
     for &u in &units {
-        let mut w = Writes {
-            hir,
-            mut_nodes: &mut_nodes,
-            node_fn: &node_fn,
-            out: BTreeSet::new(),
-            calls: BTreeSet::new(),
-        };
+        let mut w = Writes::new(hir, &mut_nodes, &node_fn);
         match u {
             Owner::Fn(f) => {
                 let f = hir.func(f);
@@ -147,17 +123,80 @@ pub fn analyze(hir: &Hir, typed: &TypedHir) -> Lift {
     lift
 }
 
+/// 書き換えるメソッドの呼び出しと、利用者の関数を呼ぶメソッドの位置（どのインスタンスでも）。
+pub(crate) fn call_tables(typed: &TypedHir) -> (HashSet<NodeId>, HashMap<NodeId, BTreeSet<FnId>>) {
+    let mut mut_nodes: HashSet<NodeId> = HashSet::new();
+    let mut node_fn: HashMap<NodeId, BTreeSet<FnId>> = HashMap::new();
+    for ((_, n), t) in &typed.callees {
+        match t {
+            CallTarget::Method { mutates: true, .. } => {
+                mut_nodes.insert(*n);
+            }
+            CallTarget::User { inst, ref_self } => {
+                if *ref_self {
+                    mut_nodes.insert(*n);
+                }
+                if let kpc_sema::typed::InstanceKind::Fn(f) = typed.instance(*inst).kind {
+                    node_fn.entry(*n).or_default().insert(f);
+                }
+            }
+            _ => {}
+        }
+    }
+    (mut_nodes, node_fn)
+}
+
+/// 書かれた実引数と、その行き先の仮引数の番号（`self` を除く）。
+pub(crate) fn arg_params<'h>(hir: &Hir, f: FnId, args: &'h [HirArg]) -> Vec<(usize, &'h HirExpr)> {
+    let func = hir.func(f);
+    let free: Vec<usize> = (0..func.params.len())
+        .filter(|&i| !func.params[i].is_self)
+        .collect();
+    let mut npos = 0;
+    let mut out = Vec::new();
+    for a in args {
+        let pi = match a.name {
+            None => {
+                npos += 1;
+                free.get(npos - 1).copied()
+            }
+            Some((n, _)) => free
+                .iter()
+                .copied()
+                .find(|&i| hir.sym(func.params[i].sym).name == n),
+        };
+        if let Some(pi) = pi {
+            out.push((pi, &a.value));
+        }
+    }
+    out
+}
+
 /// 本体の中の書き換えを集める（クロージャの本体には入らない）。
-struct Writes<'a> {
+pub(crate) struct Writes<'a> {
     hir: &'a Hir,
     mut_nodes: &'a HashSet<NodeId>,
-    node_fn: &'a HashMap<NodeId, FnId>,
-    out: BTreeSet<SymbolId>,
+    node_fn: &'a HashMap<NodeId, BTreeSet<FnId>>,
+    pub(crate) out: BTreeSet<SymbolId>,
     calls: BTreeSet<Owner>,
 }
 
-impl Writes<'_> {
-    fn node(&mut self, n: Node) {
+impl<'a> Writes<'a> {
+    pub(crate) fn new(
+        hir: &'a Hir,
+        mut_nodes: &'a HashSet<NodeId>,
+        node_fn: &'a HashMap<NodeId, BTreeSet<FnId>>,
+    ) -> Writes<'a> {
+        Writes {
+            hir,
+            mut_nodes,
+            node_fn,
+            out: BTreeSet::new(),
+            calls: BTreeSet::new(),
+        }
+    }
+
+    pub(crate) fn node(&mut self, n: Node) {
         match n {
             Node::Place(p) => {
                 if let Some(s) = place_root(p) {
@@ -175,31 +214,10 @@ impl Writes<'_> {
     }
 
     /// 利用者の関数の `ref` の仮引数に渡した実引数。
-    fn ref_args(&mut self, f: FnId, has_recv: bool, args: &[HirArg]) {
-        let func = self.hir.func(f);
-        let free: Vec<usize> = (0..func.params.len())
-            .filter(|&i| !func.params[i].is_self)
-            .collect();
-        let _ = has_recv;
-        let mut npos = 0;
-        for a in args {
-            let pi = match a.name {
-                None => {
-                    let Some(&pi) = free.get(npos) else { continue };
-                    npos += 1;
-                    pi
-                }
-                Some((n, _)) => match free
-                    .iter()
-                    .copied()
-                    .find(|&i| self.hir.sym(func.params[i].sym).name == n)
-                {
-                    Some(pi) => pi,
-                    None => continue,
-                },
-            };
-            if func.params[pi].mode == PassMode::Ref {
-                self.root(&a.value);
+    fn ref_args(&mut self, f: FnId, args: &[HirArg]) {
+        for (pi, x) in arg_params(self.hir, f, args) {
+            if self.hir.func(f).params[pi].mode == PassMode::Ref {
+                self.root(x);
             }
         }
     }
@@ -211,7 +229,7 @@ impl Writes<'_> {
                     if self.hir.func(*f).parent.is_some() {
                         self.calls.insert(Owner::Fn(*f));
                     }
-                    self.ref_args(*f, false, args);
+                    self.ref_args(*f, args);
                 }
                 Callee::Builtin(
                     Builtin::Chmin | Builtin::Chmax | Builtin::Shuffle | Builtin::NextPermutation,
@@ -226,8 +244,8 @@ impl Writes<'_> {
                 if self.mut_nodes.contains(&e.id) {
                     self.root(recv);
                 }
-                if let Some(&f) = self.node_fn.get(&e.id) {
-                    self.ref_args(f, true, args);
+                for &f in self.node_fn.get(&e.id).into_iter().flatten() {
+                    self.ref_args(f, args);
                 }
             }
             HirExprKind::For { pat, iter, .. } => {
@@ -248,7 +266,7 @@ impl Writes<'_> {
     }
 }
 
-fn for_syms(p: &HirForPat, out: &mut Vec<SymbolId>) {
+pub(crate) fn for_syms(p: &HirForPat, out: &mut Vec<SymbolId>) {
     match &p.kind {
         HirForPatKind::Bind(s) => out.push(*s),
         HirForPatKind::Wild => {}
