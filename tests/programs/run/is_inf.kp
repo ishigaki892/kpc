@@ -1,0 +1,8 @@
+// is_inf の境目は int が 10^18、i128 が 10^36（仕様書「INF」の表）
+print(is_inf(INF), is_inf(-INF), is_inf(INF - 1), is_inf(-INF + 5))
+a = 10 ** 18
+print(is_inf(a), is_inf(a - 1), is_inf(-a), is_inf(1 - a))
+x: i128 = INF
+print(is_inf(x - 1), is_inf(1 - x), is_inf(x / 2), is_inf(x / 2 - 1), is_inf(-(x / 2)), is_inf(1 - x / 2))
+f: float = INF
+print(is_inf(f), is_inf(-f), is_inf(1e30))
