@@ -1,0 +1,27 @@
+struct Edge<W> { to: int, w: W }
+struct G<W> { g: [[Edge<W>]], n: int }
+impl G<W> {
+    fn add(ref self, u: int, v: int, w: W) {
+        self.g[u].push(Edge(v, w))
+    }
+    fn dist(self, s: int) -> [option<W>] {
+        d: [option<W>] = [none; self.n]
+        q = minheap[]
+        zero: W = 0
+        q.push((zero, s))
+        while q {
+            (c, u) = q.pop()
+            if d[u].is_some() { continue }
+            d[u] = some(c)
+            for e in self.g[u] { q.push((c + e.w, e.to)) }
+        }
+        return d
+    }
+}
+g = G([[]; 4], 4)
+g.add(0, 1, 5)
+g.add(1, 2, 7)
+for x in g.dist(0) { print(x.get(-1)) }
+h: G<float> = G([[]; 2], 2)
+h.add(0, 1, 1.5)
+print(h.dist(0)[1].get())

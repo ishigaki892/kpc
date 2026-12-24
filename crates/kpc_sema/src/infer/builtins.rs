@@ -394,13 +394,15 @@ impl Infer<'_> {
                 let Some(s) = self.shape_or_wait(pos[0].var) else {
                     return false;
                 };
-                if !matches!(
-                    s,
-                    Shape::Coll(..)
-                        | Shape::Str
-                        | Shape::Range
-                        | Shape::Opaque(OpaqueTy::IntervalSet)
-                ) {
+                if matches!(s, Shape::Coll(CollTy::Option, _))
+                    || !matches!(
+                        s,
+                        Shape::Coll(..)
+                            | Shape::Str
+                            | Shape::Range
+                            | Shape::Opaque(OpaqueTy::IntervalSet)
+                    )
+                {
                     self.builtin_bad(b, &pos[0], "コレクション・str・範囲");
                 }
                 true
@@ -866,6 +868,18 @@ impl Infer<'_> {
                     },
                     &[],
                 );
+                true
+            }
+            B::Some => {
+                if !self.arity(b, &pos, 1, 1, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                // 配列のリテラルの要素と同じく、下流の型を受け取れる
+                let t = self.new_var(State::Open(Lower::None), true);
+                self.flow(pos[0].var, t, Some(self.here(pos[0].node)), pos[0].span);
+                let o = self.new_var(State::Known(Shape::Coll(CollTy::Option, vec![t])), true);
+                self.unify(out, o, span);
                 true
             }
             B::WrappingAdd | B::WrappingSub | B::WrappingMul => {
@@ -1444,7 +1458,7 @@ impl Infer<'_> {
         };
         // 利用者の impl のメソッド（6.5）。
         let key = match rs {
-            Shape::Struct(s) => Some(MethodOfKey::Struct(s)),
+            Shape::Struct(s, _) => Some(MethodOfKey::Struct(s)),
             Shape::Enum(e) => Some(MethodOfKey::Enum(e)),
             _ => None,
         };
@@ -1811,6 +1825,23 @@ impl Infer<'_> {
                             return Bad;
                         }
                         self.flow_int(&args[0]);
+                        self.elem_out(t, out, span);
+                        Done(false)
+                    }
+                    (CollTy::Option, "is_some" | "is_none") => {
+                        if !self.method_arity(name, n, 0, 0, span) {
+                            return Bad;
+                        }
+                        self.set_out(out, Shape::Bool, span);
+                        Done(false)
+                    }
+                    (CollTy::Option, "get") => {
+                        if !self.method_arity(name, n, 0, 1, span) {
+                            return Bad;
+                        }
+                        if let Some(d) = args.first() {
+                            self.lookup(d.var, t, Some(self.here(d.node)), d.span, false);
+                        }
                         self.elem_out(t, out, span);
                         Done(false)
                     }

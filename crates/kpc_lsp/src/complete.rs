@@ -413,7 +413,7 @@ fn is_type_position(text: &[u8], word: Span) -> bool {
     }
     impl Visitor for Find<'_> {
         fn visit_type(&mut self, t: &ast::TypeExpr) {
-            if let ast::TypeExprKind::Named(i) = &t.kind
+            if let ast::TypeExprKind::Named(i) | ast::TypeExprKind::App { name: i, .. } = &t.kind
                 && self.spans[i.id.index()] == self.target
             {
                 self.found = true;
@@ -810,7 +810,7 @@ fn member_items(snap: &Snapshot, tys: &[Ty]) -> Vec<Item> {
     };
     for t in tys {
         match t {
-            Ty::Struct(s) => {
+            Ty::Struct(s, _) => {
                 let st = &hir.structs[s.index()];
                 for (i, f) in st.fields.iter().enumerate() {
                     out.push(

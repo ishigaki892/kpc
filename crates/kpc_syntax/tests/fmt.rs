@@ -72,6 +72,11 @@ fn spaces() {
             ),
             ("x = mint < 7 > ( 3 )", "x = mint<7>(3)"),
             ("x = Dir :: U", "x = Dir::U"),
+            (
+                "o :option < P < int,int >>= none",
+                "o: option<P<int, int>> = none",
+            ),
+            ("struct P < A ,B >{ a:A }", "struct P<A, B> { a: A }"),
             ("x = P{x:1,y:2}", "x = P { x: 1, y: 2 }"),
             // クロージャ
             ("f = | x , y |x|y", "f = |x, y| x | y"),

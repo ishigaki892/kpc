@@ -18,6 +18,8 @@ pub enum CollTy {
     MaxHeap,
     Map,
     HashMap,
+    /// `option<T>`：値が有るか無いか。要素を 1 つだけ持つので、ここに置く（回せない）。
+    Option,
 }
 
 impl CollTy {
@@ -47,6 +49,7 @@ impl CollTy {
             CollTy::MaxHeap => "maxheap",
             CollTy::Map => "map",
             CollTy::HashMap => "hashmap",
+            CollTy::Option => "option",
         }
     }
 
@@ -64,6 +67,7 @@ impl CollTy {
             CollTy::MaxHeap => "maxh",
             CollTy::Map => "map",
             CollTy::HashMap => "hmap",
+            CollTy::Option => "opt",
         }
     }
 
@@ -80,6 +84,7 @@ impl CollTy {
             K::Hashset => CollTy::HashSet,
             K::Minheap => CollTy::MinHeap,
             K::Maxheap => CollTy::MaxHeap,
+            K::Option => CollTy::Option,
         }
     }
 }
@@ -154,7 +159,8 @@ pub enum Ty {
     Vec(Box<Ty>),
     /// `[T]` 以外のコレクション（`Map`・`HashMap` は型引数が 2 つ）。
     Coll(CollTy, Vec<Ty>),
-    Struct(StructId),
+    /// 構造体と型引数（無ければ空）。
+    Struct(StructId, Vec<Ty>),
     Enum(EnumId),
     /// クロージャ（型付き HIR のクロージャの表の番号）。
     Closure(u32),
@@ -245,7 +251,7 @@ impl Ty {
     pub fn is_error(&self) -> bool {
         match self {
             Ty::Error => true,
-            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(Ty::is_error),
+            Ty::Tuple(ts) | Ty::Coll(_, ts) | Ty::Struct(_, ts) => ts.iter().any(Ty::is_error),
             Ty::Vec(t) => t.is_error(),
             _ => false,
         }
@@ -260,9 +266,17 @@ impl Ty {
         }
     }
 
-    /// 型の名前（C++出力 5.3）。キーと補助関数の名前に使う。
-    /// 型注釈（構造体のフィールドなど）を型にする。
-    pub fn from_hir(hir: &Hir, t: &crate::hir::HirType) -> Ty {
+    /// 構造体のフィールドの型（定義順）。`args` は構造体の型引数。
+    pub fn fields(hir: &Hir, s: StructId, args: &[Ty]) -> Vec<Ty> {
+        hir.structs[s.index()]
+            .fields
+            .iter()
+            .map(|f| Ty::from_hir(hir, &f.ty, args))
+            .collect()
+    }
+
+    /// 型注釈（構造体のフィールドなど）を型にする。`params` は型引数の名前の指す型。
+    pub fn from_hir(hir: &Hir, t: &crate::hir::HirType, params: &[Ty]) -> Ty {
         use crate::hir::HirTypeKind as K;
         match &t.kind {
             K::Int => Ty::Int,
@@ -275,17 +289,22 @@ impl Ty {
             K::Range => Ty::Range,
             K::Mint(p) => Ty::Mint(p.or(hir.settings.modulus).unwrap_or(0) as u32),
             K::Dmint(k) => Ty::Dmint(k.unwrap_or(0) as i32),
-            K::Vec(e) => Ty::Vec(Box::new(Ty::from_hir(hir, e))),
-            K::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| Ty::from_hir(hir, x)).collect()),
+            K::Vec(e) => Ty::Vec(Box::new(Ty::from_hir(hir, e, params))),
+            K::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| Ty::from_hir(hir, x, params)).collect()),
             K::Coll { kind, args } => Ty::Coll(
                 CollTy::from_kw(*kind),
-                args.iter().map(|x| Ty::from_hir(hir, x)).collect(),
+                args.iter().map(|x| Ty::from_hir(hir, x, params)).collect(),
             ),
-            K::Struct(s) => Ty::Struct(*s),
+            K::Struct(s, args) => Ty::Struct(
+                *s,
+                args.iter().map(|x| Ty::from_hir(hir, x, params)).collect(),
+            ),
+            K::Param(i, _) => params.get(*i as usize).cloned().unwrap_or(Ty::Error),
             K::Enum(e) => Ty::Enum(*e),
         }
     }
 
+    /// 型の名前（C++出力 5.3）。キーと補助関数の名前に使う。
     pub fn mangle(&self, hir: &Hir, interner: &Interner) -> String {
         let mut s = String::new();
         self.mangle_into(&mut s, hir, interner);
@@ -324,9 +343,13 @@ impl Ty {
                     t.mangle_into(s, hir, interner);
                 }
             }
-            Ty::Struct(id) => {
+            Ty::Struct(id, args) => {
                 let n = interner.resolve(hir.structs[id.index()].name);
                 s.push_str(&format!("u{}_{n}", n.len()));
+                for t in args {
+                    s.push('_');
+                    t.mangle_into(s, hir, interner);
+                }
             }
             Ty::Enum(id) => {
                 let n = interner.resolve(hir.enums[id.index()].name);
@@ -400,10 +423,20 @@ impl fmt::Display for ShowTy<'_> {
                 }
                 write!(f, ">")
             }
-            Ty::Struct(id) => match self.names {
-                Some((hir, i)) => write!(f, "{}", i.resolve(hir.structs[id.index()].name)),
-                None => write!(f, "struct#{}", id.0),
-            },
+            Ty::Struct(id, args) => {
+                match self.names {
+                    Some((hir, i)) => write!(f, "{}", i.resolve(hir.structs[id.index()].name))?,
+                    None => write!(f, "struct#{}", id.0)?,
+                }
+                for (i, t) in args.iter().enumerate() {
+                    write!(f, "{}{}", if i == 0 { "<" } else { ", " }, self.sub(t))?;
+                }
+                if args.is_empty() {
+                    Ok(())
+                } else {
+                    write!(f, ">")
+                }
+            }
             Ty::Enum(id) => match self.names {
                 Some((hir, i)) => write!(f, "{}", i.resolve(hir.enums[id.index()].name)),
                 None => write!(f, "enum#{}", id.0),

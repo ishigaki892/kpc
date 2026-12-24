@@ -213,6 +213,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Kw(Keyword::Struct) => {
                 let name = self.expect_ident("構造体の名前");
+                let params = self.type_params();
                 self.skip_nl();
                 let fields = self.braced_comma_list(|p| {
                     let lo = p.lo();
@@ -235,7 +236,11 @@ impl<'a> Parser<'a> {
                     let id = p.new_id(p.span_from(lo));
                     Field { id, name, ty }
                 });
-                ItemKind::Struct { name, fields }
+                ItemKind::Struct {
+                    name,
+                    params,
+                    fields,
+                }
             }
             TokenKind::Kw(Keyword::Enum) => {
                 let name = self.expect_ident("列挙型の名前");
@@ -245,9 +250,14 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Kw(Keyword::Impl) => {
                 let target = self.expect_ident("構造体の名前");
+                let params = self.type_params();
                 self.skip_nl();
                 let methods = self.impl_body();
-                ItemKind::Impl { target, methods }
+                ItemKind::Impl {
+                    target,
+                    params,
+                    methods,
+                }
             }
             TokenKind::Kw(Keyword::Testcases) => {
                 let mut count = None;

@@ -56,6 +56,8 @@ pub enum ItemKind {
     Fn(FnDecl),
     Struct {
         name: Ident,
+        /// 型引数の名前（`struct Node<T>`）。
+        params: Vec<Ident>,
         fields: Vec<Field>,
     },
     Enum {
@@ -64,6 +66,8 @@ pub enum ItemKind {
     },
     Impl {
         target: Ident,
+        /// `impl Node<T>` の `T`（省ける）。
+        params: Vec<Ident>,
         methods: Vec<FnDecl>,
     },
     Const {
@@ -689,6 +693,8 @@ pub enum CollKw {
     Hashset,
     Minheap,
     Maxheap,
+    /// `option<T>`。予約語ではなく、名前解決がここに直す。
+    Option,
 }
 
 impl CollKw {
@@ -704,6 +710,7 @@ impl CollKw {
             CollKw::Hashset => "hashset",
             CollKw::Minheap => "minheap",
             CollKw::Maxheap => "maxheap",
+            CollKw::Option => "option",
         }
     }
 
@@ -741,6 +748,11 @@ pub enum TypeExprKind {
     },
     /// 構造体・列挙型。
     Named(Ident),
+    /// 型引数を付けた名前（`Node<int>`・`option<int>`）。
+    App {
+        name: Ident,
+        args: Vec<TypeExpr>,
+    },
     Error,
 }
 

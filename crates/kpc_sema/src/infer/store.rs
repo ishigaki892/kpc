@@ -25,7 +25,8 @@ pub(super) enum Shape {
     Range,
     Tuple(Vec<TyVar>),
     Coll(CollTy, Vec<TyVar>),
-    Struct(StructId),
+    /// 構造体と型引数。
+    Struct(StructId, Vec<TyVar>),
     Enum(EnumId),
     /// 型付きのクロージャの番号。
     Closure(u32),
@@ -37,7 +38,7 @@ pub(super) enum Shape {
 impl Shape {
     pub(super) fn children(&self) -> &[TyVar] {
         match self {
-            Shape::Tuple(ts) | Shape::Coll(_, ts) => ts,
+            Shape::Tuple(ts) | Shape::Coll(_, ts) | Shape::Struct(_, ts) => ts,
             _ => &[],
         }
     }
@@ -48,7 +49,7 @@ impl Shape {
             (Shape::Tuple(a), Shape::Tuple(b)) => a.len() == b.len(),
             (Shape::Coll(a, _), Shape::Coll(b, _)) => a == b,
             (Shape::Num(a), Shape::Num(b)) => a == b,
-            (Shape::Struct(a), Shape::Struct(b)) => a == b,
+            (Shape::Struct(a, _), Shape::Struct(b, _)) => a == b,
             (Shape::Enum(a), Shape::Enum(b)) => a == b,
             (Shape::Closure(a), Shape::Closure(b)) => a == b,
             (Shape::Acl(a), Shape::Acl(b)) => a == b,
@@ -59,7 +60,7 @@ impl Shape {
                     && !matches!(
                         a,
                         Shape::Num(_)
-                            | Shape::Struct(_)
+                            | Shape::Struct(..)
                             | Shape::Enum(_)
                             | Shape::Closure(_)
                             | Shape::Acl(_)
@@ -73,6 +74,7 @@ impl Shape {
         match self {
             Shape::Tuple(_) => Shape::Tuple(ch),
             Shape::Coll(k, _) => Shape::Coll(*k, ch),
+            Shape::Struct(s, _) => Shape::Struct(*s, ch),
             s => s.clone(),
         }
     }
@@ -486,10 +488,18 @@ impl Infer<'_> {
                         .collect();
                     format!("{}<{}>", k.name(), parts.join(", "))
                 }
-                Shape::Struct(id) => self
-                    .interner
-                    .resolve(self.hir.structs[id.index()].name)
-                    .to_string(),
+                Shape::Struct(id, ts) => {
+                    let n = self.interner.resolve(self.hir.structs[id.index()].name);
+                    if ts.is_empty() {
+                        return n.to_string();
+                    }
+                    let n = n.to_string();
+                    let parts: Vec<String> = ts
+                        .iter()
+                        .map(|t| self.describe_depth(*t, depth + 1))
+                        .collect();
+                    format!("{n}<{}>", parts.join(", "))
+                }
                 Shape::Enum(id) => self
                     .interner
                     .resolve(self.hir.enums[id.index()].name)

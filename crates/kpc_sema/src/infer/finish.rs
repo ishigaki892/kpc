@@ -221,7 +221,15 @@ impl Infer<'_> {
                 Shape::Unit => Ty::Unit,
                 Shape::Never => Ty::Never,
                 Shape::Range => Ty::Range,
-                Shape::Struct(s) => Ty::Struct(s),
+                Shape::Struct(s, ts) => {
+                    let sp = self.data(r).site.map_or(ctx, |s| s.span);
+                    Ty::Struct(
+                        s,
+                        ts.iter()
+                            .map(|&c| self.final_ty_depth(fin, c, sp, depth + 1))
+                            .collect(),
+                    )
+                }
                 Shape::Enum(e) => Ty::Enum(e),
                 Shape::Closure(c) => Ty::Closure(c),
                 Shape::Acl(a) => Ty::Acl(a),
@@ -584,7 +592,7 @@ impl Infer<'_> {
                     span,
                     ..
                 } if done => {
-                    if matches!(self.fty(fin, l, span), Ty::Struct(_)) {
+                    if matches!(self.fty(fin, l, span), Ty::Struct(..)) {
                         continue;
                     }
                     let t = self.fty(fin, out, span);
@@ -662,7 +670,7 @@ impl Infer<'_> {
                     l_done,
                     ..
                 } if l_done => {
-                    if matches!(self.fty(fin, l, span), Ty::Struct(_)) {
+                    if matches!(self.fty(fin, l, span), Ty::Struct(..)) {
                         continue;
                     }
                     let to = self.fty(fin, out, span);
@@ -838,7 +846,7 @@ impl Infer<'_> {
                         func.params
                             .iter()
                             .zip(&params)
-                            .filter(|(p, _)| p.ty.is_none() && !p.is_self)
+                            .filter(|(p, _)| hir.is_key_param(func, p))
                             .map(|(_, t)| t.clone())
                             .collect()
                     }

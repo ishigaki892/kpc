@@ -437,6 +437,13 @@ impl Builder<'_> {
                 lines.push("    return false;".into());
                 lines.join("\n")
             }
+            // 値の無いものを一番小さいとみなす（C++ の `std::optional` と同じ）。
+            Ty::Coll(CollTy::Option, ts) => {
+                let l = self.less_ty(&ts[0]);
+                format!(
+                    "    if (!{x}.has_value() || !{y}.has_value()) {{\n        return {y}.has_value() && !{x}.has_value();\n    }}\n    return {l}{{}}(*{x}, *{y});"
+                )
+            }
             Ty::Vec(_) | Ty::Coll(..) => {
                 let el = match t {
                     Ty::Vec(e) => (**e).clone(),
@@ -448,13 +455,13 @@ impl Builder<'_> {
                     "    return std::lexicographical_compare({x}.begin(), {x}.end(), {y}.begin(), {y}.end(), {l}{{}});"
                 )
             }
-            Ty::Struct(sid) => {
-                if let Some(f) = self.struct_op(*sid, Some(OverloadOp::Lt)) {
+            Ty::Struct(sid, args) => {
+                if let Some(f) = self.struct_op(t, Some(OverloadOp::Lt)) {
                     format!("    return {f}({x}, {y});")
                 } else {
                     // フィールドの定義順の辞書順（仕様書の表）。
                     let names = self.field_names(*sid);
-                    let tys = self.field_tys(*sid);
+                    let tys = self.field_tys(*sid, args);
                     let mut lines = Vec::new();
                     for (n, ft) in names.iter().zip(&tys) {
                         let l = self.less_ty(ft);
@@ -484,20 +491,35 @@ impl Builder<'_> {
     /// 比較に利用者の `fn <` が関わる型か。等しいとみなされる要素どうしが区別できるので、
     /// `sort()`・`sorted()` は安定な並べ替えにする（7.1）。
     pub(crate) fn user_less(&self, t: &Ty) -> bool {
+        self.user_less_in(t, &mut Vec::new())
+    }
+
+    /// `seen` は調べた構造体（`[T]` を通して自分を含む構造体で止まるように）。
+    fn user_less_in(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
         match t {
-            Ty::Struct(sid) => {
-                self.struct_op(*sid, Some(OverloadOp::Lt)).is_some()
-                    || self.field_tys(*sid).iter().any(|f| self.user_less(f))
+            Ty::Struct(sid, args) => {
+                if seen.contains(t) {
+                    return false;
+                }
+                seen.push(t.clone());
+                self.struct_op(t, Some(OverloadOp::Lt)).is_some()
+                    || self
+                        .field_tys(*sid, args)
+                        .iter()
+                        .any(|f| self.user_less_in(f, seen))
             }
-            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(|x| self.user_less(x)),
-            Ty::Vec(e) => self.user_less(e),
+            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(|x| self.user_less_in(x, seen)),
+            Ty::Vec(e) => self.user_less_in(e, seen),
             _ => false,
         }
     }
 
     /// 構造体の利用者の演算子（`fn ==`・`fn <`）か `fn hash` のインスタンスの C++ の名前。
     /// 仮引数がすべてその構造体の版を探す（型推論が必ず作る）。
-    pub(crate) fn struct_op(&self, sid: StructId, op: Option<OverloadOp>) -> Option<String> {
+    pub(crate) fn struct_op(&self, ty: &Ty, op: Option<OverloadOp>) -> Option<String> {
+        let Ty::Struct(sid, _) = ty else {
+            return None;
+        };
         let st = &self.hir.structs[sid.index()];
         let fid = st.methods.iter().copied().find(|&f| {
             let func = self.hir.func(f);
@@ -510,7 +532,7 @@ impl Builder<'_> {
             }
         })?;
         let (i, _) = self.typed.instances.iter().enumerate().find(|(_, inst)| {
-            inst.kind == InstanceKind::Fn(fid) && inst.params.iter().all(|t| *t == Ty::Struct(sid))
+            inst.kind == InstanceKind::Fn(fid) && inst.params.iter().all(|t| t == ty)
         })?;
         self.plan.inst_names[i].clone()
     }
@@ -536,14 +558,14 @@ impl Builder<'_> {
         let ct = self.cty(t).cpp();
         let sig = format!("bool {name}::operator()(const {ct}& a, const {ct}& b) const");
         let body = match t {
-            Ty::Struct(sid) => {
-                if let Some(f) = self.struct_op(*sid, Some(OverloadOp::Eq)) {
+            Ty::Struct(sid, args) => {
+                if let Some(f) = self.struct_op(t, Some(OverloadOp::Eq)) {
                     format!("    return {f}(a, b);")
-                } else if let Some(f) = self.struct_op(*sid, Some(OverloadOp::Lt)) {
+                } else if let Some(f) = self.struct_op(t, Some(OverloadOp::Lt)) {
                     format!("    return !{f}(a, b) && !{f}(b, a);")
                 } else {
                     let names = self.field_names(*sid);
-                    let tys = self.field_tys(*sid);
+                    let tys = self.field_tys(*sid, args);
                     let mut parts = Vec::new();
                     for (n, ft) in names.iter().zip(&tys) {
                         parts.push(self.eq_str(ft, &format!("a.{n}"), &format!("b.{n}")));
@@ -554,6 +576,10 @@ impl Builder<'_> {
                         format!("    return {};", parts.join(" && "))
                     }
                 }
+            }
+            Ty::Coll(CollTy::Option, ts) => {
+                let e = self.eq_str(&ts[0], "*a", "*b");
+                format!("    return a.has_value() == b.has_value() && (!a.has_value() || ({e}));")
             }
             Ty::Tuple(ts) => {
                 let mut parts = Vec::new();
@@ -627,15 +653,21 @@ impl Builder<'_> {
                     "    for (const {st}& y : x) {{\n        h = kp_hash_mix(h, (u64){h}{{}}({el}));\n    }}"
                 ));
             }
-            Ty::Struct(sid) => {
-                if let Some(f) = self.struct_op(*sid, None) {
+            Ty::Coll(CollTy::Option, ts) => {
+                let h = self.hash_ty(&ts[0]);
+                lines.push(format!(
+                    "    if (x.has_value()) {{\n        h = kp_hash_mix(h, (u64){h}{{}}(*x));\n    }}"
+                ));
+            }
+            Ty::Struct(sid, args) => {
+                if let Some(f) = self.struct_op(t, None) {
                     // 利用者の `fn hash` も splitmix64 に通す（4.3）。
                     lines.push(format!(
                         "    h = kp_splitmix64((u64){f}(x) ^ kp_hash_seed);"
                     ));
                 } else {
                     let names = self.field_names(*sid);
-                    let tys = self.field_tys(*sid);
+                    let tys = self.field_tys(*sid, args);
                     for (n, ft) in names.iter().zip(&tys) {
                         let h = self.hash_ty(ft);
                         lines.push(format!("    h = kp_hash_mix(h, (u64){h}{{}}(x.{n}));"));

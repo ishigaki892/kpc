@@ -114,3 +114,11 @@ fn sample_ast_snapshots() {
         insta::assert_snapshot!(format!("printed_{name}"), printed);
     }
 }
+
+#[test]
+fn generic_structs() {
+    check_roundtrip(
+        "型引数",
+        b"struct P<A, B> { a: A, b: [P<A, B>] }\nimpl P<A, B> { fn f(self) -> option<A> { none } }\nx: P<int, map<int, P<int, int>>> = y\nz: option<option<int>>= w\n",
+    );
+}

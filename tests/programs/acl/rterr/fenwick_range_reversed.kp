@@ -1,0 +1,3 @@
+fw = fenwick(3)
+print(fw.sum(1..1))
+print(fw.sum(2..=0))

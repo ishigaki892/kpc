@@ -113,7 +113,7 @@ impl Builder<'_> {
                 b.push("    s += ']';".into());
                 b.join("\n")
             }
-            Ty::Struct(sid) => {
+            Ty::Struct(sid, args) => {
                 let names: Vec<String> = self.hir.structs[sid.index()]
                     .fields
                     .iter()
@@ -121,7 +121,7 @@ impl Builder<'_> {
                     .collect();
                 let mut b = vec!["    s += '{';".to_string()];
                 for (i, (ft, member)) in self
-                    .field_tys(*sid)
+                    .field_tys(*sid, args)
                     .iter()
                     .zip(self.field_names(*sid))
                     .enumerate()
@@ -172,6 +172,9 @@ impl Builder<'_> {
                             json_list("x", &e, &item("s"))
                         }
                     }
+                    CollTy::Option => format!(
+                        "    if (x.has_value()) {{\n        {f}(s, *x);\n    }} else {{\n        s += \"null\";\n    }}"
+                    ),
                     CollTy::HashSet => json_sorted(&e, &format!("{f}(t, e);")),
                     // 中の配列は、位置 i の子が 2i + 1・2i + 2 の二分木
                     CollTy::MinHeap | CollTy::MaxHeap => json_list(

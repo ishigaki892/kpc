@@ -58,6 +58,14 @@ inline typename H::value_type kp_heap_pop(H& h) {
     h.pop();
     return x;
 }
+template <class T>
+inline T kp_some_get(const std::optional<T>& o) {
+    return *o;
+}
+template <class T>
+inline T kp_some_get_or(const std::optional<T>& o, const T& d) {
+    return o.has_value() ? *o : d;
+}
 template <class H>
 inline typename H::value_type kp_heap_top(const H& h) {
     return h.top();

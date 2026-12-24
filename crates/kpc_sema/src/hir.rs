@@ -162,6 +162,15 @@ pub struct Hir {
 }
 
 impl Hir {
+    /// 単相化のキーに入る仮引数か。`self` は、型引数のある構造体のメソッドのときだけ入る。
+    pub fn is_key_param(&self, f: &HirFn, p: &HirParam) -> bool {
+        if !p.is_self {
+            return p.ty.is_none();
+        }
+        matches!(f.method, Some((MethodOf::Struct(s), _))
+            if !self.structs[s.index()].params.is_empty())
+    }
+
     pub fn span(&self, id: NodeId) -> Span {
         self.spans[id.index()]
     }
@@ -258,6 +267,8 @@ pub struct HirStruct {
     pub id: NodeId,
     pub sym: SymbolId,
     pub name: Sym,
+    /// 型引数の名前（`struct Node<T>`）。
+    pub params: Vec<Sym>,
     pub fields: Vec<HirField>,
     /// impl のメソッドと演算子（書かれた順）。
     pub methods: Vec<FnId>,
@@ -329,8 +340,11 @@ pub enum HirTypeKind {
         kind: CollKw,
         args: Vec<HirType>,
     },
-    Struct(StructId),
+    /// 構造体と型引数。
+    Struct(StructId, Vec<HirType>),
     Enum(EnumId),
+    /// 型引数の名前（構造体の何番目の型引数か）。フィールドと `impl` の中だけに現れる。
+    Param(u32, Sym),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -492,6 +506,8 @@ pub enum Builtin {
     Prefix2d,
     Gcd,
     Lcm,
+    /// `some(x)`：値の有る `option<T>`。
+    Some,
     WrappingAdd,
     WrappingSub,
     WrappingMul,
@@ -601,6 +617,7 @@ impl Builtin {
         ("prefix2d", Builtin::Prefix2d),
         ("gcd", Builtin::Gcd),
         ("lcm", Builtin::Lcm),
+        ("some", Builtin::Some),
         ("wrapping_add", Builtin::WrappingAdd),
         ("wrapping_sub", Builtin::WrappingSub),
         ("wrapping_mul", Builtin::WrappingMul),
@@ -703,6 +720,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "dedup",
     "sort_by_key",
     "sorted_by_key",
+    "is_some",
+    "is_none",
     "map",
     "push_front",
     "push_back",
@@ -780,6 +799,8 @@ pub enum BuiltinConst {
     Dir4,
     /// 8 方向の差（上から時計回り）。`[(int, int)]`。
     Dir8,
+    /// 値の無い `option<T>`。
+    Nothing,
 }
 
 impl BuiltinConst {
@@ -794,6 +815,7 @@ impl BuiltinConst {
         ("E", BuiltinConst::E),
         ("DIR4", BuiltinConst::Dir4),
         ("DIR8", BuiltinConst::Dir8),
+        ("none", BuiltinConst::Nothing),
     ];
 
     pub fn from_name(s: &str) -> Option<BuiltinConst> {

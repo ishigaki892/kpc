@@ -81,9 +81,14 @@ impl Printer<'_> {
                 }
             }
             ItemKind::Fn(f) => self.fn_decl(f),
-            ItemKind::Struct { name, fields } => {
+            ItemKind::Struct {
+                name,
+                params,
+                fields,
+            } => {
                 self.w("struct ");
                 self.name(name);
+                self.type_params(params);
                 self.w(" {");
                 self.indent += 1;
                 for f in fields {
@@ -109,9 +114,14 @@ impl Printer<'_> {
                 self.nl();
                 self.w("}");
             }
-            ItemKind::Impl { target, methods } => {
+            ItemKind::Impl {
+                target,
+                params,
+                methods,
+            } => {
                 self.w("impl ");
                 self.name(target);
+                self.type_params(params);
                 self.w(" {");
                 self.indent += 1;
                 for m in methods {
@@ -838,7 +848,19 @@ impl Printer<'_> {
                 self.type_args(args);
             }
             TypeExprKind::Named(n) => self.name(n),
+            TypeExprKind::App { name, args } => {
+                self.name(name);
+                self.type_args(args);
+            }
             TypeExprKind::Error => self.w("<error>"),
+        }
+    }
+
+    fn type_params(&mut self, ps: &[Ident]) {
+        if !ps.is_empty() {
+            self.w("<");
+            self.sep_list(ps, ", ", |p, n| p.name(n));
+            self.w(">");
         }
     }
 

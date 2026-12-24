@@ -369,6 +369,7 @@ impl Infer<'_> {
             params: Vec::new(),
             ret: TyVar(0),
             body_owner: Owner::Testcases(tc),
+            self_ty: None,
         });
         let ret = self.known(Shape::Unit);
         self.insts[id.index()].ret = ret;
@@ -566,6 +567,11 @@ impl Infer<'_> {
                     let (a, b) = (self.int(), self.int());
                     let t = self.known(Shape::Tuple(vec![a, b]));
                     self.vec_of(t)
+                }
+                BuiltinConst::Nothing => {
+                    let t = self.new_var(State::Open(Lower::None), true);
+                    self.set_site(t, span, SITE_EMPTY);
+                    self.new_var(State::Known(Shape::Coll(CollTy::Option, vec![t])), true)
                 }
                 // 浮動小数点リテラルと同じく、行き先の型（float か f80）を受け取る
                 BuiltinConst::Pi | BuiltinConst::E => {
@@ -1199,6 +1205,7 @@ impl Infer<'_> {
     ) -> TyVar {
         let hir = self.hir;
         let st = &hir.structs[sid.index()];
+        let (out, fvs) = self.new_struct(sid, span);
         let mut seen = vec![false; st.fields.len()];
         let mut bad = false;
         for (name, nspan, x) in fields {
@@ -1206,7 +1213,7 @@ impl Infer<'_> {
             match st.fields.iter().position(|f| f.name == *name) {
                 Some(i) if !seen[i] => {
                     seen[i] = true;
-                    let fv = self.struct_fields[sid.index()][i];
+                    let fv = fvs[i];
                     let sp = self.span(x.id);
                     self.flow(xv, fv, Some(self.here(x.id)), sp);
                 }
@@ -1248,7 +1255,7 @@ impl Infer<'_> {
                 "すべてのフィールドを書く",
             );
         }
-        self.known(Shape::Struct(sid))
+        out
     }
 
     /// クロージャのリテラル（5.7）。リテラルと今のインスタンスの組ごとに 1 つの型。

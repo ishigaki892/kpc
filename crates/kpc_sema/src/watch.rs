@@ -1,6 +1,6 @@
 //! `watch` で記録できる型と見せ方（可視化 3.1）。意味検査と下げの両方が使う。
 
-use crate::hir::{Hir, StructId};
+use crate::hir::Hir;
 use crate::ty::{CollTy, OpaqueTy, Ty};
 use crate::typed::TypedHir;
 
@@ -100,22 +100,21 @@ fn adjacency(t: &Ty) -> bool {
 
 /// 値を JSON にできる型か。中身を外から読めないもの（クロージャ、範囲、`fenwick`、フローなど）は不可。
 pub fn recordable(hir: &Hir, typed: &TypedHir, t: &Ty) -> bool {
-    fn go(hir: &Hir, typed: &TypedHir, t: &Ty, seen: &mut Vec<StructId>) -> bool {
+    fn go(hir: &Hir, typed: &TypedHir, t: &Ty, seen: &mut Vec<Ty>) -> bool {
         match t {
             Ty::Closure(_) | Ty::Range | Ty::Unit | Ty::Never | Ty::Error => false,
             Ty::Opaque(o) => matches!(o, OpaqueTy::Dsu | OpaqueTy::IntervalSet),
             Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().all(|x| go(hir, typed, x, seen)),
             Ty::Vec(e) => go(hir, typed, e, seen),
             Ty::Acl(i) => go(hir, typed, &typed.acl_sites[*i as usize].s, seen),
-            Ty::Struct(s) => {
-                if seen.contains(s) {
+            Ty::Struct(s, args) => {
+                if seen.contains(t) {
                     return true;
                 }
-                seen.push(*s);
-                hir.structs[s.index()]
-                    .fields
+                seen.push(t.clone());
+                Ty::fields(hir, *s, args)
                     .iter()
-                    .all(|f| go(hir, typed, &Ty::from_hir(hir, &f.ty), seen))
+                    .all(|f| go(hir, typed, f, seen))
             }
             _ => true,
         }

@@ -119,7 +119,7 @@ impl Defs<'_> {
         };
         Some(match &it.kind {
             ItemKind::Fn(f) => self.func(f, false),
-            ItemKind::Struct { name, fields } => node(
+            ItemKind::Struct { name, fields, .. } => node(
                 self.name(name),
                 lt::SymbolKind::STRUCT,
                 None,
@@ -153,7 +153,9 @@ impl Defs<'_> {
                     })
                     .collect(),
             ),
-            ItemKind::Impl { target, methods } => node(
+            ItemKind::Impl {
+                target, methods, ..
+            } => node(
                 format!("impl {}", self.name(target)),
                 lt::SymbolKind::NAMESPACE,
                 None,

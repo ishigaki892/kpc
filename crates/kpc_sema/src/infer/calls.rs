@@ -6,7 +6,7 @@
 
 use super::builtins::{builtin_fixed_result, builtin_mutates};
 use super::solve::MethodOfKey;
-use super::store::{Lower, SITE_DECL, Shape, State, TyVar};
+use super::store::{Lower, SITE_DECL, SITE_EMPTY, Shape, State, TyVar};
 use super::{ArgV, CallSite, Deferred, Infer, Inst, KeyTy, MAX_INSTANCES, PTree, codes};
 use crate::hir::*;
 use crate::ty::NumTy;
@@ -349,7 +349,9 @@ impl Infer<'_> {
         t.id = self.fresh_node(sp);
         match &mut t.kind {
             HirTypeKind::Vec(e) => self.renumber_ty(e),
-            HirTypeKind::Tuple(ts) | HirTypeKind::Coll { args: ts, .. } => {
+            HirTypeKind::Tuple(ts)
+            | HirTypeKind::Coll { args: ts, .. }
+            | HirTypeKind::Struct(_, ts) => {
                 for x in ts {
                     self.renumber_ty(x);
                 }
@@ -361,7 +363,7 @@ impl Infer<'_> {
     /// 構造体の生成 `P(a, b)`（5.8）。
     fn struct_call(&mut self, e: &HirExpr, sid: StructId, args: &[HirArg]) -> TyVar {
         let span = self.span(e.id);
-        let fields = self.struct_fields[sid.index()].clone();
+        let (out, fields) = self.new_struct(sid, span);
         let avs: Vec<TyVar> = args.iter().map(|a| self.expr(&a.value)).collect();
         self.callees
             .insert(self.here(e.id), CallTarget::Struct(sid));
@@ -372,7 +374,7 @@ impl Infer<'_> {
                 "構造体の生成に名前付き引数は書けない".into(),
                 "名前で書くなら `P { x: 1, y: 2 }` の形にする",
             );
-            return self.known(Shape::Struct(sid));
+            return out;
         }
         if args.len() != fields.len() {
             let name = self
@@ -389,13 +391,48 @@ impl Infer<'_> {
                 ),
                 "",
             );
-            return self.known(Shape::Struct(sid));
+            return out;
         }
         for ((a, av), fv) in args.iter().zip(avs).zip(fields) {
             let sp = self.span(a.value.id);
             self.flow(av, fv, Some(self.here(a.value.id)), sp);
         }
-        self.known(Shape::Struct(sid))
+        out
+    }
+
+    /// 構造体の値を作る式の型と、そのフィールドの型。型引数は配列のリテラルの要素と同じく
+    /// 下流の型を受け取れる。
+    pub(super) fn new_struct(&mut self, sid: StructId, span: Span) -> (TyVar, Vec<TyVar>) {
+        let n = self.hir.structs[sid.index()].params.len();
+        if n == 0 {
+            let v = self.known(Shape::Struct(sid, Vec::new()));
+            return (v, self.struct_fields[sid.index()].clone());
+        }
+        let args: Vec<TyVar> = (0..n)
+            .map(|_| {
+                let a = self.new_var(State::Open(Lower::None), true);
+                self.set_site(a, span, SITE_EMPTY);
+                a
+            })
+            .collect();
+        let v = self.new_var(State::Known(Shape::Struct(sid, args.clone())), true);
+        (v, self.field_vars(sid, &args))
+    }
+
+    /// 構造体のフィールドの型（宣言順）。型引数があれば `args` を当てはめる。
+    pub(super) fn field_vars(&mut self, sid: StructId, args: &[TyVar]) -> Vec<TyVar> {
+        if args.is_empty() {
+            return self.struct_fields[sid.index()].clone();
+        }
+        let hir = self.hir;
+        let saved = self.ty_args.replace(args.to_vec());
+        let fs = hir.structs[sid.index()]
+            .fields
+            .iter()
+            .map(|f| self.ty_var(&f.ty))
+            .collect();
+        self.ty_args = saved;
+        fs
     }
 
     fn value_call(&mut self, e: &HirExpr, f: TyVar, args: &[HirArg]) -> TyVar {
@@ -489,7 +526,7 @@ impl Infer<'_> {
             return Vec::new();
         }
         (0..func.params.len())
-            .filter(|&i| func.params[i].ty.is_none() && !func.params[i].is_self)
+            .filter(|&i| self.is_key_param(func, &func.params[i]))
             .collect()
     }
 
@@ -969,6 +1006,43 @@ impl Infer<'_> {
         }
     }
 
+    /// 仮引数がすべて `v` の型の版を作る（比較の演算子）。もうあるか、型が決まっていなければ false。
+    pub(super) fn op_instance(&mut self, f: FnId, v: TyVar, span: Span) -> bool {
+        if self.contains_error(v, &mut HashSet::new()) {
+            return false;
+        }
+        let k = self.key_of(v, false, 0);
+        if key_has_shared(&k) {
+            return false;
+        }
+        let key: Vec<KeyTy> = self.key_params(f).iter().map(|_| k.clone()).collect();
+        for i in 0..self.insts.len() {
+            if self.insts[i].kind == InstanceKind::Fn(f) {
+                let have = self.insts[i].key.clone();
+                if self.key_eq_list(&have, &key) {
+                    return false;
+                }
+            }
+        }
+        if self
+            .insts
+            .iter()
+            .filter(|i| i.kind == InstanceKind::Fn(f))
+            .count()
+            >= MAX_INSTANCES
+        {
+            self.error(
+                codes::TOO_MANY_INSTANCES,
+                span,
+                format!("比較の型ごとの版（単相化）が {MAX_INSTANCES} 個を超えた"),
+                "",
+            );
+            return false;
+        }
+        self.instance_for(f, None, key, None, false, None);
+        true
+    }
+
     /// 関数のインスタンスを作り、本体をたどって制約を作る（7.1）。
     pub(super) fn instance_for(
         &mut self,
@@ -991,6 +1065,7 @@ impl Infer<'_> {
             params: Vec::new(),
             ret: TyVar(0),
             body_owner: Owner::Fn(f),
+            self_ty: None,
         });
         let ctx = self.save_ctx();
         self.cur = id;
@@ -998,9 +1073,9 @@ impl Infer<'_> {
         let mut ki = 0;
         let mut params = Vec::new();
         for p in &func.params {
-            let v = if p.is_self {
+            let v = if p.is_self && !self.is_key_param(func, p) {
                 match func.method {
-                    Some((MethodOf::Struct(s), _)) => self.known(Shape::Struct(s)),
+                    Some((MethodOf::Struct(s), _)) => self.known(Shape::Struct(s, Vec::new())),
                     Some((MethodOf::Enum(e), _)) => self.known(Shape::Enum(e)),
                     None => self.open(),
                 }
@@ -1017,6 +1092,9 @@ impl Infer<'_> {
                 ki += 1;
                 self.var_from_key(&k, spec)
             };
+            if p.is_self {
+                self.insts[id.index()].self_ty = Some(v);
+            }
             let decl = hir.sym(p.sym).decl;
             self.set_site(v, decl, SITE_DECL);
             self.sym_vars.insert((id, p.sym), v);

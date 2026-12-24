@@ -1,0 +1,7 @@
+// 自分を `[T]` で含む構造体の比較・整列・キー（v0.1.10 では変換が終わらなかった）
+struct T { v: int, kids: [T] }
+a = [T(2, [T(9, [])]), T(1, []), T(2, [])]
+a.sort()
+print([len(x.kids) for x in a], [x.v for x in a])
+s = set[a[0], a[1], T(1, [])]
+print(len(s), a[0] < a[2], T(2, []) == a[1])

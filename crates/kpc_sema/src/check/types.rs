@@ -28,11 +28,6 @@ pub(super) fn user_ops(hir: &Hir, interner: &kpc_base::Interner, sid: StructId) 
     o
 }
 
-/// 構造体のフィールドの型注釈を型にする。
-pub(super) fn hir_ty(hir: &Hir, t: &HirType) -> Ty {
-    Ty::from_hir(hir, t)
-}
-
 /// 比較が使えない理由。
 pub(super) enum CmpProblem {
     /// `fn ==` だけを定義した構造体の順序の比較。
@@ -50,12 +45,8 @@ pub(super) struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    fn fields(&self, sid: StructId) -> Vec<Ty> {
-        self.hir.structs[sid.index()]
-            .fields
-            .iter()
-            .map(|f| hir_ty(self.hir, &f.ty))
-            .collect()
+    fn fields(&self, sid: StructId, args: &[Ty]) -> Vec<Ty> {
+        Ty::fields(self.hir, sid, args)
     }
 
     /// `==` / `!=` で比べられるか。
@@ -63,7 +54,7 @@ impl Judge<'_> {
         self.eq_in(t, &mut HashSet::new())
     }
 
-    fn eq_in(&self, t: &Ty, busy: &mut HashSet<StructId>) -> Result<(), CmpProblem> {
+    fn eq_in(&self, t: &Ty, busy: &mut HashSet<Ty>) -> Result<(), CmpProblem> {
         match t {
             Ty::Int
             | Ty::I128
@@ -85,16 +76,20 @@ impl Judge<'_> {
                 | CollTy::MultiSet
                 | CollTy::Map
                 | CollTy::HashSet
-                | CollTy::HashMap,
+                | CollTy::HashMap
+                | CollTy::Option,
                 ts,
             ) => ts.iter().try_for_each(|x| self.eq_in(x, busy)),
-            Ty::Struct(s) => {
+            Ty::Struct(s, args) => {
                 let o = user_ops(self.hir, self.interner, *s);
-                if o.eq || o.lt || !busy.insert(*s) {
+                if o.eq || o.lt || !busy.insert(t.clone()) {
                     return Ok(());
                 }
-                let r = self.fields(*s).iter().try_for_each(|x| self.eq_in(x, busy));
-                busy.remove(s);
+                let r = self
+                    .fields(*s, args)
+                    .iter()
+                    .try_for_each(|x| self.eq_in(x, busy));
+                busy.remove(t);
                 r
             }
             _ => Err(CmpProblem::Other(t.clone())),
@@ -106,7 +101,7 @@ impl Judge<'_> {
         self.ord_in(t, &mut HashSet::new())
     }
 
-    fn ord_in(&self, t: &Ty, busy: &mut HashSet<StructId>) -> Result<(), CmpProblem> {
+    fn ord_in(&self, t: &Ty, busy: &mut HashSet<Ty>) -> Result<(), CmpProblem> {
         match t {
             Ty::Int
             | Ty::I128
@@ -121,23 +116,24 @@ impl Judge<'_> {
             Ty::Mint(_) | Ty::Dmint(_) => Err(CmpProblem::Modint(t.clone())),
             Ty::Tuple(ts) => ts.iter().try_for_each(|x| self.ord_in(x, busy)),
             Ty::Vec(e) => self.ord_in(e, busy),
-            Ty::Coll(CollTy::Deque | CollTy::Set | CollTy::MultiSet | CollTy::Map, ts) => {
-                ts.iter().try_for_each(|x| self.ord_in(x, busy))
-            }
-            Ty::Struct(s) => {
+            Ty::Coll(
+                CollTy::Deque | CollTy::Set | CollTy::MultiSet | CollTy::Map | CollTy::Option,
+                ts,
+            ) => ts.iter().try_for_each(|x| self.ord_in(x, busy)),
+            Ty::Struct(s, args) => {
                 let o = user_ops(self.hir, self.interner, *s);
-                if o.lt || !busy.insert(*s) {
+                if o.lt || !busy.insert(t.clone()) {
                     return Ok(());
                 }
                 if o.eq {
-                    busy.remove(s);
+                    busy.remove(t);
                     return Err(CmpProblem::EqOnly(*s));
                 }
                 let r = self
-                    .fields(*s)
+                    .fields(*s, args)
                     .iter()
                     .try_for_each(|x| self.ord_in(x, busy));
-                busy.remove(s);
+                busy.remove(t);
                 r
             }
             _ => Err(CmpProblem::Other(t.clone())),
@@ -150,7 +146,7 @@ impl Judge<'_> {
         self.hash_in(t, &mut HashSet::new())
     }
 
-    fn hash_in(&self, t: &Ty, busy: &mut HashSet<StructId>) -> Result<(), HashProblem> {
+    fn hash_in(&self, t: &Ty, busy: &mut HashSet<Ty>) -> Result<(), HashProblem> {
         match t {
             Ty::Int
             | Ty::I128
@@ -164,20 +160,21 @@ impl Judge<'_> {
             | Ty::Never => Ok(()),
             Ty::Tuple(ts) => ts.iter().try_for_each(|x| self.hash_in(x, busy)),
             Ty::Vec(e) => self.hash_in(e, busy),
-            Ty::Struct(s) => {
+            Ty::Coll(CollTy::Option, ts) => self.hash_in(&ts[0], busy),
+            Ty::Struct(s, args) => {
                 let o = user_ops(self.hir, self.interner, *s);
-                if o.hash || !busy.insert(*s) {
+                if o.hash || !busy.insert(t.clone()) {
                     return Ok(());
                 }
                 if o.eq || o.lt {
-                    busy.remove(s);
+                    busy.remove(t);
                     return Err(HashProblem::NeedsFnHash(*s));
                 }
                 let r = self
-                    .fields(*s)
+                    .fields(*s, args)
                     .iter()
                     .try_for_each(|x| self.hash_in(x, busy));
-                busy.remove(s);
+                busy.remove(t);
                 r
             }
             _ => Err(HashProblem::NotHashable(t.clone())),
@@ -225,21 +222,18 @@ pub(super) fn printable(t: &Ty) -> bool {
 
 /// `dbg` に渡せる型：クロージャと ACL の型（とローリングハッシュ）以外（open-questions Q28）。
 pub(super) fn dbg_showable(hir: &Hir, t: &Ty) -> bool {
-    fn go(hir: &Hir, t: &Ty, seen: &mut Vec<StructId>) -> bool {
+    fn go(hir: &Hir, t: &Ty, seen: &mut Vec<Ty>) -> bool {
         match t {
             Ty::Closure(_) | Ty::Acl(_) | Ty::Unit => false,
             Ty::Opaque(o) => *o == OpaqueTy::IntervalSet,
             Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().all(|x| go(hir, x, seen)),
             Ty::Vec(e) => go(hir, e, seen),
-            Ty::Struct(s) => {
-                if seen.contains(s) {
+            Ty::Struct(s, args) => {
+                if seen.contains(t) {
                     return true;
                 }
-                seen.push(*s);
-                hir.structs[s.index()]
-                    .fields
-                    .iter()
-                    .all(|f| go(hir, &Ty::from_hir(hir, &f.ty), seen))
+                seen.push(t.clone());
+                Ty::fields(hir, *s, args).iter().all(|f| go(hir, f, seen))
             }
             _ => true,
         }

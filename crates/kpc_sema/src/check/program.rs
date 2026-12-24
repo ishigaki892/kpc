@@ -1,7 +1,7 @@
 //! プログラム全体を見る検査（構造体の値の循環、memo fn の形とキー、グローバルに入れた
 //! クロージャ、コレクションのキーの型、gen / brute から届く最上位の変数、`fn main`）。
 
-use super::types::{CmpProblem, HashProblem, Judge, capturing_closures, hir_ty, memo_key};
+use super::types::{CmpProblem, HashProblem, Judge, capturing_closures, memo_key};
 use super::{Checker, codes};
 use crate::hir::*;
 use crate::ty::{CollTy, Ty};
@@ -152,25 +152,45 @@ impl Checker<'_> {
         let hir = self.hir;
         let n = hir.structs.len();
         // 値として含む構造体（`[T]` の中は辿らない）。
-        fn reach(t: &HirType, out: &mut Vec<StructId>) {
+        // `held` は、型引数を値として持つか（構造体と何番目かの組）。
+        fn reach(t: &HirType, held: &HashSet<(StructId, u32)>, out: &mut Reach) {
             match &t.kind {
-                HirTypeKind::Struct(s) => out.push(*s),
-                HirTypeKind::Tuple(ts) => ts.iter().for_each(|x| reach(x, out)),
-                HirTypeKind::Coll { args, .. } => args.iter().for_each(|x| reach(x, out)),
+                HirTypeKind::Struct(s, args) => {
+                    out.structs.push(*s);
+                    for (i, x) in args.iter().enumerate() {
+                        if held.contains(&(*s, i as u32)) {
+                            reach(x, held, out);
+                        }
+                    }
+                }
+                HirTypeKind::Param(i, _) => out.params.push(*i),
+                HirTypeKind::Tuple(ts) | HirTypeKind::Coll { args: ts, .. } => {
+                    ts.iter().for_each(|x| reach(x, held, out))
+                }
                 _ => {}
             }
         }
-        let edges: Vec<Vec<StructId>> = hir
-            .structs
-            .iter()
-            .map(|s| {
-                let mut out = Vec::new();
-                for f in &s.fields {
-                    reach(&f.ty, &mut out);
-                }
-                out
-            })
-            .collect();
+        let all = |held: &HashSet<(StructId, u32)>| -> Vec<Reach> {
+            hir.structs
+                .iter()
+                .map(|s| {
+                    let mut out = Reach::default();
+                    s.fields.iter().for_each(|f| reach(&f.ty, held, &mut out));
+                    out
+                })
+                .collect()
+        };
+        let mut held = HashSet::new();
+        loop {
+            let before = held.len();
+            for (i, r) in all(&held).into_iter().enumerate() {
+                held.extend(r.params.iter().map(|&p| (StructId(i as u32), p)));
+            }
+            if held.len() == before {
+                break;
+            }
+        }
+        let edges: Vec<Vec<StructId>> = all(&held).into_iter().map(|r| r.structs).collect();
         let reaches = |from: usize, to: usize| -> bool {
             let mut seen = vec![false; n];
             let mut stack: Vec<usize> = edges[from].iter().map(|s| s.index()).collect();
@@ -314,9 +334,28 @@ impl Checker<'_> {
             .collect();
         // 構造体のフィールドの型も（使われていなくても C++ の定義に出るため）。
         for st in &hir.structs {
-            for f in &st.fields {
-                entries.push((hir.span(f.id), hir_ty(hir, &f.ty)));
+            if st.params.is_empty() {
+                for f in &st.fields {
+                    entries.push((hir.span(f.id), Ty::from_hir(hir, &f.ty, &[])));
+                }
             }
+        }
+        // 型引数のある構造体は、使われた型ごとにフィールドの型を見る。
+        let mut done: HashSet<Ty> = HashSet::new();
+        let mut i = 0;
+        while i < entries.len() {
+            let mut gs = Vec::new();
+            generic_structs(&entries[i].1, &mut gs);
+            for g in gs {
+                if let Ty::Struct(s, args) = &g
+                    && done.insert(g.clone())
+                {
+                    let fs = Ty::fields(hir, *s, args);
+                    let spans = hir.structs[s.index()].fields.iter().map(|f| hir.span(f.id));
+                    entries.extend(spans.zip(fs));
+                }
+            }
+            i += 1;
         }
         entries.sort_by(|a, b| (a.0.lo, a.0.hi).cmp(&(b.0.lo, b.0.hi)).then(a.1.cmp(&b.1)));
         let judge = Judge {
@@ -421,11 +460,31 @@ impl Checker<'_> {
     }
 }
 
+/// 構造体が値として持つもの。
+#[derive(Default)]
+struct Reach {
+    structs: Vec<StructId>,
+    params: Vec<u32>,
+}
+
+/// 型の中の、型引数のある構造体。
+fn generic_structs(t: &Ty, out: &mut Vec<Ty>) {
+    match t {
+        Ty::Vec(e) => generic_structs(e, out),
+        Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().for_each(|x| generic_structs(x, out)),
+        Ty::Struct(_, ts) if !ts.is_empty() => {
+            out.push(t.clone());
+            ts.iter().for_each(|x| generic_structs(x, out));
+        }
+        _ => {}
+    }
+}
+
 /// 型の中の、キーの比較かハッシュが要るコレクション（種類とキーの型）。
 fn collect_colls(t: &Ty, out: &mut Vec<(CollTy, Ty)>) {
     match t {
         Ty::Coll(k, ts) => {
-            if !matches!(k, CollTy::Deque) {
+            if !matches!(k, CollTy::Deque | CollTy::Option) {
                 out.push((*k, ts[0].clone()));
             }
             for x in ts {
@@ -433,7 +492,7 @@ fn collect_colls(t: &Ty, out: &mut Vec<(CollTy, Ty)>) {
             }
         }
         Ty::Vec(e) => collect_colls(e, out),
-        Ty::Tuple(ts) => ts.iter().for_each(|x| collect_colls(x, out)),
+        Ty::Tuple(ts) | Ty::Struct(_, ts) => ts.iter().for_each(|x| collect_colls(x, out)),
         _ => {}
     }
 }

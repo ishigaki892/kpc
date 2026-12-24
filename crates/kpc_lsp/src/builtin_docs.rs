@@ -49,7 +49,7 @@ pub fn builtin(b: Builtin) -> Doc {
 fn builtin_cost(b: Builtin) -> &'static str {
     use Builtin as B;
     match b {
-        B::WrappingAdd | B::WrappingSub | B::WrappingMul => "O(1)",
+        B::WrappingAdd | B::WrappingSub | B::WrappingMul | B::Some => "O(1)",
         B::Len | B::Popcount | B::Isqrt | B::FloorDiv | B::CeilDiv | B::Rand | B::RandChoice => {
             "O(1)"
         }
@@ -300,6 +300,10 @@ fn builtin_text(b: Builtin) -> Doc {
         B::Exp => d("exp(x: float | f80) -> 同じ型", "e の x 乗"),
         B::Gcd => d("gcd(a: Z, b: Z) -> Z", "最大公約数"),
         B::Lcm => d("lcm(a: Z, b: Z) -> Z", "最小公倍数"),
+        B::Some => d(
+            "some(x: T) -> option<T>",
+            "値の有る `option<T>`。値が無いことは `none`、取り出すのは `o.get()` か `o.get(d)`",
+        ),
         B::WrappingAdd => d(
             "wrapping_add(a: int, b: int) -> int",
             "あふれた分を捨てる足し算（2^64 で割った余り）。デバッグ用でもエラーにならない",
@@ -501,6 +505,10 @@ fn constant_text(c: BuiltinConst) -> Doc {
             "PI: float | f80",
             "円周率。行き先の型で `float` か `f80` になる。同じ名前の変数を作れば隠せる",
         ),
+        BuiltinConst::Nothing => d(
+            "none: option<T>",
+            "値が無いことを表す。有るほうは `some(x)`",
+        ),
         BuiltinConst::Dir4 => d(
             "DIR4: [(int, int)]",
             "4 方向の差 `[(-1, 0), (0, 1), (1, 0), (0, -1)]`（行, 列。上から時計回り）。同じ名前の変数を作れば隠せる",
@@ -567,6 +575,7 @@ enum Recv {
     Map(CollTy),
     Heap,
     Range,
+    Option,
     Mint,
     Seg,
     Opaque(OpaqueTy),
@@ -588,6 +597,7 @@ fn recv_of(t: &Ty) -> Recv {
             CollTy::OrdMultiSet => Recv::OrdMultiSet,
             CollTy::Map | CollTy::HashMap => Recv::Map(*c),
             CollTy::MinHeap | CollTy::MaxHeap => Recv::Heap,
+            CollTy::Option => Recv::Option,
         },
         Ty::Range => Recv::Range,
         Ty::Str => Recv::Str,
@@ -648,6 +658,7 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
         (R::MultiSet, "min") => "O(1)",
         (R::MultiSet, "max") => "O(log n)",
         (R::Map(CollTy::Map), "remove" | "get" | "ge" | "gt" | "le" | "lt") => "O(log n)",
+        (R::Option, "is_some" | "is_none" | "get") => "O(1)",
         (R::Heap, "push" | "pop") => "O(log n)",
         (R::Heap, "top") => "O(1)",
         (R::Range, "rev" | "step") => "O(1)",
@@ -825,6 +836,12 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Set(CollTy::OrdSet) | R::OrdMultiSet | R::Other, "rank") => d(
             "s.rank(x: T) -> int",
             "x 未満の要素の数（x が無くてもよい）",
+        ),
+        (R::Option | R::Other, "is_some") => d("o.is_some() -> bool", "値が有れば true"),
+        (R::Option | R::Other, "is_none") => d("o.is_none() -> bool", "値が無ければ true"),
+        (R::Option, "get") => d(
+            "o.get() -> T\no.get(d: T) -> T",
+            "中の値。無ければ d、d を書いていなければエラー",
         ),
         (R::Map(_) | R::Other, "get") => d(
             "m.get(k: K, d: V) -> V",
@@ -1129,6 +1146,7 @@ mod tests {
             C::OrdMultiSet,
             C::MinHeap,
             C::MaxHeap,
+            C::Option,
         ] {
             tys.push(Ty::Coll(c, vec![int()]));
         }

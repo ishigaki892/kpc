@@ -70,6 +70,7 @@ print(b)                // → 7 3 5
 | `mint<P>` / `dmint`、`dmint<K>` | 法を型に書く modint / 実行時に `dmint::set_mod(M)` で決める modint |
 | `(T, U)`、`[T]`、`range` | タプル、配列、範囲 |
 | `set<T>`、`map<K, V>` など | コレクション（11 章） |
+| `option<T>` | 値が有る `some(x)` か、無い `none`（10 章） |
 
 - 型を書くときは `x: i128 = 0`、`a: [int] = []`。必要なのは、空の配列に一度も要素を入れないときなど、型が決まらない場合だけ
 - 広い型へは自動で変わる（`int` → `i128` → `float` → `f80`、`int` → `mint`）
@@ -311,6 +312,47 @@ print(int(d), d == Dir::L)     // → 2 true
 - `==` か `<` を自分で定義した型を `hashmap` のキーにするには `fn hash(self) -> int` も要る
 - 条件の中では `P { x: 1, y: 2 }` をそのまま書けない。`P(1, 2)` を使う
 - `struct`・`enum`・`impl` は最上位にだけ書ける
+
+### 型引数のある構造体
+
+```kp
+struct Node<T> { v: T, kids: [Node<T>] }
+
+impl Node<T> {
+    fn add(ref self, x: T) { self.kids.push(Node(x, [])) }
+}
+
+n = Node(1, [])                 // Node<int>
+n.add(5)
+s = Node("a", [])               // Node<str>
+print(n.kids[0].v, s.v)         // → 5 a
+m: Node<float> = Node(1, [])
+print(m.v / 2)                  // → 0.500000000000000
+```
+
+- 型引数は入れた値と使われ方から決まる。型注釈では `Node<int>` と書き、省けない。式の中の `Node<int>(1, [])` は書けない
+- `impl Node<T>` と書くとメソッドの中で `T` を型として使える。使わなければ `impl Node` でよい
+- 関数と列挙型には型引数を書けない（関数は型注釈を省けば型ごとに作られる）
+
+### 値が無いことを表す `option`
+
+```kp
+fn first_even(a) {
+    for x in a {
+        if x % 2 == 0 { return some(x) }
+    }
+    return none
+}
+o = first_even([1, 4, 6])
+print(o.is_some(), o.get())                     // → true 4
+print(first_even([1, 3]).get(-1))               // → -1
+print(o == some(4), none < some(-100))          // → true true
+```
+
+- `o.get()` は値が無ければエラー。`o.get(d)` なら `d` になる
+- `if o` とは書けない。`o.is_some()`・`o.is_none()` を使う
+- 最初に `o = none` と書いてから `o = some(3)` と入れてもよい。一度も入れないなら `o: option<int> = none`
+- `print` では出せないので、`get` で取り出す。`dbg` では出せる
 
 ## 11. コレクション
 

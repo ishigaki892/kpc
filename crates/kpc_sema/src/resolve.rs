@@ -70,6 +70,8 @@ pub mod codes {
     pub const NOT_INT_CONST: Code = Code::new(Stage::R, 20);
     pub const DUPLICATE_ROOT: Code = Code::new(Stage::R, 21);
     pub const BAD_SETTING: Code = Code::new(Stage::R, 22);
+    pub const TYPE_ARGS: Code = Code::new(Stage::R, 23);
+    pub const TYPE_GROWS: Code = Code::new(Stage::R, 24);
 }
 
 pub fn resolve(
@@ -126,6 +128,8 @@ pub fn resolve_probe(
         fn_syms: Vec::new(),
         item_parent: BTreeMap::new(),
         method_of: BTreeMap::new(),
+        impl_params: BTreeMap::new(),
+        ty_params: Vec::new(),
         memo_sizes: BTreeMap::new(),
         const_syms: Vec::new(),
     };
@@ -291,6 +295,10 @@ struct Resolver<'a> {
     item_parent: BTreeMap<FnId, Option<Owner>>,
     /// メソッド・演算子の印。
     method_of: BTreeMap<FnId, (MethodOf, Option<OverloadOp>)>,
+    /// `impl Node<T>` のメソッドの型引数の名前。
+    impl_params: BTreeMap<FnId, Vec<Sym>>,
+    /// 今読んでいる構造体の定義かメソッドの型引数の名前。
+    ty_params: Vec<Sym>,
     /// memo[N, M] の大きさの式（定義の位置で読んだもの）。
     memo_sizes: BTreeMap<FnId, Vec<HirExpr>>,
     /// ConstId → シンボル。
@@ -638,10 +646,16 @@ impl<'a> Resolver<'a> {
                         self.fn_decls[fid.index()] = Some(f);
                     }
                 }
-                ast::ItemKind::Struct { name, .. } => self.declare_struct(it.id, *name),
+                ast::ItemKind::Struct { name, params, .. } => {
+                    self.declare_struct(it.id, *name, params)
+                }
                 ast::ItemKind::Enum { name, variants } => self.declare_enum(it.id, *name, variants),
                 ast::ItemKind::Const { name, .. } => self.declare_const(it.id, *name),
-                ast::ItemKind::Impl { target, methods } => impls.push((*target, methods)),
+                ast::ItemKind::Impl {
+                    target,
+                    params,
+                    methods,
+                } => impls.push((*target, params, methods)),
                 _ => {}
             }
         }
@@ -657,7 +671,8 @@ impl<'a> Resolver<'a> {
         // 構造体のフィールドの型と impl のメソッドの宣言。
         let mut si = 0;
         for it in &ast.items {
-            if let ast::ItemKind::Struct { fields, .. } = &it.kind {
+            if let ast::ItemKind::Struct { fields, params, .. } = &it.kind {
+                self.ty_params = params.iter().map(|p| p.sym).collect();
                 let mut seen: Vec<(Sym, Span)> = Vec::new();
                 let mut hf = Vec::new();
                 for f in fields {
@@ -685,9 +700,11 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        self.ty_params.clear();
+        self.growing_type_args();
         let mut methods = Vec::new();
-        for (target, ms) in impls {
-            methods.extend(self.declare_impl(target, ms));
+        for (target, ps, ms) in impls {
+            methods.extend(self.declare_impl(target, ps, ms));
         }
         // 3. 本体の最上位を書かれた順に読む。
         self.enter_unit(Owner::Top, None);
@@ -964,16 +981,98 @@ impl<'a> Resolver<'a> {
         Some(fid)
     }
 
-    fn declare_struct(&mut self, id: NodeId, name: ast::Ident) {
+    /// 構造体の定義をたどるたびに型引数が大きくなるもの（`struct P<T> { x: [P<[T]>] }`）。版が
+    /// 限りなく増えるので止める。循環の中の型引数は、名前そのものか、名前を含まない型だけにする。
+    fn growing_type_args(&mut self) {
+        let structs = &self.structs;
+        fn has_param(t: &HirType) -> bool {
+            match &t.kind {
+                HirTypeKind::Param(..) => true,
+                HirTypeKind::Vec(e) => has_param(e),
+                HirTypeKind::Tuple(ts)
+                | HirTypeKind::Coll { args: ts, .. }
+                | HirTypeKind::Struct(_, ts) => ts.iter().any(has_param),
+                _ => false,
+            }
+        }
+        fn apps<'a>(t: &'a HirType, out: &mut Vec<(StructId, &'a HirType)>) {
+            match &t.kind {
+                HirTypeKind::Struct(s, ts) => {
+                    out.push((*s, t));
+                    ts.iter().for_each(|x| apps(x, out));
+                }
+                HirTypeKind::Vec(e) => apps(e, out),
+                HirTypeKind::Tuple(ts) | HirTypeKind::Coll { args: ts, .. } => {
+                    ts.iter().for_each(|x| apps(x, out))
+                }
+                _ => {}
+            }
+        }
+        let uses: Vec<Vec<(StructId, &HirType)>> = structs
+            .iter()
+            .map(|s| {
+                let mut out = Vec::new();
+                s.fields.iter().for_each(|f| apps(&f.ty, &mut out));
+                out
+            })
+            .collect();
+        for (i, us) in uses.iter().enumerate() {
+            for (s, t) in us {
+                let HirTypeKind::Struct(_, args) = &t.kind else {
+                    continue;
+                };
+                let grows = args
+                    .iter()
+                    .any(|x| has_param(x) && !matches!(x.kind, HirTypeKind::Param(..)));
+                if !grows {
+                    continue;
+                }
+                // `s` から元の構造体へ戻れるか
+                let mut seen = vec![false; structs.len()];
+                let mut stack = vec![s.index()];
+                while let Some(x) = stack.pop() {
+                    if !std::mem::replace(&mut seen[x], true) {
+                        stack.extend(uses[x].iter().map(|(s, _)| s.index()));
+                    }
+                }
+                if seen[i] {
+                    let name = self.name(structs[i].name).to_string();
+                    let span = self.span(t.id);
+                    let d = self
+                        .err(
+                            codes::TYPE_GROWS,
+                            span,
+                            format!("構造体 `{name}` の型引数が、たどるたびに大きくなる"),
+                        )
+                        .help("自分自身へ戻る型の型引数は、`T` のようにそのまま渡す");
+                    self.push(d);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// 型引数の名前の重複（`struct P<T, T>`）。
+    fn check_params(&mut self, ps: &[ast::Ident]) {
+        for (i, p) in ps.iter().enumerate() {
+            if let Some(q) = ps[..i].iter().find(|q| q.sym == p.sym) {
+                self.duplicate(p.sym, self.span(p.id), self.span(q.id));
+            }
+        }
+    }
+
+    fn declare_struct(&mut self, id: NodeId, name: ast::Ident, params: &[ast::Ident]) {
         if !self.claim_item(name) {
             return;
         }
+        self.check_params(params);
         let sid = StructId(self.structs.len() as u32);
         let sym = self.new_symbol(name.sym, SymbolKind::Struct(sid), self.span(name.id));
         self.structs.push(HirStruct {
             id,
             sym,
             name: name.sym,
+            params: params.iter().map(|p| p.sym).collect(),
             fields: Vec::new(),
             methods: Vec::new(),
         });
@@ -1021,6 +1120,7 @@ impl<'a> Resolver<'a> {
     fn declare_impl(
         &mut self,
         target: ast::Ident,
+        params: &[ast::Ident],
         ms: &'a [ast::FnDecl],
     ) -> Vec<(FnId, &'a ast::FnDecl)> {
         let of = match self.items.get(&target.sym) {
@@ -1031,6 +1131,17 @@ impl<'a> Resolver<'a> {
                 return Vec::new();
             }
         };
+        let want = match of {
+            MethodOf::Struct(s) => self.structs[s.index()].params.len(),
+            MethodOf::Enum(_) => 0,
+        };
+        if !params.is_empty() {
+            self.check_params(params);
+            if params.len() != want {
+                self.type_arg_count(target, want, params.len());
+                return Vec::new();
+            }
+        }
         let neg = self.interner.get("neg");
         let mut out = Vec::new();
         let mut seen: Vec<(String, Span)> = Vec::new();
@@ -1094,6 +1205,8 @@ impl<'a> Resolver<'a> {
             let fid = self.alloc_fn(sym, sp, None);
             self.fn_decls[fid.index()] = Some(f);
             self.method_of.insert(fid, (of, op));
+            self.impl_params
+                .insert(fid, params.iter().map(|p| p.sym).collect());
             match of {
                 MethodOf::Struct(s) => self.structs[s.index()].methods.push(fid),
                 MethodOf::Enum(e) => self.enums[e.index()].methods.push(fid),
@@ -1112,6 +1225,10 @@ impl<'a> Resolver<'a> {
     fn fn_body(&mut self, fid: FnId, f: &'a ast::FnDecl) {
         let parent = self.item_parent.get(&fid).copied().flatten();
         let method = self.method_of.get(&fid).copied();
+        // ネストした関数は、囲むメソッドの型引数をそのまま使う。
+        if parent.is_none() {
+            self.ty_params = self.impl_params.get(&fid).cloned().unwrap_or_default();
+        }
         let sym = self.fn_sym(fid);
         let name = self.symbols[sym.index()].name;
         let name_span = self.symbols[sym.index()].decl;
@@ -1316,17 +1433,65 @@ impl<'a> Resolver<'a> {
                     args: v,
                 }
             }
-            ast::TypeExprKind::Named(n) => match self.items.get(&n.sym) {
-                Some(Item::Struct(s)) => HirTypeKind::Struct(*s),
-                Some(Item::Enum(e)) => HirTypeKind::Enum(*e),
-                _ => {
-                    self.undefined(n.sym, self.span(n.id));
-                    return None;
-                }
-            },
+            ast::TypeExprKind::Named(n) => self.named_ty(n, &[])?,
+            ast::TypeExprKind::App { name, args } => self.named_ty(name, args)?,
             ast::TypeExprKind::Error => unreachable!("構文エラーがあれば名前解決に来ない"),
         };
         Some(HirType { id: t.id, kind })
+    }
+
+    /// 名前の型（型引数の名前・構造体・列挙型・`option<T>`）。
+    fn named_ty(&mut self, n: &ast::Ident, args: &[ast::TypeExpr]) -> Option<HirTypeKind> {
+        let param = self.ty_params.iter().position(|p| *p == n.sym);
+        let item = self.items.get(&n.sym);
+        let want = match (param, item) {
+            (Some(_), _) => 0,
+            (_, Some(Item::Struct(s))) => self.structs[s.index()].params.len(),
+            (_, Some(Item::Enum(_))) => 0,
+            (_, None) if self.name(n.sym) == "option" => 1,
+            _ => {
+                self.undefined(n.sym, self.span(n.id));
+                return None;
+            }
+        };
+        let kind = match (param, item) {
+            (Some(i), _) => HirTypeKind::Param(i as u32, n.sym),
+            (_, Some(Item::Struct(s))) => HirTypeKind::Struct(*s, Vec::new()),
+            (_, Some(Item::Enum(e))) => HirTypeKind::Enum(*e),
+            _ => HirTypeKind::Coll {
+                kind: ast::CollKw::Option,
+                args: Vec::new(),
+            },
+        };
+        if args.len() != want {
+            self.type_arg_count(*n, want, args.len());
+            return None;
+        }
+        let mut v = Vec::new();
+        for t in args {
+            v.push(self.ty(t)?);
+        }
+        Some(match kind {
+            HirTypeKind::Struct(s, _) => HirTypeKind::Struct(s, v),
+            HirTypeKind::Coll { kind, .. } => HirTypeKind::Coll { kind, args: v },
+            k => k,
+        })
+    }
+
+    /// 型引数の数の誤り（R0023）。
+    fn type_arg_count(&mut self, n: ast::Ident, want: usize, got: usize) {
+        let name = self.name(n.sym).to_string();
+        let msg = if want == 0 {
+            format!("`{name}` は型引数を取らない")
+        } else {
+            format!("`{name}` の型引数は {want} 個（{got} 個書いている）")
+        };
+        let mut d = self.err(codes::TYPE_ARGS, self.span(n.id), msg);
+        if want > 0 {
+            let ts = vec!["int"; want].join(", ");
+            d = d.help(format!("`{name}<{ts}>` のように書く"));
+        }
+        self.push(d);
     }
 
     /// `mint<P>` の P・`dmint<K>` の K を値にする。外側の Option は失敗（報告済み）、
@@ -1479,7 +1644,8 @@ impl<'a> Resolver<'a> {
                         BuiltinConst::Pi
                         | BuiltinConst::E
                         | BuiltinConst::Dir4
-                        | BuiltinConst::Dir8 => None,
+                        | BuiltinConst::Dir8
+                        | BuiltinConst::Nothing => None,
                     });
                 }
                 let Some(Item::Const(c)) = self.items.get(&n.sym).copied() else {

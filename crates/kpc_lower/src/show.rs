@@ -45,7 +45,7 @@ impl Builder<'_> {
                 }
                 format!("    return \"(\" + {} + \")\";", parts.join(" + \", \" + "))
             }
-            Ty::Struct(sid) => {
+            Ty::Struct(sid, args) => {
                 let st = &self.hir.structs[sid.index()];
                 let head = self.interner.resolve(st.name).to_string();
                 let names: Vec<String> = st
@@ -55,7 +55,7 @@ impl Builder<'_> {
                     .collect();
                 let mut b = vec![format!("    std::string s = \"{head} {{\";")];
                 for (i, (ft, member)) in self
-                    .field_tys(*sid)
+                    .field_tys(*sid, args)
                     .iter()
                     .zip(self.field_names(*sid))
                     .enumerate()
@@ -110,6 +110,9 @@ impl Builder<'_> {
                     // 取り出す順に並べる
                     CollTy::MinHeap | CollTy::MaxHeap => format!(
                         "    {ct} q = x;\n    std::vector<std::string> v;\n    while (!q.empty()) {{\n        v.push_back({f}(q.top()));\n        q.pop();\n    }}\n    return kp_show_join(v, '[', ']');"
+                    ),
+                    CollTy::Option => format!(
+                        "    return x.has_value() ? \"some(\" + {f}(*x) + \")\" : \"none\";"
                     ),
                     CollTy::Deque | CollTy::Vec => show_list(&e, &format!("{f}(e)"), "[]", false),
                     _ => show_list(&e, &format!("{f}(e)"), "{}", *k == CollTy::HashSet),

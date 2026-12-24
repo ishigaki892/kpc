@@ -68,7 +68,15 @@ impl<'a> Cx<'a> {
                 let v: Vec<String> = args.iter().map(|t| self.hir_ty(t)).collect();
                 format!("{}<{}>", kind.as_str(), v.join(", "))
             }
-            HirTypeKind::Struct(s) => self.name(self.hir.structs[s.index()].name).to_string(),
+            HirTypeKind::Struct(s, args) => {
+                let n = self.name(self.hir.structs[s.index()].name);
+                if args.is_empty() {
+                    return n.to_string();
+                }
+                let v: Vec<String> = args.iter().map(|t| self.hir_ty(t)).collect();
+                format!("{n}<{}>", v.join(", "))
+            }
+            HirTypeKind::Param(_, n) => self.name(*n).to_string(),
             HirTypeKind::Enum(e) => self.name(self.hir.enums[e.index()].name).to_string(),
         }
     }
@@ -290,7 +298,13 @@ impl<'a> Cx<'a> {
 
     fn struct_text(&self, s: StructId) -> String {
         let st = &self.hir.structs[s.index()];
-        let mut x = format!("struct {} {{\n", self.name(st.name));
+        let ps: Vec<&str> = st.params.iter().map(|p| self.name(*p)).collect();
+        let ps = if ps.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", ps.join(", "))
+        };
+        let mut x = format!("struct {}{ps} {{\n", self.name(st.name));
         for f in &st.fields {
             x.push_str(&format!(
                 "    {}: {},\n",
@@ -499,7 +513,7 @@ pub fn definition(v: &View, uri: &lt::Uri, pos: lt::Position) -> Vec<lt::Locatio
 
 fn collect_named(t: &Ty, out: &mut BTreeSet<Target>, hir: &Hir) {
     match t {
-        Ty::Struct(s) => {
+        Ty::Struct(s, _) => {
             out.insert(Target::Sym(hir.structs[s.index()].sym));
         }
         Ty::Enum(e) => {

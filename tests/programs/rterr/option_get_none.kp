@@ -1,0 +1,3 @@
+o: option<int> = none
+print(o.get(3))
+print(o.get())

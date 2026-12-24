@@ -388,7 +388,7 @@ fn method_sigs(views: &Views, span: Span, name: &str, recv: Option<Span>, off: u
     let mut out = Vec::new();
     for t in &tys {
         let methods: &[FnId] = match (t, hir) {
-            (Ty::Struct(s), Some(h)) => &h.structs[s.index()].methods,
+            (Ty::Struct(s, _), Some(h)) => &h.structs[s.index()].methods,
             (Ty::Enum(e), Some(h)) => &h.enums[e.index()].methods,
             _ => &[],
         };

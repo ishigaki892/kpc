@@ -464,6 +464,10 @@ impl Builder<'_> {
                 let pos = if b == Builtin::Lcm { pos } else { None };
                 call(&format!("kp_{n}_{}", int_suffix(&ty)), vec![], vs, pos)
             }
+            Builtin::Some => CExpr::Init {
+                ty: self.cty(&ty),
+                elems: vs,
+            },
             Builtin::WrappingAdd | Builtin::WrappingSub | Builtin::WrappingMul => {
                 self.use_rt(RuntimeId::Num);
                 call(&format!("kp_{}", b.name()), vec![], vs, None)
@@ -784,6 +788,13 @@ impl Builder<'_> {
         } else {
             self.expr(cx, recv)
         };
+        if matches!(rt, Ty::Acl(_) | Ty::Opaque(kpc_sema::ty::OpaqueTy::Fenwick)) {
+            let lits = args.iter().map(|a| &a.value);
+            self.strict_ranges.extend(
+                lits.filter(|a| matches!(a.kind, HirExprKind::Range { .. }))
+                    .map(|a| a.id),
+            );
+        }
         let mut parts = vec![(recv_l, rt.clone())];
         parts.extend(args.iter().map(|a| self.part(cx, &a.value)));
         let vs = if mutates {
@@ -896,6 +907,27 @@ impl Builder<'_> {
                     pre,
                     helper(&format!("kp_deq_{name}"), vec![t], vec![r], pos),
                 )
+            }
+            (Ty::Coll(K::Option, _), "is_some" | "is_none") => {
+                let v = mcall(r, "has_value", vec![]);
+                value(
+                    pre,
+                    if name == "is_none" {
+                        CExpr::Unary("!", Box::new(v))
+                    } else {
+                        v
+                    },
+                )
+            }
+            (Ty::Coll(K::Option, ts), "get") => {
+                self.use_rt(RuntimeId::Coll);
+                let t = self.cty(&ts[0]);
+                if vs.is_empty() {
+                    value(pre, helper("kp_some_get", vec![t], vec![r], pos))
+                } else {
+                    vs.insert(0, r);
+                    value(pre, helper("kp_some_get_or", vec![t], vs, None))
+                }
             }
             (Ty::Coll(K::MinHeap | K::MaxHeap, _), "pop" | "top") => {
                 self.use_rt(RuntimeId::Coll);

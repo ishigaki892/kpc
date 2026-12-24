@@ -264,7 +264,7 @@ impl Visitor for SideBuilder<'_> {
     }
 
     fn visit_type(&mut self, t: &ast::TypeExpr) {
-        if let ast::TypeExprKind::Named(i) = &t.kind {
+        if let ast::TypeExprKind::Named(i) | ast::TypeExprKind::App { name: i, .. } = &t.kind {
             let s = self.sp(i.id);
             self.side.type_names.push((s, i.sym));
         }
@@ -352,7 +352,7 @@ impl<'a> Builder<'a> {
             return out;
         };
         for i in &self.bodies[body as usize].insts {
-            if let Some(Ty::Struct(s)) = t.expr_types.get(&(*i, node)) {
+            if let Some(Ty::Struct(s, _)) = t.expr_types.get(&(*i, node)) {
                 out.insert(*s);
             }
         }

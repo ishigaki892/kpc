@@ -83,8 +83,13 @@ impl SexprPrinter<'_> {
                 self.list("setting", v)
             }
             ItemKind::Fn(f) => self.fn_decl(f),
-            ItemKind::Struct { name, fields } => {
+            ItemKind::Struct {
+                name,
+                params,
+                fields,
+            } => {
                 let mut v = vec![self.name(name)];
+                v.extend(self.type_params(params));
                 for f in fields {
                     v.push(self.paren_list(vec![self.name(&f.name), self.ty(&f.ty)]));
                 }
@@ -95,8 +100,13 @@ impl SexprPrinter<'_> {
                 v.extend(variants.iter().map(|x| self.name(x)));
                 self.list("enum", v)
             }
-            ItemKind::Impl { target, methods } => {
+            ItemKind::Impl {
+                target,
+                params,
+                methods,
+            } => {
                 let mut v = vec![self.name(target)];
+                v.extend(self.type_params(params));
                 v.extend(methods.iter().map(|m| self.fn_decl(m)));
                 self.list("impl", v)
             }
@@ -127,6 +137,11 @@ impl SexprPrinter<'_> {
             ItemKind::Brute(b) => self.list("brute", vec![self.block(b)]),
             ItemKind::Stmt(s) => self.stmt(s),
         }
+    }
+
+    /// 定義の型引数 `(tparams T U)`。無ければ書かない。
+    fn type_params(&self, ps: &[Ident]) -> Option<String> {
+        (!ps.is_empty()).then(|| self.list("tparams", ps.iter().map(|p| self.name(p)).collect()))
     }
 
     fn fn_decl(&self, f: &FnDecl) -> String {
@@ -574,6 +589,9 @@ impl SexprPrinter<'_> {
                 self.list(kind.as_str(), args.iter().map(|t| self.ty(t)).collect())
             }
             TypeExprKind::Named(n) => self.name(n),
+            TypeExprKind::App { name, args } => {
+                self.list(&self.name(name), args.iter().map(|t| self.ty(t)).collect())
+            }
             TypeExprKind::Error => "error".into(),
         }
     }

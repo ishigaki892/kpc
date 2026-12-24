@@ -161,3 +161,11 @@ fn calls_insert_parens() {
     assert_eq!(ins(&format!("{a}a.pu$0(1)\n"), "push"), "push");
     assert_eq!(insert(&format!("{a}a.$0\n"), "push", false), "push");
 }
+
+#[test]
+fn option_and_generic_members() {
+    let v = labels("o = some(1)\nprint(o.$0)\n");
+    assert_eq!(v, ["get", "is_none", "is_some"]);
+    let v = labels("struct P<T> { x: T }\np = P(1)\nprint(p.$0)\n");
+    assert_eq!(v, ["x"]);
+}

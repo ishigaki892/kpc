@@ -266,3 +266,17 @@ fn closure_tuple_params_and_fn_names() {
     assert_eq!(find(ps[0]), ["2:25-2:26", "2:33-2:34"]);
     assert_eq!(find(ps[2]), ["1:4-1:5", "3:15-3:16", "4:7-4:8"]);
 }
+
+#[test]
+fn generic_struct_hover() {
+    let (text, ps) = cursors(
+        "struct P<T> { x: T }\nimpl P<T> { fn get(self) -> T { self.x } }\na$0 = P(1)\nb = P$0(\"s\").ge$0t()\no = some$0(1)\nprint(o.ge$0t(2), b)\nc: P$0<int> = a\n",
+    );
+    let s = snap(&text);
+    let mut out = String::new();
+    for p in ps {
+        out.push_str(&hover_text(&s, p));
+        out.push_str("\n=====\n");
+    }
+    insta::assert_snapshot!(out);
+}

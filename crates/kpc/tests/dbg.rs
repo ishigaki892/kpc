@@ -85,6 +85,13 @@ fn shows_every_kind() {
     assert_eq!(r.status.code(), Some(0));
 }
 
+#[test]
+fn shows_options_and_generics() {
+    let src = "struct P<T> { a: T }\no = [some(1), none]\np = P(some(\"x\"))\ndbg(o, p)\n";
+    let c = cpp(src, Mode::Debug);
+    assert!(c.contains("u_P_opt_"), "{c}");
+}
+
 /// 提出用には、`dbg` のための補助関数も残らない。
 #[test]
 fn submit_has_no_helper() {

@@ -11,6 +11,7 @@ use kpc_sema::hir::*;
 use kpc_sema::ty::Ty;
 use kpc_sema::typed::RootKind;
 use kpc_sema::typed::{CallTarget, InstanceId, InstanceKind, OpMark, TypedHir};
+use std::collections::BTreeMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// `<sys/types.h>` が定義していて衝突する名前（C++出力 5.1）。
@@ -70,8 +71,8 @@ pub struct Plan {
     pub globals: HashMap<SymbolId, String>,
     /// 最上位の名前の集合（関数の中の名前はこれを避ける）。
     pub top_names: BTreeSet<String>,
-    /// StructId → C++ の構造体名。
-    pub struct_names: Vec<String>,
+    /// 構造体の型（型引数の組ごと）→ C++ の構造体名。
+    pub struct_names: BTreeMap<Ty, String>,
     /// EnumId → C++ の列挙型名。
     pub enum_names: Vec<String>,
     /// キャプチャの計画（7.1・7.2）。
@@ -108,10 +109,21 @@ pub fn plan(hir: &Hir, typed: &TypedHir, interner: &Interner) -> Plan {
         }
     };
     // 構造体・列挙型の名前を先に取る（関数と同じ名前の構造体を C++ で隠さないため）。
-    let struct_names: Vec<String> = hir
-        .structs
-        .iter()
-        .map(|st| take(user_name(interner.resolve(st.name)), &mut top_names))
+    // 型引数のある構造体は、名前の後に型引数の名前を付ける（`u_Node_int`）。
+    let struct_names: BTreeMap<Ty, String> = crate::types::struct_types(hir, typed)
+        .into_iter()
+        .map(|t| {
+            let Ty::Struct(s, args) = &t else {
+                unreachable!()
+            };
+            let mut n = user_name(interner.resolve(hir.structs[s.index()].name));
+            for a in args {
+                n.push('_');
+                n.push_str(&a.mangle(hir, interner));
+            }
+            let n = take(n, &mut top_names);
+            (t, n)
+        })
         .collect();
     let enum_names: Vec<String> = hir
         .enums
@@ -234,6 +246,8 @@ pub struct Builder<'a> {
     pub pbds: bool,
     /// 下げる前の確かめで見た構造体（再帰を止める）。
     pub prepared: Vec<Ty>,
+    /// ACL の区間として直接書いた範囲 `l..r`。`l > r` はスライスと同じくエラーにする。
+    pub strict_ranges: BTreeSet<NodeId>,
     /// 定数（9 段目）と、初期化付きで出した定数の名前。
     pub consts: Vec<(Span, CConst)>,
     pub const_done: HashSet<SymbolId>,
@@ -1040,7 +1054,7 @@ impl<'a> Builder<'a> {
             out.push(assign(lv, v));
             return;
         }
-        if matches!(place_ty, Ty::Struct(_)) {
+        if matches!(place_ty, Ty::Struct(..)) {
             // 構造体の `p += q` は `p = u_P__op_add(p, q)`（6.4）。
             let inst = self
                 .user_op(cx, s.id)
@@ -1363,6 +1377,10 @@ impl<'a> Builder<'a> {
                     (BuiltinConst::IntMax, _) => CExpr::Lit(CLit::Named("kp_INT_MAX".into())),
                     (BuiltinConst::I128Min, _) => CExpr::Lit(CLit::Named("kp_I128_MIN".into())),
                     (BuiltinConst::I128Max, _) => CExpr::Lit(CLit::Named("kp_I128_MAX".into())),
+                    (BuiltinConst::Nothing, _) => CExpr::Init {
+                        ty: self.cty(ty),
+                        elems: vec![],
+                    },
                     // 断片 `dir` の定数。写しを作らないよう名前のまま使う
                     (BuiltinConst::Dir4 | BuiltinConst::Dir8, _) => {
                         self.use_rt(RuntimeId::Dir);
@@ -1409,7 +1427,7 @@ impl<'a> Builder<'a> {
                     }
                     UnOp::Not => CExpr::Unary("!", Box::new(v)),
                     UnOp::BitNot => CExpr::Unary("~", Box::new(v)),
-                    UnOp::Neg if matches!(ty, Ty::Struct(_)) => {
+                    UnOp::Neg if matches!(ty, Ty::Struct(..)) => {
                         let inst = self
                             .user_op(cx, e.id)
                             .expect("変換器のバグ: neg の呼び出し先が無い");
@@ -1453,7 +1471,15 @@ impl<'a> Builder<'a> {
                 };
                 Lowered {
                     pre,
-                    val: Val::Expr(CExpr::call(f, vs)),
+                    val: Val::Expr(CExpr::Call {
+                        f: f.into(),
+                        targs: vec![],
+                        args: vs,
+                        pos: self
+                            .strict_ranges
+                            .contains(&e.id)
+                            .then(|| self.pos(self.span(e.id))),
+                    }),
                 }
             }
             HirExprKind::Call { callee, args } => self.call(cx, e, callee, args),
@@ -1599,7 +1625,9 @@ impl<'a> Builder<'a> {
             HirExprKind::MethodCall { recv, args, .. } => self.method_call(cx, e, recv, args),
             HirExprKind::Collection { elems, .. } => self.coll_lit(cx, ty, elems),
             HirExprKind::MapLit { entries, .. } => self.map_lit(cx, ty, entries),
-            HirExprKind::StructLit { struct_id, fields } => self.struct_lit(cx, *struct_id, fields),
+            HirExprKind::StructLit { struct_id, fields } => {
+                self.struct_lit(cx, e, *struct_id, fields)
+            }
             HirExprKind::Field { base, name, .. } => self.field(cx, base, *name),
             HirExprKind::Variant { enum_id, index } => Self::val(self.variant(*enum_id, *index)),
             HirExprKind::Match { scrut, arms } => self.match_expr(cx, e, scrut, arms),
@@ -1756,7 +1784,7 @@ impl<'a> Builder<'a> {
         let b = vs.pop().unwrap();
         let a = vs.pop().unwrap();
         let lt0 = self.ty(cx, lhs.id);
-        if matches!(lt0, Ty::Struct(_))
+        if matches!(lt0, Ty::Struct(..))
             && !matches!(
                 op,
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
@@ -2135,7 +2163,7 @@ impl<'a> Builder<'a> {
                 };
                 self.user_call(cx, e, target, None, args)
             }
-            Callee::Struct(sid) => self.struct_new(cx, *sid, args),
+            Callee::Struct(_) => self.struct_new(cx, e, args),
             Callee::SetMod(_) => {
                 let k = match self.typed.callees.get(&(cx.inst, e.id)) {
                     Some(CallTarget::SetMod(k)) => *k,

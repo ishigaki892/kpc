@@ -569,3 +569,14 @@ fn s0020_format_spec() {
     err("print(f\"{\"a\":03}\")", &["S0020@1:10"]);
     ok("x: i128 = 1\ny: f80 = 1\nprint(f\"{1:02}{x:03}{1.5:.0}{y:.3}\")");
 }
+
+/// `option<T>` は条件にも `print` にも使えない。型引数を通した値の循環も見つける。
+#[test]
+fn options_and_generics() {
+    err("o = some(1)\nif o { print(1) }", &["S0001@2:4"]);
+    err("o = some(1)\nprint(o)", &["S0003@2:7"]);
+    err("struct P<T> { x: T }\nstruct Q { p: P<Q> }", &["S0015@2:8"]);
+    err("struct Q { p: option<Q> }", &["S0015@1:8"]);
+    ok("struct P<T> { x: [T] }\nstruct Q { p: P<Q> }");
+    ok("struct P<T> { x: T }\ns = set[P(1)]\nh = hashset[some(P((1, 2)))]\no: option<int> = none");
+}

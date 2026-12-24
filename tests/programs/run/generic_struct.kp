@@ -1,0 +1,58 @@
+struct Node<T> {
+    v: T,
+    kids: [Node<T>],
+}
+struct Pair<A, B> { a: A, b: B }
+impl Pair {
+    fn swap(self) { return Pair(self.b, self.a) }
+}
+impl Node<T> {
+    fn add(ref self, x: T) { self.kids.push(Node(x, [])) }
+    fn total(self) -> int {
+        return self.kids.len() + 1
+    }
+    fn top(self) -> option<T> {
+        if self.kids.len() == 0 { return none }
+        return some(self.kids[0].v)
+    }
+}
+struct Item<T> { w: T, id: int }
+impl Item<T> {
+    fn <(self, o) { return self.w > o.w }
+}
+n = Node(1, [])
+n.add(5)
+n.add(7)
+print(n.total(), n.kids[1].v)
+m: Node<str> = Node("a", [])
+print(m.top().is_none(), n.top().get(), m.top().get("zz"))
+p = Pair(1, "x")
+q = p.swap()
+print(q.a, q.b, p.a)
+a = [Item(3, 0), Item(9, 1), Item(5, 2)]
+a.sort()
+print([x.id for x in a])
+h = [Item("b", 0), Item("c", 1)]
+h.sort()
+print(h[0].w)
+o = none
+for x in [3, 1, 2] {
+    if o.is_none() || o.get() < x { o = some(x) }
+}
+print(o.get())
+s: set<option<int>> = set[]
+s.insert(none)
+s.insert(some(4))
+s.insert(some(4))
+print(s.len(), some(4) in s, some(4) == some(4), some(1) < some(2), o != none)
+mm: hashmap<Pair<int, int>, int> = hashmap[]
+mm[Pair(1, 2)] = 3
+print(mm[Pair(1, 2)], Pair(1, 2) == Pair(1, 2), Pair(1, 5) < Pair(2, 0))
+f: Pair<float, i128> = Pair(1, 2)
+print(f.a / 2)
+b = [none; 3]
+b[1] = some(2.5)
+print([x.get(0) for x in b])
+c = [n, Node(0, [])]
+c.sort()
+print(c[0].v)

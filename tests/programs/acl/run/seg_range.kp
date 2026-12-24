@@ -1,6 +1,7 @@
 a = [5, 3, 8, 1, 4]
 seg = segtree(a, op = |x, y| x + y, e = 0)
-print(seg.prod(1..3), seg.prod(1..=3), seg.prod(1, 3), seg.prod(0..len(a)), seg.prod(2..2), seg.prod(3..1))
+e = 3..1 // 範囲の値にすると空の範囲
+print(seg.prod(1..3), seg.prod(1..=3), seg.prod(1, 3), seg.prod(0..len(a)), seg.prod(2..2), seg.prod(e))
 r = 2..5
 print(seg.prod(r))
 fn f(x: int) -> int { print("f", x); return x }

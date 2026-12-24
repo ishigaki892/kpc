@@ -63,8 +63,15 @@ pub fn walk_item_kind<V: Visitor>(v: &mut V, kind: &ItemKind) {
         ItemKind::Setting(Setting::Mod(e)) => v.visit_expr(e),
         ItemKind::Setting(Setting::Attr { name, .. }) => v.visit_ident(name),
         ItemKind::Fn(f) => v.visit_fn(f),
-        ItemKind::Struct { name, fields } => {
+        ItemKind::Struct {
+            name,
+            params,
+            fields,
+        } => {
             v.visit_ident(name);
+            for p in params {
+                v.visit_ident(p);
+            }
             for f in fields {
                 v.visit_id(f.id);
                 v.visit_ident(&f.name);
@@ -77,8 +84,15 @@ pub fn walk_item_kind<V: Visitor>(v: &mut V, kind: &ItemKind) {
                 v.visit_ident(x);
             }
         }
-        ItemKind::Impl { target, methods } => {
+        ItemKind::Impl {
+            target,
+            params,
+            methods,
+        } => {
             v.visit_ident(target);
+            for p in params {
+                v.visit_ident(p);
+            }
             for m in methods {
                 v.visit_fn(m);
             }
@@ -452,6 +466,12 @@ pub fn walk_type<V: Visitor>(v: &mut V, t: &TypeExpr) {
             }
         }
         TypeExprKind::Named(n) => v.visit_ident(n),
+        TypeExprKind::App { name, args } => {
+            v.visit_ident(name);
+            for t in args {
+                v.visit_type(t);
+            }
+        }
     }
 }
 

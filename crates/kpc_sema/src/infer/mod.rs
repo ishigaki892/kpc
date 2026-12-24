@@ -18,7 +18,7 @@ use crate::ty::NumTy;
 use crate::typed::*;
 use kpc_base::{Code, DiagnosticSink, Interner, Span};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use store::{Flow, Lookup, Shape, TyVar, VarData};
+use store::{Flow, Lookup, Shape, State, TyVar, VarData};
 
 /// 型推論のエラーと警告（型推論 8.3）。
 pub mod codes {
@@ -78,6 +78,8 @@ pub fn infer(hir: &Hir, interner: &Interner, sink: &mut DiagnosticSink) -> Typed
         closure_map: HashMap::new(),
         acl: Vec::new(),
         struct_fields: Vec::new(),
+        ty_args: None,
+        generic_ops: HashSet::new(),
         defaults: BTreeMap::new(),
         extra_spans: Vec::new(),
         next_node: hir.spans.len() as u32,
@@ -355,6 +357,8 @@ struct Inst {
     params: Vec<TyVar>,
     ret: TyVar,
     body_owner: Owner,
+    /// メソッドの `self` の型（型引数の名前を引く）。
+    self_ty: Option<TyVar>,
 }
 
 /// 利用者の関数の呼び出し（6 章）。
@@ -416,6 +420,10 @@ struct Infer<'a> {
     acl: Vec<AclData>,
     /// 構造体のフィールドの型（StructId ごと、宣言順）。
     struct_fields: Vec<Vec<TyVar>>,
+    /// 型引数のある構造体のフィールドの型を作っている間の、型引数の指す型。
+    ty_args: Option<Vec<TyVar>>,
+    /// `fn ==` / `fn <` の版を作り終えた、型引数のある構造体の型（型変数の番号）。
+    generic_ops: HashSet<TyVar>,
     defaults: BTreeMap<(InstanceId, NodeId, u32), HirExpr>,
     extra_spans: Vec<Span>,
     next_node: u32,
@@ -495,13 +503,14 @@ impl<'a> Infer<'a> {
             if f.parent.is_none()
                 && let Some((MethodOf::Struct(sid), Some(OverloadOp::Eq | OverloadOp::Lt))) =
                     f.method
+                && hir.structs[sid.index()].params.is_empty()
                 && self.has_key_params(f)
             {
                 self.cur = top;
                 let key: Vec<KeyTy> = self
                     .key_params(FnId(i as u32))
                     .into_iter()
-                    .map(|_| KeyTy::Known(Shape::Struct(sid), Vec::new()))
+                    .map(|_| KeyTy::Known(Shape::Struct(sid, Vec::new()), Vec::new()))
                     .collect();
                 self.instance_for(FnId(i as u32), None, key, None, false, None);
             }
@@ -523,6 +532,9 @@ impl<'a> Infer<'a> {
             if self.default_stuck() {
                 continue;
             }
+            if self.generic_struct_ops() {
+                continue;
+            }
             break;
         }
     }
@@ -532,14 +544,86 @@ impl<'a> Infer<'a> {
         if matches!(f.memo, Some(HirMemo::Array(_))) {
             return false;
         }
-        f.params.iter().any(|p| p.ty.is_none() && !p.is_self)
+        f.params.iter().any(|p| self.is_key_param(f, p))
+    }
+
+    /// キーに入る仮引数か。
+    fn is_key_param(&self, f: &HirFn, p: &HirParam) -> bool {
+        self.hir.is_key_param(f, p)
+    }
+
+    /// 型引数の名前の指す型。フィールドなら作っている構造体の、本体なら囲むメソッドの `self` の
+    /// 型引数。
+    fn type_param(&mut self, i: u32) -> TyVar {
+        if let Some(a) = &self.ty_args {
+            return a[i as usize];
+        }
+        let mut at = Some(self.cur);
+        while let Some(id) = at {
+            let inst = &self.insts[id.index()];
+            if let InstanceKind::Fn(f) = inst.kind
+                && self.hir.func(f).method.is_some()
+            {
+                let v = inst.self_ty;
+                if let Some(v) = v
+                    && let Some(Shape::Struct(_, args)) = self.shape(v)
+                {
+                    return args[i as usize];
+                }
+                break;
+            }
+            at = inst.parent;
+        }
+        self.err_var()
+    }
+
+    /// 型引数のある構造体の `fn ==` / `fn <` / `fn hash`：使われた型引数の組ごとに 版を作る
+    /// （生成する比較とハッシュの関数オブジェクトから呼ぶため。型引数の無い構造体は最初に作る）。
+    /// 新しく作ったら true。
+    fn generic_struct_ops(&mut self) -> bool {
+        let hir = self.hir;
+        let top = InstanceId(0);
+        for i in 0..self.vars.len() {
+            if self.vars[i].parent != i as u32 {
+                continue;
+            }
+            let State::Known(Shape::Struct(sid, args)) = self.vars[i].state.clone() else {
+                continue;
+            };
+            let v = TyVar(i as u32);
+            if args.is_empty() || !self.generic_ops.insert(v) {
+                continue;
+            }
+            let mut made = false;
+            for &f in &hir.structs[sid.index()].methods {
+                let m = hir.func(f);
+                let hash =
+                    m.params.len() == 1 && self.interner.resolve(hir.sym(m.sym).name) == "hash";
+                let cmp = matches!(m.method, Some((_, Some(OverloadOp::Eq | OverloadOp::Lt))));
+                if !cmp && !hash {
+                    continue;
+                }
+                let span = hir.func(f).name_span;
+                self.cur = top;
+                made |= self.op_instance(f, v, span);
+            }
+            if made {
+                return true;
+            }
+        }
+        false
     }
 
     fn init_structs(&mut self) {
         let hir = self.hir;
         self.global_ctx = true;
         for st in &hir.structs {
-            let fs: Vec<TyVar> = st.fields.iter().map(|f| self.ty_var(&f.ty)).collect();
+            // 型引数のある構造体は、使う所ごとに作る（`field_vars`）。
+            let fs: Vec<TyVar> = if st.params.is_empty() {
+                st.fields.iter().map(|f| self.ty_var(&f.ty)).collect()
+            } else {
+                Vec::new()
+            };
             self.struct_fields.push(fs);
         }
         self.global_ctx = false;
@@ -562,6 +646,7 @@ impl<'a> Infer<'a> {
             params: Vec::new(),
             ret: TyVar(0),
             body_owner: owner,
+            self_ty: None,
         });
         let ret = self.known(Shape::Unit);
         self.insts[id.index()].ret = ret;
@@ -672,7 +757,10 @@ impl<'a> Infer<'a> {
                 }
                 Shape::Coll(k, args.iter().map(|t| self.ty_var(t)).collect())
             }
-            HirTypeKind::Struct(s) => Shape::Struct(*s),
+            HirTypeKind::Struct(s, args) => {
+                Shape::Struct(*s, args.iter().map(|t| self.ty_var(t)).collect())
+            }
+            HirTypeKind::Param(i, _) => return self.type_param(*i),
             HirTypeKind::Enum(e) => Shape::Enum(*e),
         };
         let v = self.known(s);

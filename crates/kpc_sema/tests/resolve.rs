@@ -277,3 +277,22 @@ fn spec_samples_resolve() {
         }
     }
 }
+
+/// 型引数の数（R0023）と、際限なく大きくなる型引数（R0024）。
+#[test]
+fn generic_structs() {
+    err("struct A<T, T> { x: T }", &["R0006@1:13"]);
+    err("struct B<T> { x: T }\nb: B = B(1)", &["R0023@2:4"]);
+    err(
+        "struct B<T> { x: T }\nb: B<int, int> = B(1)",
+        &["R0023@2:4"],
+    );
+    err("struct B<T> { x: T }\nimpl B<T, U> {}", &["R0023@2:6"]);
+    err("o: option = none", &["R0023@1:4"]);
+    err("struct B<T> { x: T }\na: T = 1", &["R0001@2:4"]);
+    err("struct P<T> { x: [P<[T]>] }", &["R0024@1:19"]);
+    ok("struct P<T, U> { x: [P<U, T>], y: [P<int, [int]>] }");
+    // `option`・`some`・`none` は予約語でない
+    ok("option = 1\nsome = 2\nnone = 3\nprint(option + some + none)");
+    ok("struct option { x: int }\no: option = option(1)");
+}

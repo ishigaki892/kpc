@@ -497,7 +497,7 @@ type         = scalar_type
              | '[' type ']'
              | '(' type ',' type { ',' type } [ ',' ] ')'
              | coll_name '<' type [ ',' type ] '>'
-             | IDENT ;                              (* 構造体と列挙型 *)
+             | IDENT [ '<' type { ',' type } [ ',' ] '>' ] ;   (* 構造体・列挙型・型引数の名前・option<T> *)
 const_arg    = INT | IDENT ;
 ```
 
@@ -618,7 +618,7 @@ read_type    = 'int' | 'int1' | 'i128' | 'float' | 'f80' | 'str' | 'char' | 'lin
 | `for x in a` の `in` と演算子 `in` | `for` の後はパターンを読み、パターンは `in` を取らないので、次の `in` が `for` の区切り。回す値の中の `in` は演算子 |
 | `not` | 直後が `in` のときだけ `not in`。それ以外は P0011「否定は `!`」 |
 | 名前付き引数と代入 | 呼び出しの引数の先頭が `IDENT =`（`==` ではない）なら名前付き引数。代入は式でないのでぶつからない |
-| 型名の後の `<` | 型名は予約語なので、型名の直後の `<` は常に型引数（全体設計書 未決 6）。利用者の型に型引数は無いので、名前の後の `<` は常に比較 |
+| 型名の後の `<` | 型名は予約語なので、型名の直後の `<` は常に型引数（全体設計書 未決 6）。利用者の型（`Node<T>`）と `option<T>` の型引数は型の位置と `struct`・`impl` の名前の直後にだけ書けるので、式の中の名前の後の `<` は常に比較 |
 | `'` | 字句解析で文字かラベルかを決める（3.1） |
 | `.` と数字 | 字句解析で小数点かメンバーか範囲かを決める（3.4） |
 | `*` の `[T; *]` | `read` の型の中で `;` の直後に `*` `]` と並んだときだけ（6.10） |
@@ -649,9 +649,9 @@ type P<T> = Box<T>;
 enum ItemKind {
     Setting(Setting),                  // mod expr / @name value
     Fn(FnDecl),
-    Struct { name: Ident, fields: Vec<Field> },
+    Struct { name: Ident, params: Vec<Ident>, fields: Vec<Field> },   // params は型引数の名前
     Enum { name: Ident, variants: Vec<Ident> },
-    Impl { target: Ident, methods: Vec<FnDecl> },   // 各 FnDecl が自分の NodeId を持つ
+    Impl { target: Ident, params: Vec<Ident>, methods: Vec<FnDecl> },   // 各 FnDecl が自分の NodeId を持つ
     Const { name: Ident, ty: Option<TypeExpr>, value: Expr },
     Testcases { count: Option<Expr>, body: Block },
     Sample { input: StrId, output: StrId },
@@ -795,7 +795,8 @@ enum TypeExprKind {
     Mint(Option<ConstArg>), Dmint(Option<ConstArg>),
     Vec(P<TypeExpr>), Tuple(Vec<TypeExpr>),
     Coll { kind: CollKw, args: Vec<TypeExpr> },    // deque<T>、map<K, V> など
-    Named(Ident),                                  // 構造体・列挙型
+    Named(Ident),                                  // 構造体・列挙型・型引数の名前
+    App { name: Ident, args: Vec<TypeExpr> },      // Node<int>、option<int>（数は名前解決が見る。R0023）
     Error,
 }
 enum ConstArg { Int(u128), Name(Ident) }

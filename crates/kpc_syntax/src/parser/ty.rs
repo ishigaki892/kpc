@@ -145,7 +145,13 @@ impl<'a> Parser<'a> {
                     self.error(d);
                     TypeExprKind::Error
                 } else {
-                    TypeExprKind::Named(self.ident_from(s, t.span))
+                    let name = self.ident_from(s, t.span);
+                    if self.is(Punct::Lt) {
+                        let args = self.type_args();
+                        TypeExprKind::App { name, args }
+                    } else {
+                        TypeExprKind::Named(name)
+                    }
                 }
             }
             TokenKind::Error => {
@@ -184,6 +190,26 @@ impl<'a> Parser<'a> {
         self.expect_gt();
         self.pop_frame();
         args
+    }
+
+    /// 定義の型引数の名前 `< IDENT { , IDENT } >`。無ければ空（6.3）。
+    pub(super) fn type_params(&mut self) -> Vec<Ident> {
+        if !self.is(Punct::Lt) {
+            return Vec::new();
+        }
+        self.bump(); // <
+        self.push_frame(FrameKind::Angle);
+        let mut ps = vec![self.expect_ident("型引数の名前")];
+        while self.is(Punct::Comma) {
+            self.bump_op();
+            if self.at_gt() {
+                break;
+            }
+            ps.push(self.expect_ident("型引数の名前"));
+        }
+        self.expect_gt();
+        self.pop_frame();
+        ps
     }
 
     fn at_gt(&self) -> bool {

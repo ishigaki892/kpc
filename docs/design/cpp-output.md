@@ -116,7 +116,7 @@ enum CType { I64, I128, F64, F80, Bool, Char, Str, Mint(u32), Dmint(i32), Range,
              Map { key: Box<CType>, val: Box<CType>, cmp: Cmp },
              HashSet { elem: Box<CType>, hash: HashRef, eq: Option<GenHelperId> }, HashMap { key: Box<CType>, val: Box<CType>, hash: HashRef, eq: Option<GenHelperId> },
              Heap { elem: Box<CType>, min: bool, cmp: Cmp },
-             Struct(StructId), Enum(EnumId), Closure(ClosureId), Acl(AclSiteId),
+             Struct(StructId, Vec<Ty>), Enum(EnumId), Closure(ClosureId), Acl(AclSiteId),
              Dsu, Fenwick, SccGraph, MfGraph, McfGraph, TwoSat,
              Optional(Box<CType>),
              MemoHash { key: Box<CType>, val: Box<CType>, hash: HashRef, eq: Option<GenHelperId> },   // 仮引数が 0 個の memo は Optional(val)
@@ -227,6 +227,8 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | 構造体 `P` | `struct u_P` | 全フィールドに `{}` | フィールドだけを持つ（3.1 の A.2） |
 | 列挙型 `Dir` | `enum class u_Dir : int` | 最初の列挙子 | 列挙子も `u_` を付ける（5.1） |
 | クロージャ | `struct kp_clos_<番号>` | ポインタが空 | 7.1 |
+| 型引数のある構造体 `P<T>` | 使われた組ごとに 1 つの構造体 `u_P_<型引数の名前>`（`Node<int>` は `u_Node_int`。C++ のテンプレートにはしない） | `{}` | 型引数の名前は 5.3 |
+| `option<T>` | `std::optional<T>`。`none` は `std::optional<T>{}`、`some(x)` は `std::optional<T>{x}` | 値なし | `get()` は `kp_some_get<T>(o)`（デバッグ用は `_c` で X0009）、`get(d)` は `kp_some_get_or<T>(o, d)`。比較とハッシュは型ごとの関数オブジェクト |
 | `segtree` / `lazy_segtree` | 型の別名 `kp_seg_<番号>`（`atcoder::segtree<S, kp_op_<番号>, kp_e_<番号>>` など） | 3.1 の A.4 で決めた変数は `std::optional<…>` で空 | 8.4 |
 | `dsu`・`fenwick`・`scc_graph`・`max_flow`・`mcf_graph`・`two_sat` | `atcoder::dsu`・`atcoder::fenwick_tree<i64>`・`atcoder::scc_graph`・`atcoder::mf_graph<i64>`・`atcoder::mcf_graph<i64, i64>`・`atcoder::two_sat` | 大きさ 0 | 既定の構築は利用者のコードを呼ばない |
 | `interval_set`・`rolling_hash` | `kp_interval_set`・`kp_rolling_hash`（断片 `interval`・`rhash`。ACL は使わない） | 空 |  |

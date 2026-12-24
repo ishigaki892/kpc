@@ -60,6 +60,7 @@ pub fn lower(
         helper_names: BTreeSet::new(),
         pbds: false,
         prepared: Vec::new(),
+        strict_ranges: Default::default(),
         consts: Vec::new(),
         const_done: Default::default(),
         const_init: Default::default(),
@@ -95,12 +96,12 @@ pub fn lower(
                 .collect(),
         })
         .collect();
-    let structs = struct_order(hir)
+    let structs = struct_order(hir, &plan)
         .into_iter()
-        .map(|sid| CStruct {
-            name: plan.struct_names[sid.index()].clone(),
+        .map(|(t, sid, args)| CStruct {
+            name: plan.struct_names[&t].clone(),
             fields: b
-                .field_tys(sid)
+                .field_tys(sid, &args)
                 .iter()
                 .zip(b.field_names(sid))
                 .map(|(t, n)| (b.cty(t), n))
@@ -194,37 +195,48 @@ pub fn lower(
 /// 構造体のトポロジカル順（9.1 の 6 段目）。フィールドの型に値として含む構造体を先に置く。
 /// `[T]`（`std::vector`）の中は未完成の型でよいので数えない（意味検査が循環を `[T]` 経由だけに
 /// 限っている）。同じ順位なら定義順。
-fn struct_order(hir: &Hir) -> Vec<kpc_sema::hir::StructId> {
-    use kpc_sema::hir::StructId;
+fn struct_order(
+    hir: &Hir,
+    plan: &build::Plan,
+) -> Vec<(
+    kpc_sema::ty::Ty,
+    kpc_sema::hir::StructId,
+    Vec<kpc_sema::ty::Ty>,
+)> {
     use kpc_sema::ty::Ty;
-    fn deps(t: &Ty, out: &mut Vec<StructId>) {
+    use std::collections::BTreeSet;
+    fn deps(t: &Ty, out: &mut Vec<Ty>) {
         match t {
-            Ty::Struct(s) => out.push(*s),
+            Ty::Struct(..) => out.push(t.clone()),
             Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().for_each(|x| deps(x, out)),
             _ => {}
         }
     }
-    fn visit(hir: &Hir, s: StructId, state: &mut [u8], out: &mut Vec<StructId>) {
-        if state[s.index()] != 0 {
+    fn visit(hir: &Hir, t: &Ty, seen: &mut BTreeSet<Ty>, out: &mut Vec<Ty>) {
+        let Ty::Struct(s, args) = t else { return };
+        if !seen.insert(t.clone()) {
             return;
         }
-        state[s.index()] = 1;
         let mut ds = Vec::new();
-        for f in &hir.structs[s.index()].fields {
-            deps(&Ty::from_hir(hir, &f.ty), &mut ds);
+        for f in Ty::fields(hir, *s, args) {
+            deps(&f, &mut ds);
         }
         for d in ds {
-            visit(hir, d, state, out);
+            visit(hir, &d, seen, out);
         }
-        state[s.index()] = 2;
-        out.push(s);
+        out.push(t.clone());
     }
-    let mut state = vec![0u8; hir.structs.len()];
     let mut out = Vec::new();
-    for i in 0..hir.structs.len() {
-        visit(hir, StructId(i as u32), &mut state, &mut out);
+    let mut seen = BTreeSet::new();
+    for t in plan.struct_names.keys() {
+        visit(hir, t, &mut seen, &mut out);
     }
-    out
+    out.into_iter()
+        .map(|t| match &t {
+            Ty::Struct(s, args) => (t.clone(), *s, args.clone()),
+            _ => unreachable!(),
+        })
+        .collect()
 }
 
 fn close_runtime(used: &BTreeSet<RuntimeId>, mode: Mode, prog: &CppProgram) -> Vec<RuntimeId> {

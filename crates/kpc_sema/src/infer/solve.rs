@@ -214,7 +214,7 @@ impl Infer<'_> {
             self.flow(l, out, None, span);
             return true;
         }
-        if let Some(Shape::Struct(sid)) = ls {
+        if let Some(Shape::Struct(sid, _)) = ls {
             let oop = match op {
                 BinOp::Add => Some(OverloadOp::Add),
                 BinOp::Sub => Some(OverloadOp::Sub),
@@ -252,7 +252,7 @@ impl Infer<'_> {
             self.set_error(out);
             return true;
         }
-        if let Some(Shape::Struct(_)) = rs {
+        if let Some(Shape::Struct(..)) = rs {
             self.bad_operator(op.as_str(), r, span);
             self.set_error(out);
             return true;
@@ -303,7 +303,7 @@ impl Infer<'_> {
                 return false;
             }
             match self.operand(l, l_node) {
-                Some(lo) if !matches!(self.state(l), State::Known(Shape::Struct(_))) => {
+                Some(lo) if !matches!(self.state(l), State::Known(Shape::Struct(..))) => {
                     let ls = self.span(l_node);
                     let lnode = (lo == l).then(|| self.here(l_node));
                     self.flow(lo, out, lnode, ls);
@@ -356,7 +356,7 @@ impl Infer<'_> {
             return false;
         }
         let sid = match (&ls, &rs) {
-            (Some(Shape::Struct(s)), _) | (_, Some(Shape::Struct(s))) => Some(*s),
+            (Some(Shape::Struct(s, _)), _) | (_, Some(Shape::Struct(s, _))) => Some(*s),
             _ => None,
         };
         if let Some(sid) = sid {
@@ -429,7 +429,7 @@ impl Infer<'_> {
                 let int = self.int();
                 self.lookup(l, int, node, span, false);
             }
-            Shape::Coll(CollTy::MinHeap | CollTy::MaxHeap, _) => {
+            Shape::Coll(CollTy::MinHeap | CollTy::MaxHeap | CollTy::Option, _) => {
                 self.bad_operator("in", r, span);
             }
             Shape::Coll(_, ts) => {
@@ -460,7 +460,7 @@ impl Infer<'_> {
             return false;
         }
         let sym = if op == UnOp::Neg { "-" } else { "~" };
-        if let Some(Shape::Struct(sid)) = self.shape(e) {
+        if let Some(Shape::Struct(sid, _)) = self.shape(e) {
             let recv = ArgV {
                 var: e,
                 node: e_node,
@@ -722,10 +722,10 @@ impl Infer<'_> {
             return false;
         }
         let n = self.interner.resolve(name).to_string();
-        if let Some(Shape::Struct(sid)) = self.shape(e) {
+        if let Some(Shape::Struct(sid, targs)) = self.shape(e) {
             let st = &self.hir.structs[sid.index()];
             if let Some(i) = st.fields.iter().position(|f| f.name == name) {
-                let fv = self.struct_fields[sid.index()][i];
+                let fv = self.field_vars(sid, &targs)[i];
                 self.unify(out, fv, span);
                 return true;
             }
@@ -1028,7 +1028,7 @@ impl Infer<'_> {
                 self.flow(rhs, place, Some(self.here(rhs_node)), rs);
                 self.record(node, place);
             }
-            Some(Shape::Struct(sid)) => {
+            Some(Shape::Struct(sid, _)) => {
                 let oop = match op {
                     BinOp::Add => Some(OverloadOp::Add),
                     BinOp::Sub => Some(OverloadOp::Sub),

@@ -33,6 +33,7 @@ impl Builder<'_> {
                         self.cty(&ts[1]).cpp(),
                         self.less_name(&ts[0])
                     ),
+                    CollTy::Option => format!("std::optional<{e}>"),
                     CollTy::HashSet if Self::has_struct(&ts[0]) => format!(
                         "std::unordered_set<{e}, {}, {}>",
                         self.hash_name(&ts[0]),
@@ -62,7 +63,13 @@ impl Builder<'_> {
                     ),
                 })
             }
-            Ty::Struct(sid) => CType::Named(self.plan.struct_names[sid.index()].clone()),
+            Ty::Struct(..) => CType::Named(
+                self.plan
+                    .struct_names
+                    .get(t)
+                    .unwrap_or_else(|| panic!("変換器のバグ: 名前の無い構造体 {t}"))
+                    .clone(),
+            ),
             Ty::Enum(eid) => CType::Named(self.plan.enum_names[eid.index()].clone()),
             Ty::Closure(c) => CType::Named(self.plan.closure_names[*c as usize].clone()),
             Ty::Acl(i) => self.acl_alias(*i),
@@ -76,18 +83,14 @@ impl Builder<'_> {
     }
 
     /// 構造体のフィールドの型（定義順）。
-    pub(crate) fn field_tys(&self, sid: kpc_sema::hir::StructId) -> Vec<Ty> {
-        self.hir.structs[sid.index()]
-            .fields
-            .iter()
-            .map(|f| Ty::from_hir(self.hir, &f.ty))
-            .collect()
+    pub(crate) fn field_tys(&self, sid: kpc_sema::hir::StructId, args: &[Ty]) -> Vec<Ty> {
+        Ty::fields(self.hir, sid, args)
     }
 
     /// 構造体を含む型か（等しさにも生成した関数オブジェクトを使う。4.3）。
     pub(crate) fn has_struct(t: &Ty) -> bool {
         match t {
-            Ty::Struct(_) => true,
+            Ty::Struct(..) => true,
             Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(Self::has_struct),
             Ty::Vec(e) => Self::has_struct(e),
             _ => false,
@@ -118,7 +121,7 @@ impl Builder<'_> {
     /// 生成した比較が要る型か（`char` か構造体を含む）。
     pub(crate) fn needs_gen_cmp(t: &Ty) -> bool {
         match t {
-            Ty::Char | Ty::Struct(_) => true,
+            Ty::Char | Ty::Struct(..) => true,
             Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(Self::needs_gen_cmp),
             Ty::Vec(e) => Self::needs_gen_cmp(e),
             _ => false,
@@ -183,9 +186,8 @@ impl Builder<'_> {
             }
             add(&i.ret, &mut all);
         }
-        for sid in 0..self.hir.structs.len() {
-            let t = Ty::Struct(kpc_sema::hir::StructId(sid as u32));
-            all.entry(format!("{t:?}")).or_insert(t);
+        for t in self.plan.struct_names.keys() {
+            all.entry(format!("{t:?}")).or_insert_with(|| t.clone());
         }
         for t in all.into_values() {
             self.prepare_ty(&t);
@@ -200,12 +202,11 @@ impl Builder<'_> {
                 }
             }
             Ty::Vec(e) => self.prepare_ty(e),
-            Ty::Struct(sid) => {
+            Ty::Struct(sid, args) => {
                 // 構造体のフィールドの型（使われていなくても定義に出る）。
-                let key = Ty::Struct(*sid);
-                if !self.prepared.contains(&key) {
-                    self.prepared.push(key);
-                    for f in self.field_tys(*sid) {
+                if !self.prepared.contains(t) {
+                    self.prepared.push(t.clone());
+                    for f in self.field_tys(*sid, args) {
                         self.prepare_ty(&f);
                     }
                 }
@@ -250,12 +251,69 @@ impl Builder<'_> {
                             self.eq_ty(key);
                         }
                     }
-                    CollTy::Deque | CollTy::Vec => {}
+                    CollTy::Deque | CollTy::Vec | CollTy::Option => {}
                 }
             }
             _ => {}
         }
     }
+}
+
+/// 使われる構造体の型（型引数の組ごと）。型引数の無い構造体は、使われていなくても入れる。
+pub(crate) fn struct_types(
+    hir: &kpc_sema::hir::Hir,
+    typed: &kpc_sema::typed::TypedHir,
+) -> std::collections::BTreeSet<Ty> {
+    fn go(hir: &kpc_sema::hir::Hir, t: &Ty, out: &mut std::collections::BTreeSet<Ty>) {
+        match t {
+            Ty::Vec(e) => go(hir, e, out),
+            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().for_each(|x| go(hir, x, out)),
+            Ty::Struct(s, args) => {
+                if !t.is_error() && out.insert(t.clone()) {
+                    args.iter().for_each(|x| go(hir, x, out));
+                    for f in Ty::fields(hir, *s, args) {
+                        go(hir, &f, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for (i, s) in hir.structs.iter().enumerate() {
+        if s.params.is_empty() {
+            let t = Ty::Struct(kpc_sema::hir::StructId(i as u32), Vec::new());
+            go(hir, &t, &mut out);
+        }
+    }
+    let tys = typed
+        .expr_types
+        .values()
+        .chain(typed.sym_types.values())
+        .chain(typed.global_types.values())
+        .chain(typed.coercions.values().flat_map(|(a, b)| [a, b]))
+        .chain(
+            typed
+                .instances
+                .iter()
+                .flat_map(|i| i.params.iter().chain([&i.ret])),
+        )
+        .chain(
+            typed
+                .closures
+                .iter()
+                .flat_map(|c| c.params.iter().chain([&c.ret])),
+        )
+        .chain(
+            typed
+                .acl_sites
+                .iter()
+                .flat_map(|a| [&a.s].into_iter().chain(&a.f)),
+        );
+    for t in tys {
+        go(hir, t, &mut out);
+    }
+    out
 }
 
 /// 印の無い引数と `for` の変数を、参照でなく値で受ける型（小さく、写しても遅くならないもの）。

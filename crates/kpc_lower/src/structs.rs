@@ -226,13 +226,13 @@ impl Builder<'_> {
     // ================================================================
 
     /// `P(a, b)`：集成体の初期化 `u_P{a, b}`（要素は左から右に評価される）。
-    pub(crate) fn struct_new(&mut self, cx: &mut FnCx, sid: StructId, args: &[HirArg]) -> Lowered {
+    pub(crate) fn struct_new(&mut self, cx: &mut FnCx, e: &HirExpr, args: &[HirArg]) -> Lowered {
         let mut pre = Vec::new();
         let parts = args.iter().map(|a| self.part(cx, &a.value)).collect();
         let Some(vs) = self.sequence(cx, parts, &mut pre, true) else {
             return never(pre);
         };
-        let ty = self.cty(&Ty::Struct(sid));
+        let ty = self.cty(&self.ty(cx, e.id));
         value(pre, CExpr::Init { ty, elems: vs })
     }
 
@@ -240,6 +240,7 @@ impl Builder<'_> {
     pub(crate) fn struct_lit(
         &mut self,
         cx: &mut FnCx,
+        e: &HirExpr,
         sid: StructId,
         fields: &[(kpc_base::Sym, kpc_base::Span, HirExpr)],
     ) -> Lowered {
@@ -271,7 +272,7 @@ impl Builder<'_> {
                 .expect("変換器のバグ: フィールドが無い");
             slots[k] = vs.pop();
         }
-        let ty = self.cty(&Ty::Struct(sid));
+        let ty = self.cty(&self.ty(cx, e.id));
         value(
             pre,
             CExpr::Init {

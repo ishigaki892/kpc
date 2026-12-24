@@ -638,3 +638,18 @@ fn t0001_reassign() {
     has("z: int = \"a\"", "1:10", &["同じ型にできない"]);
     has("v = [0]\nv[0] = \"a\"", "2:8", &["同じ型にできない"]);
 }
+
+#[test]
+fn generic_struct_and_option_types() {
+    let d = ok(
+        "struct P<T> { x: T }\nimpl P<T> { fn get(self) -> T { self.x } }\na = P(1).get()\nb = P(\"s\").get()\nc: P<float> = P(1)\no = some(2)\no = none\n",
+    );
+    for want in ["a: int", "b: str", "c: P<float>", "o: option<int>"] {
+        assert!(d.contains(want), "{want}\n{d}");
+    }
+    // メソッドは型引数の組ごとに 1 つ
+    err("x = none", &["T0002@1:1"]);
+    err("o: option<int> = 5", &["T0001@1:18"]);
+    err("o = some(1)\nprint(len(o))", &["T0001@2:11"]);
+    err("o = some(1)\nfor x in o { print(x) }", &["T0014@2:10"]);
+}

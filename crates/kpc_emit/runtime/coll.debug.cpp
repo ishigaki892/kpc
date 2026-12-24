@@ -26,6 +26,13 @@ inline typename H::value_type kp_heap_pop_c(H& h, kp_span sp) {
     }
     return kp_heap_pop<H>(h);
 }
+template <class T>
+inline T kp_some_get_c(const std::optional<T>& o, kp_span sp) {
+    if (!o.has_value()) {
+        kp_fail(sp, "X0009", "値の無い option の get です");
+    }
+    return kp_some_get<T>(o);
+}
 template <class H>
 inline typename H::value_type kp_heap_top_c(const H& h, kp_span sp) {
     if (h.empty()) {

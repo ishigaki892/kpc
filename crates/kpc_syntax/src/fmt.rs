@@ -110,7 +110,7 @@ fn read(src: &[u8]) -> Result<Read, DiagnosticSink> {
             (k, None) => atoms.push(Atom::new(t.span.lo, t.span.hi, Kind::Tok(k))),
         }
     }
-    split_angles(&mut atoms);
+    split_angles(&mut atoms, &roles.angles);
     // f 文字列の中のコメントは、f 文字列と一緒に写す
     let free: Vec<Atom> = comments
         .iter()
@@ -173,14 +173,15 @@ impl Atom {
 }
 
 /// 型引数の `<`・`>` に印を付ける。型名は値にならないので、型名の直後の `<` は必ず型引数。
+/// 利用者の名前は `names`（型引数の続く名前の終わり）にあるものだけ。
 /// `>=`・`>>=` で閉じていたら `>` と `=` に分ける（構文解析と同じ）。
-fn split_angles(atoms: &mut Vec<Atom>) {
+fn split_angles(atoms: &mut Vec<Atom>, names: &BTreeSet<u32>) {
     let mut out: Vec<Atom> = Vec::with_capacity(atoms.len());
     let mut depth = 0u32;
     for a in atoms.iter() {
         let after_type = out
             .last()
-            .is_some_and(|p| p.kw().is_some_and(Keyword::is_type_name));
+            .is_some_and(|p| p.kw().is_some_and(Keyword::is_type_name) || names.contains(&p.hi));
         let close = match a.kind {
             Kind::Tok(TokenKind::Punct(Punct::Gt | Punct::Ge)) if depth > 0 => 1,
             Kind::Tok(TokenKind::Punct(Punct::Shr | Punct::ShrEq)) if depth > 0 => 2,
@@ -231,6 +232,8 @@ struct Roles {
     joins: BTreeSet<u32>,
     /// 関数の本体の `{`
     fns: BTreeSet<u32>,
+    /// 型引数の続く利用者の名前の終わり（`Node<T>`・`option<int>`）
+    angles: BTreeSet<u32>,
 }
 
 struct RoleVisitor<'a> {
@@ -272,6 +275,12 @@ impl Roles {
 }
 
 impl RoleVisitor<'_> {
+    fn angle(&mut self, name: &Ident, none: bool) {
+        if !none {
+            self.r.angles.insert(self.ast.span(name.id).hi);
+        }
+    }
+
     fn lo(&self, id: NodeId) -> u32 {
         self.ast.span(id).lo
     }
@@ -333,7 +342,12 @@ impl Visitor for RoleVisitor<'_> {
         self.item(it.id);
         let lo = self.lo(it.id);
         match &it.kind {
-            ItemKind::Struct { name, fields } => {
+            ItemKind::Struct {
+                name,
+                params,
+                fields,
+            } => {
+                self.angle(name, params.is_empty());
                 self.r.brace_after.push((self.ast.span(name.id).hi, lo));
                 for f in fields {
                     self.item(f.id);
@@ -345,7 +359,12 @@ impl Visitor for RoleVisitor<'_> {
                     self.item(x.id);
                 }
             }
-            ItemKind::Impl { target, methods } => {
+            ItemKind::Impl {
+                target,
+                params,
+                methods,
+            } => {
+                self.angle(target, params.is_empty());
                 self.r.brace_after.push((self.ast.span(target.id).hi, lo));
                 for m in methods {
                     self.item(m.id);
@@ -358,6 +377,13 @@ impl Visitor for RoleVisitor<'_> {
             _ => {}
         }
         visit::walk_item(self, it);
+    }
+
+    fn visit_type(&mut self, t: &TypeExpr) {
+        if let TypeExprKind::App { name, .. } = &t.kind {
+            self.angle(name, false);
+        }
+        visit::walk_type(self, t);
     }
 
     fn visit_fn(&mut self, f: &FnDecl) {
