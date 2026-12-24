@@ -300,6 +300,11 @@ struct Builder<'a> {
 
 impl<'a> Builder<'a> {
     fn push(&mut self, span: Span, t: Target, role: Role) {
+        if let Target::Sym(s) = &t
+            && self.hir.hidden.contains(s)
+        {
+            return;
+        }
         if span.hi > span.lo {
             self.occs.push(Occ {
                 span,
@@ -494,7 +499,11 @@ impl<'a> Builder<'a> {
                 }
             }
             HirExprKind::Call { callee, args } => {
-                let name = self.side.callee.get(&e.id).copied();
+                let mut name = self.side.callee.get(&e.id).copied();
+                if name.is_none() && matches!(callee, Callee::User(_)) {
+                    // `a.map(f)` の `f`：変換器が作った呼び出しで、式の位置が名前の位置
+                    name = Some(span);
+                }
                 let mut user: Option<FnId> = None;
                 let mut builtin: Option<Builtin> = None;
                 let target = match callee {

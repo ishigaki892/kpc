@@ -214,9 +214,11 @@ fn fstrings() {
         "f\"{ { x = 1; x } }\"",
         "FStrStart FStrExprOpen { Ident(x) = Int(1) ; Ident(x) } FStrExprClose FStrEnd",
     );
-    ok(
+    // 桁数の指定は `:0N` と `:.N` だけ
+    err(
         "f\"{p.x:3}\"",
-        "FStrStart FStrExprOpen Ident(p) . Ident(x) : Int(3) FStrExprClose FStrEnd",
+        "FStrStart FStrExprOpen Ident(p) . Ident(x) FStrExprClose FStrEnd",
+        &["L0014@1:7"],
     );
     ok(
         "print(f\"a{x}\")\ny",
@@ -451,4 +453,30 @@ fn comment_spans() {
     let mut s2 = kpc_base::StrTable::new();
     let mut k2 = kpc_base::DiagnosticSink::new();
     assert_eq!(toks, kpc_syntax::lex(src, &mut i2, &mut s2, &mut k2));
+}
+
+/// f 文字列の桁数の指定（3.5）。`:` の直後が数字か `.` のときだけ指定として読む。
+#[test]
+fn fstr_format_spec() {
+    let head = "FStrStart FStrExprOpen Ident(x) ";
+    err(
+        "f\"{x:02}\"",
+        &format!("{head}FStrSpec(:02) FStrExprClose FStrEnd"),
+        &[],
+    );
+    err(
+        "f\"{x:.3}\"",
+        &format!("{head}FStrSpec(:.3) FStrExprClose FStrEnd"),
+        &[],
+    );
+    err(
+        "f\"{x:2}\"",
+        &format!("{head}FStrExprClose FStrEnd"),
+        &["L0014@1:5"],
+    );
+    err(
+        "f\"{x:.101}\"",
+        &format!("{head}FStrExprClose FStrEnd"),
+        &["L0014@1:5"],
+    );
 }

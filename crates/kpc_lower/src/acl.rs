@@ -2,10 +2,12 @@
 //!
 //! - セグ木・遅延セグ木は作った場所（AclSiteId）ごとに `op` などを名前付きの関数に切り出し、
 //!   `using kp_seg_<n> = atcoder::segtree<…>;` の別名を作る
-//! - 位置の引数は `kp_to_int(p)`（デバッグ用は `int` に収まるかを検査）
+//! - 位置の引数は `(int)p`（デバッグ用は `kp_acl_int(p, 何番目, 個数, 位置)`。`int` に収まるかを調べ、
+//!   ACL の assert に落ちたときのために値と位置を覚える）
 //! - ACL が `int` / `std::vector<int>` を返すところは `i64` の表現へ直す
 //! - グローバルのセグ木は `std::optional` に入れ、使うときに `(*u_seg)`（デバッグ用は `kp_opt_get`）
 
+use crate::Mode;
 use crate::build::{Builder, FnCx, Lowered, Val};
 use crate::coll::{never, value};
 use crate::ir::*;
@@ -33,6 +35,8 @@ impl Builder<'_> {
         CType::Named(
             match o {
                 OpaqueTy::Dsu => "atcoder::dsu",
+                // デバッグ用は和のオーバーフローを見つけられるように i128 で持つ
+                OpaqueTy::Fenwick if self.mode == Mode::Debug => "atcoder::fenwick_tree<i128>",
                 OpaqueTy::Fenwick => "atcoder::fenwick_tree<i64>",
                 OpaqueTy::SccGraph => "atcoder::scc_graph",
                 OpaqueTy::MfGraph => "atcoder::mf_graph<i64>",
@@ -57,13 +61,15 @@ impl Builder<'_> {
             && matches!(self.typed.global_types.get(&s), Some(Ty::Acl(_)))
     }
 
-    /// `kp_to_int(x)`（`x` は純粋）。
-    pub(crate) fn to_int(&self, x: CExpr, pos: Pos) -> CExpr {
+    /// `int` への変換（`x` は純粋）。デバッグ用は `f(x, extra…, 位置)`。
+    fn to_int(&self, f: &str, x: CExpr, extra: &[i64], pos: Pos) -> CExpr {
         self.use_rt(RuntimeId::Conv);
+        let mut args = vec![x.clone()];
+        args.extend(extra.iter().map(|&k| CExpr::Lit(CLit::Int(k))));
         CExpr::Check {
-            f: "kp_to_int".into(),
-            inner: Box::new(CExpr::Cast(CType::Named("int".into()), Box::new(x.clone()))),
-            args: vec![x],
+            f: f.into(),
+            inner: Box::new(CExpr::Cast(CType::Named("int".into()), Box::new(x))),
+            args,
             pos,
         }
     }
@@ -237,9 +243,16 @@ impl Builder<'_> {
             let n = self.pure_or_temp(cx, n, &Ty::Int, pre);
             return CExpr::Init {
                 ty: self.opaque_ty(o),
-                elems: vec![self.to_int(n, pos)],
+                elems: vec![self.to_int("kp_acl_size", n, &[], pos)],
             };
         }
+        // 位置の引数が無い関数も、ACL の assert に落ちたら行が出るようにする
+        pre.push(CStmt::DebugOnly(vec![CStmt::Expr(CExpr::Call {
+            f: "kp_acl_at".into(),
+            targs: vec![],
+            args: vec![],
+            pos: Some(pos),
+        })]));
         let i64v = |x: CExpr| CExpr::call("kp_v_int_to_i64", vec![x]);
         match b {
             Builtin::Convolution => match &atys[0] {
@@ -287,7 +300,7 @@ impl Builder<'_> {
             Builtin::PowMod => {
                 let m = vs.pop().unwrap();
                 let m = self.pure_or_temp(cx, m, &Ty::Int, pre);
-                vs.push(self.to_int(m, pos));
+                vs.push(self.to_int("kp_acl_int", m, &[0, 1], pos));
                 CExpr::call("atcoder::pow_mod", vs)
             }
             Builtin::InvMod => CExpr::call("atcoder::inv_mod", vs),
@@ -477,7 +490,18 @@ impl Builder<'_> {
                             vs = self.range_ends(cx, vs.pop().unwrap(), &mut pre, pos);
                         }
                         let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
-                        value(pre, mcall(r, "sum", a))
+
+                        let mut args = vec![r.clone()];
+                        args.extend(a.iter().cloned());
+                        value(
+                            pre,
+                            CExpr::Check {
+                                f: "kp_fenwick_sum".into(),
+                                inner: Box::new(mcall(r, "sum", a)),
+                                args,
+                                pos,
+                            },
+                        )
                     }
                     (OpaqueTy::SccGraph, "add_edge") => {
                         let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
@@ -537,7 +561,7 @@ impl Builder<'_> {
             .to_vec()
     }
 
-    /// 位置の引数（`which` が真のもの）を `kp_to_int` に通す。
+    /// 位置の引数（`which` が真のもの）を `int` に変換する（デバッグ用は値と位置を覚える）。
     fn acl_ints(
         &mut self,
         cx: &mut FnCx,
@@ -546,12 +570,15 @@ impl Builder<'_> {
         pre: &mut Vec<CStmt>,
         pos: Pos,
     ) -> Vec<CExpr> {
+        let n = which.iter().take(xs.len()).filter(|&&w| w).count() as i64;
+        let mut k = -1;
         xs.into_iter()
             .zip(which.iter().chain(std::iter::repeat(&false)))
             .map(|(x, &w)| {
                 if w {
+                    k += 1;
                     let x = self.pure_or_temp(cx, x, &Ty::Int, pre);
-                    self.to_int(x, pos)
+                    self.to_int("kp_acl_int", x, &[k, n], pos)
                 } else {
                     x
                 }

@@ -159,7 +159,9 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | 整数の `+` `-` `*` と単項 `-` のオーバーフロー | `kp_add_i64(a, b, 位置)` など（`__builtin_add_overflow`） | `a + b` | X0003 |
 | 0 での `/` `/^` `%`（`b == -1` の判定は両方に残る） | `kp_floor_div_i64_c(a, b, 位置)` | `kp_floor_div_i64(a, b)` | X0004・X0003 |
 | `**` の負の指数とオーバーフロー | `kp_ipow_i64_c(a, b, 位置)` | `kp_ipow_i64(a, b)` | X0005・X0003 |
-| シフト量 | `kp_shl_i64(a, k, 位置)` | `a << k` | X0006 |
+| シフト量と、`<<` のオーバーフロー（`(a << k) >> k` が `a` に戻らない） | `kp_shl_i64(a, k, 位置)` | `a << k` | X0006・X0003 |
+| `prefix`・`prefix2d`・`lcm`・`dijkstra` の途中の和や積 | `kp_prefix_c<T>(a, 位置)` などが中で検査。`dijkstra` は距離が `INF` に届いたら止める（重みが `INF` 以上の辺は「辺が無い」とみなす） | `kp_prefix<T>(a)` など | X0003 |
+| `fenwick` の `sum` | `kp_fenwick_sum(f, l, r, 位置)`。デバッグ用だけ `fenwick_tree<i128>` で持ち、和が `int` に収まるかを見る | `f.sum(l, r)` | X0003 |
 | 狭い型への変換（`int(x)`、`char(x)`、`floor(x)` など） | `kp_to_i64_from_f64(x, 位置)` など | `(i64)x` など | X0007 |
 | 空のコレクションへの `pop`・`top`・`min`・`max`・`rand_choice` など、`rand(lo, hi)` の `lo > hi` | `kp_vec_pop_c<T>(a, 位置)` が中で検査 | `kp_vec_pop<T>(a)` | X0008・X0019 |
 | modint の逆元が無い | `kp_minv_check(b, 位置)` を割る数に通す | `b` | X0010 |
@@ -167,14 +169,15 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | 範囲の歩幅（`.step(k)` の `k <= 0`、スライスの `step != 1`） | 範囲の補助関数が中で検査 | 検査なしの版 | X0012 |
 | memo の配列の範囲、配列版の大きさ | `kp_memo_idx2_c<V>(m, i, j, 位置)` | `kp_memo_idx2<V>(m, i, j)`（`i * m.n1 + j` を返すだけの `inline` 関数） | X0013 |
 | 入力の誤り（値が型に収まらない、数でない、入力の終わり） | 読み込みの補助関数が中で検査 | 検査なしの版 | X0014 |
-| ACL の位置の引数が `int` に収まるか | `kp_to_int(x, 位置)` | `(int)x` | X0015 |
+| ACL の位置の引数が `int` に収まるか | `kp_acl_int(x, 何番目, 個数, 位置)` | `(int)x` | X0015 |
+| ACL の `assert`（位置が範囲外など） | `kp_acl_int` と `kp_acl_at_c(位置)` が直前の位置と値を覚え、`assert` の失敗を受ける関数（macOS の `__assert_rtn`、glibc の `__assert_fail`）を差し替えて報告する | ACL の `assert` のまま | X0021 |
 | 長さの引数が負（`[x; n]` の `n` など） | `kp_len(n, 位置)` | `(size_t)n` | X0016 |
 | まだ代入されていないクロージャの呼び出し | `(kp_chk_init(f.kp_init, 位置), f(x))` | `f(x)` | X0017 |
 | 構築前の ACL の変数（`optional` が空）の使用 | `kp_opt_get<T>(seg, 位置)`。読むだけの場所（`const` の `optional` から）は `kp_opt_cget<T>(seg, 位置)` | `*seg` | X0018 |
 | 警告（`int1` の 0、再帰の深さ 10^5） | 読み込みの補助関数と `kp_depth_guard`（文の検査ノード） | 何もしない | X1001・X1002 |
 | `dbg(x)` | `kp_dbg_…("x", x)`（文の検査ノード） | 何もしない | — |
 
-番号は `docs/errors.md` の「X：実行時エラー」。表に無い組み込み関数の引数の検査は X0009（探したものが無い）・X0019（引数が決まりの外）・X0020（グラフ）。`kp_unreachable`（変換器のバグ）には番号を付けない。
+番号は `docs/errors.md` の「X：実行時エラー」。表に無い組み込み関数の引数の検査は X0009（探したものが無い）・X0019（引数が決まりの外）・X0020（グラフ）・X0021（ACL の `assert`）。`kp_unreachable`（変換器のバグ）には番号を付けない。
 
 **補助関数の名前**：両方のモードにある補助関数は、提出用を素の名前、デバッグ用を末尾に `_c` を付けた名前にし、`_c` 版は最後の引数に位置を受け取る（`kp_floor_div_i64` / `kp_floor_div_i64_c`、`kp_slice_vec` / `kp_slice_vec_c`、`kp_read_int` / `kp_read_int_c`、`kp_adj_unw` / `kp_adj_unw_c`）。デバッグ用にしか無い検査の関数（`kp_idx`・`kp_add_i64`・`kp_to_int`・`kp_len`・`kp_chk_init`・`kp_opt_get` など）は `_c` を付けない。どれもオーバーロードにはせず、段階 C は `_c` 版の呼び出しを素の名前の呼び出しに置き換えて位置の引数を落とすだけでよい。
 
@@ -577,6 +580,8 @@ i64 kp_clos_1::operator()(i64 u_x) const { *u_cnt += 1; return u_x * *u_k; }
 - **キャプチャするもの**：名前解決のキャプチャの一覧に加え、クロージャの本体から呼ぶネストした関数のキャプチャも含める（呼び出し先のキャプチャを本体から渡すため。13 章の直し 8）。グローバル変数はキャプチャせず、名前で直接参照する
 - **ACL に渡すクロージャ**：`op`・`e`・`mapping`・`composition`・`id` は構造体にせず、名前付きの関数にする（8.4）
 
+**引数の分解と関数の名前**：`|(i, x)| 本体` は、名前解決で `|arg| match arg { (i, x) => 本体 }` に直す（`arg` は隠した仮引数）。クロージャを受け取る所（`map`・`sort_by_key`・`fold`・`segtree` の `op` など、利用者の関数やクロージャの呼び出し）に関数の名前 `f` を書いたら、必須の引数の数だけ仮引数を持つ `|x| f(x)` と同じクロージャにする。`ref` の引数を持つ関数と、それ以外の場所に書いた関数の名前は R0008 のまま。
+
 **クロージャを要素として使う組み込み**：`sort_by_key(f)`・`map(f)`・`max_right(l, f)` などは、クロージャの値をローカルの一時変数に置いてから使う。比較が要るものはランタイムのテンプレート `kp_key_less<T, F, Less>`（`const F* f` を持ち、`Less{}((*f)(a), (*f)(b))` を返す）を型引数を明示して作る。`a.map(f)` は前置きの文で `std::vector<R> kp_c1; kp_c1.reserve(a.size()); for (const T& kp_x : a) kp_c1.push_back(kp_t1(kp_x));` と展開する（`R` は戻り値の型）。`a` を `a.size()` と `for` の 2 か所で使うので、`a` が変数（とそのフィールド・要素）でなければ先に一時変数に受ける（右辺値なら値で受ける。11 章の不変条件 12）。`a` が `[bool]`（`std::vector<char>`）なら `for (char kp_x : a)` にして `kp_t1((bool)kp_x)` と渡し、`R` が `bool` なら `std::vector<char>` にして `(char)` を挟む（11 章の不変条件 7）。
 
 ```
@@ -586,7 +591,7 @@ std::stable_sort(u_a.begin(), u_a.end(),
     kp_key_less<std::pair<i64, i64>, kp_clos_2, std::less<std::pair<i64, i64>>>{&kp_t1});
 ```
 
-`sort_by_key` は安定なソートにし、`sort()` は `std::sort` にする（14 章の仮案 3）。キーの型が `char` や構造体を含むなら、`Less` は 4.3 の生成した比較にする。
+`sort_by_key`・`sorted_by_key` は安定なソートにし、`sort()`・`sorted()` は `std::sort` にする（14 章の仮案 3）。ただし比較に利用者の `fn <` が関わる型（その構造体を含む型も）は、等しいとみなす要素どうしが区別できるので、`sort()`・`sorted()` も `std::stable_sort` にする。キーの型が `char` や構造体を含むなら、`Less` は 4.3 の生成した比較にする。
 
 ### 7.2 ネストした関数
 
@@ -758,12 +763,13 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `prefix(a)`・`compress(a)`・`rle(a)` | `kp_prefix<T>(a)`・`kp_compress<T, L>(a)`・`kp_rle<T, E>(a)`（`L`・`E` は 4.3 の比較と等しさ。標準で足りれば `std::less<T>`・`std::equal_to<T>`）。`[bool]` の `rle` は `kp_rle_vec_bool(a)` で `std::vector<std::pair<bool, i64>>` を作る |
 | `lower_bound(a, x)`・`upper_bound(a, x)` | `(i64)(std::lower_bound(a.begin(), a.end(), x, L{}) - a.begin())` を持つ `kp_lower_bound<T, L>(a, x)`（`L` は 4.3 の比較）。`[bool]` は `x` を `(char)` にして渡す |
 | `gcd`・`lcm`・`floor_div`・`ceil_div`・`isqrt`・`popcount` | `kp_gcd_i64` など。`popcount` の `int` は `__builtin_popcountll((u64)x)` |
+| `wrapping_add`・`wrapping_sub`・`wrapping_mul` | `kp_wrapping_add(a, b)` など。`u64` で計算して `i64` に戻す（両モード同じ） |
 | `abs` | 整数は `kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付き）、浮動小数点は `std::fabs(x)` |
 | `abs_diff` | `kp_abs_diff_i64`・`kp_abs_diff_i128`（デバッグ用は `_c` 付き）、`kp_abs_diff_f64`・`kp_abs_diff_f80`。大きい方から小さい方を引く |
 | `sqrt`・`pow`・`sin`・`cos`・`tan`・`asin`・`acos`・`atan`・`atan2`・`hypot`・`log`・`log2`・`log10`・`exp` | `std::sqrt(x)` など。引数は型変換で結果の型（`double` か `long double`）にそろえてから渡す。`sqrt`・`pow`・`asin`・`acos`・`log`・`log2`・`log10` はデバッグ用では検査ノード `kp_sqrt<double>(x, 位置)` などで定義域を確かめる |
 | `rand(lo, hi)`・`shuffle(a)`・`rand_choice(a)` | `kp_rand(lo, hi)`・`kp_shuffle<T>(a)`・`kp_rand_choice<T>(a)`（デバッグ用は `kp_rand_c`・`kp_rand_choice_c<T>` で、最後に位置を渡す）。`[bool]` の `rand_choice` は戻り値に `(bool)` を挟む |
 | `is_inf(x)`・`yesno(c)`・`utf8_chars(s)` | `kp_is_inf_i64(x)` など・`kp_yesno(c)`・`kp_utf8_chars(s)` |
-| `int(x)`・`char(x)`・`float(x)` など、`str(x)` | 6.3。`str(x)` は `kp_tostr_<型>(x)`（6.8） |
+| `int(x)`・`char(x)`・`float(x)` など、`str(x)` | 6.3。`str(x)` は `kp_tostr_<型>(x)`（6.8）。`int(s)`・`i128(s)` は `kp_str_to_int<T>(s)`（デバッグ用は `_c` 付きで、数字でなければ X0019、収まらなければ X0007） |
 | `push`・`push_back`・`push_front`・`insert` | `a.push_back(x)`・`a.push_front(x)`・`s.insert(x)`。ヒープの `push` は `h.push(x)` |
 | `pop`・`pop_front`・`pop_back`（値を返す） | `kp_vec_pop<T>(a)` など。末尾を move で取り出してから消す。`[bool]` は戻り値に `(bool)` を挟む |
 | `remove`（`set`・`map`）・`remove_all` | `s.erase(x)`。無ければ何もしない（14 章の仮案 7） |
@@ -803,8 +809,8 @@ std::optional<kp_seg_1> u_seg{};            // グローバル・巻き上げな
 
 | 言語 | C++ |
 | --- | --- |
-| `dsu(n)`、`d.merge(a, b)`、`d.groups()` | `atcoder::dsu(kp_to_int(n))`、`(i64)d.merge(…)`・`(i64)d.leader(…)`・`(i64)d.size(…)`、`kp_vv_int_to_i64(d.groups())`。頂点の引数はどれも `kp_to_int` |
-| `fenwick(n)`、`add`、`sum` | `atcoder::fenwick_tree<i64>(kp_to_int(n))`、`f.add(…)`、`f.sum(…)` |
+| `dsu(n)`、`d.merge(a, b)`、`d.groups()` | `atcoder::dsu(kp_acl_size(n))`、`(i64)d.merge(…)`・`(i64)d.leader(…)`・`(i64)d.size(…)`、`kp_vv_int_to_i64(d.groups())`。頂点の引数はどれも `kp_acl_int` |
+| `fenwick(n)`、`add`、`sum` | `atcoder::fenwick_tree<i64>(kp_acl_size(n))`、`f.add(…)`、`f.sum(…)` |
 | `scc_graph(n)`、`scc()` | `atcoder::scc_graph(…)`、`kp_vv_int_to_i64(g.scc())` |
 | `max_flow(n)`、`mcf_graph(n)` | `atcoder::mf_graph<i64>(…)`、`atcoder::mcf_graph<i64, i64>(…)`。`add_edge` の戻り値（辺の番号、`int`）は `(i64)` で受ける。`mcf_graph` の `flow` の戻り値は `std::pair<i64, i64>` にそのまま入る |
 | `two_sat(n)`、`answer()` | `atcoder::two_sat(…)`、`kp_v_bool_to_char(ts.answer())`（`std::vector<bool>` を `[bool]` の表現に直す） |
@@ -1441,7 +1447,7 @@ C++ 出力は「ソース → C++」の期待値との比較と、「出した C
 | --- | --- | --- | --- | --- |
 | 1 | 評価の順番 | Rust と同じ。被演算子と実引数は左から右、代入と複合代入は右辺が先で左辺の場所が後（6.1） | すべて左から右（`a[f()] = g()` で `f` が先。Python の代入は右辺が先なのでこれとも違う）。順番を決めず「未規定」とする | 代入を右辺からにすると C++17 の代入の規則と一致し、一時変数が少なくて済む。「未規定」は仕様書の「意味を変換先と切り離す」に反する |
 | 2 | `testcases` の中の `return` | 書ける。値の無い `return` でそのテストケースを終えて次へ進む（7.4）。名前解決の「関数の外の `return`」から `testcases` の本体を外し、値のある `return e` はエラーにする | 書けない（今の全体設計書の読み方）。次へ進むには `if` / `else` で本体を包む | マルチテストケースの問題で「答えが決まったら次へ」はよく使う書き方で、本体を関数にするので下げの手間も増えない |
-| 3 | ソートの安定性 | `sort_by_key` は安定（`std::stable_sort`）、`sort()` と `sorted()` は `std::sort` | どちらも安定。どちらも不安定 | キーでの並べ替えは「同じキーなら元の順」を当てにすることが多い（Rust と Python は安定）。要素全体での並べ替えは、等しい要素が区別できないので速い方を使う |
+| 3 | ソートの安定性 | `sort_by_key` は安定（`std::stable_sort`）、`sort()` と `sorted()` は `std::sort`（利用者の `fn <` が関わる型だけ `std::stable_sort`。Q28） | どちらも安定。どちらも不安定 | キーでの並べ替えは「同じキーなら元の順」を当てにすることが多い（Rust と Python は安定）。要素全体での並べ替えは、等しい要素が区別できないので速い方を使う |
 | 4 | `@precision` が無いときの浮動小数点の出力 | 小数点以下 15 桁の固定小数点（`@precision 15` と同じ） | C++ の既定（有効数字 6 桁）。最短で元に戻る表記（`std::to_chars`） | C++ の既定では誤差の許容が 10^-6 より厳しい問題で黙って WA になる。固定小数点なら提出形式としてほぼ確実に受け付けられる |
 | 5 | `print` の `sep` が配列の要素にも効くか | 引数の間と、1 次元の配列の要素の間に使う。2 次元の配列の行の中は空白、行の間は改行のまま（6.8） | 引数の間だけ（Python と同じ） | 仕様書の例 `print(a, sep = "\n")` は引数が 1 つで、配列の要素を 1 行ずつ出す意図としか読めない |
 | 6 | map のリテラルに同じキーが 2 回あるとき | 後の値を残す（6.7） | 先の値を残す（C++ の初期化子リストのまま）。実行時エラー | Python の辞書と同じ。「上書きされる」方が順に代入した結果と一致して説明しやすい |

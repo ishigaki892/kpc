@@ -481,6 +481,20 @@ impl Builder<'_> {
         name
     }
 
+    /// 比較に利用者の `fn <` が関わる型か。等しいとみなされる要素どうしが区別できるので、
+    /// `sort()`・`sorted()` は安定な並べ替えにする（7.1）。
+    pub(crate) fn user_less(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Struct(sid) => {
+                self.struct_op(*sid, Some(OverloadOp::Lt)).is_some()
+                    || self.field_tys(*sid).iter().any(|f| self.user_less(f))
+            }
+            Ty::Tuple(ts) | Ty::Coll(_, ts) => ts.iter().any(|x| self.user_less(x)),
+            Ty::Vec(e) => self.user_less(e),
+            _ => false,
+        }
+    }
+
     /// 構造体の利用者の演算子（`fn ==`・`fn <`）か `fn hash` のインスタンスの C++ の名前。
     /// 仮引数がすべてその構造体の版を探す（型推論が必ず作る）。
     pub(crate) fn struct_op(&self, sid: StructId, op: Option<OverloadOp>) -> Option<String> {

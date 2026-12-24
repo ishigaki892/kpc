@@ -82,12 +82,14 @@ impl Visitor for Collect<'_> {
     }
 
     fn visit_expr(&mut self, e: &ast::Expr) {
-        if let ast::ExprKind::Closure { params, .. } = &e.kind {
+        if let ast::ExprKind::Closure { params, body } = &e.kind {
             for p in params {
                 if p.ty.is_none() {
-                    self.out.names.push(self.spans[p.name.id.index()]);
+                    self.visit_for_pat(&p.pat);
                 }
             }
+            self.visit_expr(body);
+            return;
         }
         av::walk_expr(self, e);
     }

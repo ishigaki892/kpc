@@ -79,6 +79,7 @@ impl Infer<'_> {
         // 7：演算子を確かめ直し、印を付ける。
         let mut marks: HashMap<(InstanceId, NodeId), OpMark> = HashMap::new();
         self.check_operators(&mut fin, &mut coercions, &mut marks);
+        self.check_infs(&mut fin, &coercions);
         // 8：表を書き出す。
         self.write_tables(&mut fin, coercions, marks)
     }
@@ -543,6 +544,27 @@ impl Infer<'_> {
     // 演算子（7.2 の 7）
     // ================================================================
 
+    /// T1004：`INF` を modint の場所へ。法で割った余りになり、大小の印として働かない。
+    fn check_infs(&mut self, fin: &mut Fin, co: &HashMap<(InstanceId, NodeId), (Ty, Ty)>) {
+        for (node, v, span) in std::mem::take(&mut self.infs) {
+            let t = match co.get(&node) {
+                Some((_, to)) => to.clone(),
+                None => self.fty(fin, v, span),
+            };
+            if t.num().is_some_and(|n| n.is_modint()) {
+                let d = self
+                    .report(
+                        codes::INF_TO_MODINT,
+                        span,
+                        "`INF` を modint の場所へ入れている（法で割った余りになり、`is_inf` や大小の比較に使えない）"
+                            .into(),
+                    )
+                    .map(|d| d.help("届いたかどうかは `bool` の配列など、別の変数で持つ"));
+                self.emit(d);
+            }
+        }
+    }
+
     fn check_operators(
         &mut self,
         fin: &mut Fin,
@@ -611,6 +633,22 @@ impl Infer<'_> {
                                     .into(),
                             )
                             .map(|d| d.help("`float(a) / b` と書く"));
+                        self.emit(d);
+                    }
+                    // T1003：int の掛け算の結果を i128 の場所へ（掛け算は int で行われる）。
+                    if op == BinOp::Mul
+                        && t == Ty::Int
+                        && !self.const_muls.contains(&node)
+                        && matches!(co.get(&(inst, node)), Some((_, Ty::I128)))
+                    {
+                        let d = self
+                            .report(
+                                codes::INT_MUL_TO_I128,
+                                span,
+                                "`int` の掛け算の結果を `i128` の場所へ入れている（掛け算は `int` で行うので、大きいとあふれる）"
+                                    .into(),
+                            )
+                            .map(|d| d.help("`i128(a) * b` と書く"));
                         self.emit(d);
                     }
                 }

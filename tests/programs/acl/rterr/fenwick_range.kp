@@ -1,0 +1,2 @@
+fw = fenwick(3)
+fw.add(3, 1)

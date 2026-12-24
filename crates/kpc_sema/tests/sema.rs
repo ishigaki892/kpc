@@ -177,3 +177,26 @@ fn deterministic() {
     assert_eq!(a, b);
     insta::assert_snapshot!("dump_sum", a);
 }
+
+/// `int` の掛け算を `i128` の場所へ（T1003）と、`INF` を modint の場所へ（T1004）。
+#[test]
+fn t1003_t1004_warnings() {
+    err("a = 3\nx: i128 = a * a\nprint(x)", &["T1003@2:11"]);
+    err(
+        "a = 3\ns: i128 = 0\ns += a * a\nt = s + a * 2\nprint(s, t)",
+        &["T1003@3:6", "T1003@4:9"],
+    );
+    ok("const N = 5\na = 3\nx: i128 = N * 2\ny = i128(a) * a\nprint(x, y, a * a)");
+    err("mod 7\nx: mint = INF\nprint(x)", &["T1004@2:11"]);
+    err("mod 7\nd: [mint] = [INF; 2]\nprint(d)", &["T1004@2:14"]);
+    ok("d = [INF; 2]\nx: i128 = INF\ny: float = -INF\nprint(d, x, y)");
+}
+
+/// 関数の名前は、クロージャを受け取る所にだけ書ける（R0008）。
+#[test]
+fn fn_names_as_closures() {
+    ok("fn f(x) { x + 1 }\nfn g(a, b) { a + b }\nprint([1].map(f), fold([1], 0, g))");
+    err("fn f(x) { x + 1 }\ng = f", &["R0008@2:5"]);
+    err("fn f(x) { x + 1 }\nprint(f)", &["R0008@2:7"]);
+    err("fn f(ref x) { x += 1 }\nprint([1].map(f))", &["R0008@2:15"]);
+}

@@ -231,3 +231,38 @@ fn semantic_name_kinds() {
     }
     insta::assert_snapshot!(out);
 }
+
+/// 定義のすぐ上に書いた `///` は、使った場所の説明に出る。
+#[test]
+fn hover_doc_comment() {
+    let (text, ps) = cursors(
+        "/// 最初の説明\n/// 2 行目\nfn f(x) { x }\n// 普通のコメント\nn = 1\n\n/// 離れた説明\n\nm = 2\nprint(f$0(1), n$0, m$0)\n",
+    );
+    let s = snap(&text);
+    let h = hover_text(&s, ps[0]);
+    assert!(h.contains("```\n\n最初の説明\n\n2 行目"), "{h}");
+    assert!(!hover_text(&s, ps[1]).contains("コメント"));
+    assert!(!hover_text(&s, ps[2]).contains("離れた"));
+}
+
+/// 引数を分解したクロージャと、クロージャの代わりに渡した関数の名前。
+#[test]
+fn closure_tuple_params_and_fn_names() {
+    let (text, ps) = cursors(
+        "fn f(x) { x }\nprint([(1, 2)].map(|(i, k$0)| i * k$0))\nprint([1].map(f$0))\nprint(f(2))\n",
+    );
+    let s = snap(&text);
+    assert!(
+        hover_text(&s, ps[1]).contains("k: int"),
+        "{}",
+        hover_text(&s, ps[1])
+    );
+    let find = |p| -> Vec<String> {
+        nav::references(&View::current(&s), &uri(), p, true)
+            .iter()
+            .map(|l| rng(&l.range))
+            .collect()
+    };
+    assert_eq!(find(ps[0]), ["2:25-2:26", "2:33-2:34"]);
+    assert_eq!(find(ps[2]), ["1:4-1:5", "3:15-3:16", "4:7-4:8"]);
+}

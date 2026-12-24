@@ -72,3 +72,19 @@ inline bool kp_bit_i128_c(i128 x, i64 i, kp_span sp) {
     }
     return kp_bit_i128(x, i);
 }
+inline i64 kp_lcm_i64_c(i64 a, i64 b, kp_span sp) {
+    i64 g = kp_gcd_i64(a, b);
+    i64 r = 0;
+    if (g != 0 && __builtin_mul_overflow(a / g, b, &r)) {
+        kp_fail(sp, "X0003", "int のオーバーフローです (lcm(" + std::to_string(a) + ", " + std::to_string(b) + "))");
+    }
+    return kp_lcm_i64(a, b);
+}
+inline i128 kp_lcm_i128_c(i128 a, i128 b, kp_span sp) {
+    i128 g = kp_gcd_i128(a, b);
+    i128 r = 0;
+    if (g != 0 && __builtin_mul_overflow(a / g, b, &r)) {
+        kp_fail(sp, "X0003", "i128 のオーバーフローです (lcm)");
+    }
+    return kp_lcm_i128(a, b);
+}

@@ -472,11 +472,14 @@ impl Printer<'_> {
                             let bytes = self.strs.get(*s).to_vec();
                             self.escaped(&bytes, true);
                         }
-                        FStrPart::Expr(x) => {
+                        FStrPart::Expr(x, spec) => {
                             let saved = std::mem::replace(&mut self.inline, true);
                             let start = self.out.len();
                             self.w("{");
                             self.expr(x);
+                            if let Some(s) = spec {
+                                self.w(&s.to_string());
+                            }
                             self.w("}");
                             // `{{`・`}}` と読まれないよう、波括弧の内側の波括弧の前後に空白を挟む。
                             let body = self.out[start + 1..self.out.len() - 1].to_string();
@@ -671,7 +674,7 @@ impl Printer<'_> {
                 } else {
                     self.w("|");
                     self.sep_list(params, ", ", |p, x| {
-                        p.name(&x.name);
+                        p.for_pat(&x.pat);
                         if let Some(t) = &x.ty {
                             p.w(": ");
                             p.ty(t);

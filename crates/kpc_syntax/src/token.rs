@@ -2,6 +2,24 @@
 
 use kpc_base::{Interner, Span, StrId, StrTable, Sym};
 
+/// f 文字列の桁数の指定。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FmtSpec {
+    /// `:0N`：0 を補って N 文字にする（整数）。
+    Zero(u8),
+    /// `:.N`：小数点以下 N 桁（浮動小数点）。
+    Prec(u8),
+}
+
+impl std::fmt::Display for FmtSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FmtSpec::Zero(n) => write!(f, ":0{n}"),
+            FmtSpec::Prec(n) => write!(f, ":.{n}"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Token {
     pub kind: TokenKind,
@@ -21,6 +39,8 @@ pub enum TokenKind {
     FStrStart,
     FStrText(StrId),
     FStrExprOpen,
+    /// 埋め込み式の後の桁数の指定（`:02`、`:.3`）。`FStrExprClose` の直前だけ。
+    FStrSpec(FmtSpec),
     FStrExprClose,
     FStrEnd,
     /// 識別子（文脈キーワードを含む）。
@@ -137,8 +157,12 @@ pub fn new_interner() -> Interner {
         let sym = interner.intern(kw.as_str());
         debug_assert_eq!(sym.0 as usize, i);
     }
+    interner.intern(HIDDEN_PARAM);
     interner
 }
+
+/// ソースに名前の無い仮引数（分解した `|(i, x)|` など）の名前。いつも引けるように初めから入れておく。
+pub const HIDDEN_PARAM: &str = "arg";
 
 macro_rules! puncts {
     ($($variant:ident = $text:literal,)*) => {
@@ -310,6 +334,7 @@ pub fn describe(kind: TokenKind, interner: &Interner, strs: &StrTable) -> String
         TokenKind::FStrStart => "FStrStart".into(),
         TokenKind::FStrText(id) => format!("FStrText({})", quote_bytes(strs.get(id))),
         TokenKind::FStrExprOpen => "FStrExprOpen".into(),
+        TokenKind::FStrSpec(s) => format!("FStrSpec({s})"),
         TokenKind::FStrExprClose => "FStrExprClose".into(),
         TokenKind::FStrEnd => "FStrEnd".into(),
         TokenKind::Ident(s) => format!("Ident({})", interner.resolve(s)),

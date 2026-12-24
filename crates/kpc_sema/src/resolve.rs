@@ -117,6 +117,10 @@ pub fn resolve_probe(
         spans: ast.spans.clone(),
         ids: NodeIdGen::new(ast.node_count),
         self_sym: interner.get("self"),
+        hidden: interner
+            .get(kpc_syntax::token::HIDDEN_PARAM)
+            .expect("new_interner が入れている"),
+        hidden_syms: BTreeSet::new(),
         gen_body: None,
         brute_body: None,
         fn_syms: Vec::new(),
@@ -157,6 +161,7 @@ pub fn resolve_probe(
     ResolveResult {
         hir: Hir {
             symbols: r.symbols,
+            hidden: r.hidden_syms,
             fns,
             closures,
             testcases: r
@@ -279,6 +284,9 @@ struct Resolver<'a> {
     brute_body: Option<HirBlock>,
     /// FnId → シンボル。
     fn_syms: Vec<SymbolId>,
+    /// ソースに名前の無い仮引数の名前と、その名前のシンボル。
+    hidden: Sym,
+    hidden_syms: BTreeSet<SymbolId>,
     /// FnId → 定義した本体（最上位の関数・メソッドは None）。
     item_parent: BTreeMap<FnId, Option<Owner>>,
     /// メソッド・演算子の印。
@@ -310,6 +318,33 @@ type OrAlt<'x> = Option<(&'x [(Sym, SymbolId)], &'x mut Vec<Sym>)>;
 
 /// 定数式の評価の結果。`Ok(None)` は整数の定数式でない（評価しない）。
 type EvalResult = Result<Option<i128>, ()>;
+
+/// 関数の名前をクロージャの代わりに渡せるメソッド。
+const FN_ARG_METHODS: &[&str] = &[
+    "map",
+    "sort_by_key",
+    "sorted_by_key",
+    "max_by_key",
+    "min_by_key",
+    "find",
+    "fold",
+    "max_right",
+    "min_left",
+];
+
+/// クロージャの仮引数の分解を、必ず合うパターンにする。
+fn for_pat_as_pat(p: &ast::ForPat) -> ast::Pat {
+    ast::Pat {
+        id: p.id(),
+        kind: match p {
+            ast::ForPat::Name { name, .. } => ast::PatKind::Name(*name),
+            ast::ForPat::Tuple(_, ps) => {
+                ast::PatKind::Tuple(ps.iter().map(for_pat_as_pat).collect())
+            }
+            _ => ast::PatKind::Wild,
+        },
+    }
+}
 
 impl<'a> Resolver<'a> {
     fn span(&self, id: NodeId) -> Span {
@@ -2085,7 +2120,7 @@ impl<'a> Resolver<'a> {
                     .iter()
                     .map(|p| match p {
                         ast::FStrPart::Text(s) => HirFStrPart::Text(*s),
-                        ast::FStrPart::Expr(x) => HirFStrPart::Expr(self.expr(x, true)),
+                        ast::FStrPart::Expr(x, f) => HirFStrPart::Expr(self.expr(x, true), *f),
                     })
                     .collect(),
             ),
@@ -2244,7 +2279,10 @@ impl<'a> Resolver<'a> {
                         recv: Box::new(self.expr(recv, true)),
                         name: name.sym,
                         name_span: self.span(name.id),
-                        args: self.args(args, false),
+                        args: {
+                            let fns = FN_ARG_METHODS.contains(&self.name(name.sym));
+                            self.args(args, false, fns)
+                        },
                     }
                 }
             }
@@ -2491,7 +2529,8 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn args(&mut self, args: &'a [ast::Arg], adj: bool) -> Vec<HirArg> {
+    /// `fns` は、関数の名前をクロージャとして受ける呼び出しか。
+    fn args(&mut self, args: &'a [ast::Arg], adj: bool, fns: bool) -> Vec<HirArg> {
         args.iter()
             .map(|a| {
                 // adj の引数の directed / undirected（変数に解決できないときだけ。全体 6.1 の 2）。
@@ -2510,6 +2549,13 @@ impl<'a> Resolver<'a> {
                             },
                             value: true,
                         }
+                    }
+                    ast::ExprKind::Name(n) if fns => {
+                        let c = match self.lookup_ident(n) {
+                            Lookup::Fn(f) => self.fn_closure(&a.value, f),
+                            _ => None,
+                        };
+                        c.unwrap_or_else(|| self.expr(&a.value, true))
                     }
                     _ => self.expr(&a.value, true),
                 };
@@ -2626,7 +2672,21 @@ impl<'a> Resolver<'a> {
                 Callee::Expr(Box::new(c))
             }
         };
-        let hargs = self.args(args, adj);
+        let fns = matches!(
+            callee,
+            Callee::User(_)
+                | Callee::Var(_)
+                | Callee::Expr(_)
+                | Callee::Builtin(
+                    Builtin::MaxByKey
+                        | Builtin::MinByKey
+                        | Builtin::Find
+                        | Builtin::Fold
+                        | Builtin::Segtree
+                        | Builtin::LazySegtree
+                )
+        );
+        let hargs = self.args(args, adj, fns);
         HirExpr {
             id: e.id,
             kind: HirExprKind::Call {
@@ -2651,22 +2711,34 @@ impl<'a> Resolver<'a> {
         self.enter_unit(Owner::Closure(cid), self_sym);
         let mut hp = Vec::new();
         let mut names: Vec<(Sym, Span)> = Vec::new();
+        // タプルの分解：隠した仮引数で受け、本体を `match 仮引数 { (i, x) => 本体 }` にする
+        let mut pats: Vec<(SymbolId, Span, HirPat)> = Vec::new();
         for (i, p) in params.iter().enumerate() {
-            let sp = self.span(p.name.id);
-            if let Some(&(_, prev)) = names.iter().find(|(n, _)| *n == p.name.sym) {
-                self.duplicate(p.name.sym, sp, prev);
-            }
-            names.push((p.name.sym, sp));
+            self.pattern_names(&p.pat, &mut names);
             let ty = p.ty.as_ref().and_then(|t| self.ty(t));
+            let (name, sp) = match &p.pat {
+                ast::ForPat::Name { name, .. } => (name.sym, self.span(name.id)),
+                q => (self.hidden, self.span(q.id())),
+            };
             let s = self.new_symbol(
-                p.name.sym,
+                name,
                 SymbolKind::Param {
                     mode: PassMode::Plain,
                     index: i as u32,
                 },
                 sp,
             );
-            self.bind(p.name.sym, Binding::Var(s));
+            if !matches!(p.pat, ast::ForPat::Name { .. }) {
+                self.hidden_syms.insert(s);
+            }
+            match &p.pat {
+                ast::ForPat::Name { .. } => self.bind(name, Binding::Var(s)),
+                ast::ForPat::Tuple(..) => {
+                    let q = self.pat(&for_pat_as_pat(&p.pat), &mut Vec::new(), None);
+                    pats.push((s, sp, q));
+                }
+                _ => {}
+            }
             hp.push(HirParam {
                 id: p.id,
                 sym: s,
@@ -2676,7 +2748,28 @@ impl<'a> Resolver<'a> {
                 is_self: false,
             });
         }
-        let body = Box::new(self.expr(body, true));
+        let mut body = self.expr(body, true);
+        for (s, sp, pat) in pats.into_iter().rev() {
+            let bsp = self.span(body.id);
+            body = HirExpr {
+                id: self.fresh_id(bsp),
+                kind: HirExprKind::Match {
+                    scrut: Box::new(HirExpr {
+                        id: self.fresh_id(sp),
+                        kind: HirExprKind::Var(s),
+                        value: true,
+                    }),
+                    arms: vec![HirArm {
+                        id: self.fresh_id(bsp),
+                        pat,
+                        guard: None,
+                        body,
+                    }],
+                },
+                value: true,
+            };
+        }
+        let body = Box::new(body);
         // 本体の一番外側のブロックで定義した関数は block_in_scope が読んでいる。
         self.leave_unit();
         self.closures[cid.index()] = Some(HirClosure {
@@ -2687,6 +2780,99 @@ impl<'a> Resolver<'a> {
             captures: Vec::new(),
         });
         cid
+    }
+
+    /// クロージャの仮引数の名前を集め、重なりを報告する。
+    fn pattern_names(&mut self, p: &ast::ForPat, names: &mut Vec<(Sym, Span)>) {
+        match p {
+            ast::ForPat::Name { name, .. } => {
+                let sp = self.span(name.id);
+                if let Some(&(_, prev)) = names.iter().find(|(n, _)| *n == name.sym) {
+                    self.duplicate(name.sym, sp, prev);
+                }
+                names.push((name.sym, sp));
+            }
+            ast::ForPat::Tuple(_, ps) => {
+                for q in ps {
+                    self.pattern_names(q, names);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// クロージャを受け取る場所に書いた利用者の関数の名前 `a.map(f)` を、`|x| f(x)` と同じ
+    /// クロージャにする。`ref` の引数を持つ関数は写せないので None。
+    fn fn_closure(&mut self, e: &ast::Expr, f: FnId) -> Option<HirExpr> {
+        let decl = self.fn_decls[f.index()]?;
+        let mut n = 0;
+        for p in &decl.params {
+            match &p.kind {
+                ast::ParamKind::Named {
+                    mode: ast::PassMode::Ref,
+                    ..
+                } => return None,
+                ast::ParamKind::Named { default: None, .. } => n += 1,
+                _ => {}
+            }
+        }
+        let sp = self.span(e.id);
+        let cid = ClosureId(self.closures.len() as u32);
+        self.closures.push(None);
+        let parent = self.owner();
+        self.note_call(Owner::Closure(cid), sp);
+        self.enter_unit(Owner::Closure(cid), None);
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        for i in 0..n {
+            let s = self.new_symbol(
+                self.hidden,
+                SymbolKind::Param {
+                    mode: PassMode::Plain,
+                    index: i,
+                },
+                sp,
+            );
+            self.hidden_syms.insert(s);
+            params.push(HirParam {
+                id: self.fresh_id(sp),
+                sym: s,
+                mode: PassMode::Plain,
+                ty: None,
+                default: None,
+                is_self: false,
+            });
+            args.push(HirArg {
+                name: None,
+                value: HirExpr {
+                    id: self.fresh_id(sp),
+                    kind: HirExprKind::Var(s),
+                    value: true,
+                },
+            });
+        }
+        self.note_call(Owner::Fn(f), sp);
+        let body = HirExpr {
+            id: self.fresh_id(sp),
+            kind: HirExprKind::Call {
+                callee: Callee::User(f),
+                args,
+            },
+            value: true,
+        };
+        self.leave_unit();
+        self.closures[cid.index()] = Some(HirClosure {
+            id: e.id,
+            params,
+            body: Box::new(body),
+            parent,
+            captures: Vec::new(),
+        });
+        Some(HirExpr {
+            id: e.id,
+            kind: HirExprKind::Closure(cid),
+            value: true,
+        })
     }
 
     fn for_pat(&mut self, p: &ast::ForPat, in_for: bool) -> HirForPat {

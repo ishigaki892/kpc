@@ -49,7 +49,7 @@ enum TokenKind {
     Float(Sym),              // 浮動小数点リテラル。_ を除いた綴りを識別子の表に入れる
     Char(u8),                // 文字リテラル。エスケープを解いた 1 バイト
     Str(StrId),              // 文字列リテラル。エスケープを解いたバイト列の表の番号
-    FStrStart, FStrText(StrId), FStrExprOpen, FStrExprClose, FStrEnd,  // f 文字列（3.5）
+    FStrStart, FStrText(StrId), FStrExprOpen, FStrSpec(FmtSpec), FStrExprClose, FStrEnd,  // f 文字列（3.5）
     Ident(Sym),              // 識別子（文脈キーワードを含む）
     Label(Sym),              // 'outer の outer
     Underscore,              // 単独の _
@@ -150,6 +150,7 @@ f"{x} and {y + 1}!"
 - 埋め込み式の中に複数行の文字列 `"""` と複数行の f 文字列 `f"""` は書けない。書いたら L0012「埋め込み式の中に複数行の文字列は書けない」とし（`f"""` でも L0013 にはしない）、閉じの `"""` がある行の行末まで（閉じが無ければファイルの終わりまで）読み飛ばして、開いているすべての f 文字列を閉じたものとする。中身や閉じの `"""`、その後に残った文字（`f"{"""a"""}"` の `}"`）から別のエラーを出さないため
 - `{{` と `}}` は波括弧そのもの。文字列の部分にある単独の `}` は L0010、中身の無い `{}` は L0011（空白やコメントだけの `f"{ }"`、`f"{/* */}"` も L0011）、閉じない `{` は L0012
 - 書式指定（`{x:.3}`）は初版では無し（全体設計書 未決 13）。`:` は式の一部として読まれ、構文エラーになる
+- **桁数の指定**：埋め込み式の深さ 0 の `:` の直後が数字か `.` なら、`}` までを桁数の指定として読み、`FStrSpec` を `FStrExprClose` の前に出す。書けるのは `:0N`（0 を補って N 文字）と `:.N`（小数点以下 N 桁）で、N は 100 まで。ほかの形は L0014。`:` の直後がそれ以外なら普通の `:` のまま（クロージャの型注釈など）。式の型に合うかは意味検査が見る（S0020）
 - 複数行の f 文字列（`f"""`）は初版では無し。「複数行の f 文字列は書けない」（L0013）を出す
 
 ### 3.6 空白とコメント
@@ -282,6 +283,7 @@ fn solve(n)
 | L0011 | f 文字列の空の埋め込み | `f"{}"`、`f"{ }"` | `FStrExprOpen` と `FStrExprClose` の間に `Error` を置く |
 | L0012 | f 文字列の閉じていない `{`（埋め込み式の途中の改行を含む） | `f"{x"`、`f"{x`、`f"{f(a,` の後に改行 | `FStrExprClose` と `FStrEnd` を補う。埋め込み式の中で閉じなかった `"` があれば、その位置で補って `"` の直後から読み直し、L0002 は出さない（3.5） |
 | L0013 | 複数行の f 文字列 | `f"""..."""` | 普通の複数行の文字列として読み、`Str` を出す。f 文字列の埋め込み式の中なら L0013 ではなく L0012 にする（3.5） |
+| L0014 | f 文字列の桁数の指定の形が違う | `f"{x:2}"`、`f"{x:.}"` | 指定を読み飛ばす（`FStrSpec` を出さない） |
 
 - 診断のメッセージは日本語で、直し方が決まっているものは提案を付ける（全体設計書 8 章の形）。`0o17` には「8 進数は無い。10 進で `15` と書く」、全角空白には「全角の空白は使えない」
 - L0001 のうち、識別子の途中に ASCII 以外の文字がある場合（`x変数`）は、識別子全体を 1 つの `Error` にする。そこで識別子を切ると、残りが別の誤りを生むため
@@ -439,7 +441,7 @@ tuple        = '(' expr ',' expr { ',' expr } [ ',' ] ')' ;
 array_lit    = '[' [ expr ( { ',' expr } [ ',' ] | ';' expr | comp { comp } ) ] ']' ;
 comp         = 'for' for_pat 'in' expr { 'if' expr } ;
 closure      = ( '|' [ cparam { ',' cparam } [ ',' ] ] '|' | '||' ) expr ;
-cparam       = IDENT [ ':' type ] ;
+cparam       = for_pat_in [ ':' type ] ;
 if_expr      = 'if' cond block [ 'else' ( if_expr | block ) ] ;
 match_expr   = 'match' cond '{' comma_list( arm ) '}' ;
 arm          = pattern [ 'if' expr ] '=>' arm_body ;
@@ -767,7 +769,7 @@ enum ExprKind {
 }
 enum PathHead { Name(Ident), Modint { name: TypeKw, arg: Option<ConstArg> } }  // Dir / dmint<1>
 struct Arg { id: NodeId, name: Option<Ident>, value: Expr }
-struct ClosureParam { id: NodeId, name: Ident, ty: Option<TypeExpr> }
+struct ClosureParam { id: NodeId, pat: ForPat, ty: Option<TypeExpr> }  // pat は名前・`_`・タプル（`mut` は無し）
 struct Arm { id: NodeId, pat: Pat, guard: Option<Expr>, body: ArmBody }
 enum ArmBody {
     Expr(Expr),

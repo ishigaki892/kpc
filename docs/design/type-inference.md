@@ -648,6 +648,8 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | T0026 | 関数の戻り値の型を呼び出し側から変えようとした（`a = make(); a[0] = 0.5` で `make` が `[int]` を返す、など） | 変えようとした位置 | 戻り値の型が決まった位置。関数の中で型を決める |
 | T1001（警告） | 型を省いた仮引数を持つ関数が一度も呼ばれないので、本体を検査していない | 関数名 |  |
 | T1002（警告） | 整数の割り算の結果を浮動小数点の場所へ入れた（`x: float = a / b`） | `/` | `float(a) / b` |
+| T1003（警告） | `int` の掛け算の結果を `i128` の場所へ入れた（`x: i128 = a * b`、`s += a * b`）。両辺が定数なら出さない | `*` | `i128(a) * b` |
+| T1004（警告） | `INF` を modint の場所へ入れた | `INF` | 届いたかどうかを別の変数で持つ |
 
 ### 8.4 意味検査との分担
 
@@ -718,6 +720,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `sqrt(x)` / `sin(x)` / `cos(x)` / `tan(x)` / `asin(x)` / `acos(x)` / `atan(x)` / `log(x)` / `log2(x)` / `log10(x)` / `exp(x)` | `x ⊑ J`、`Float ⊑ J`（`J` は新しい型変数） | `J`（`Float` か `F80`） |
 | `pow(x, y)` / `atan2(y, x)` / `hypot(x, y)` | 各引数 `⊑ J`、`Float ⊑ J`。`pow` の引数が両方とも整数（整数リテラルを含む）なら T0001（`x ** y` を案内する。型の確定時に見る） | `J`（`Float` か `F80`） |
 | `gcd(a, b)` / `lcm(a, b)` / `floor_div(a, b)` / `ceil_div(a, b)` | `Z`、各引数 `⊑ J` | `J` |
+| `wrapping_add(a, b)` / `wrapping_sub(a, b)` / `wrapping_mul(a, b)` | `a ⊑ Int`、`b ⊑ Int` | `Int` |
 | `rand(lo, hi)` | `⊑ Int` | `Int` |
 | `shuffle(a)` 【書】 | `Vec(T)` | `Unit` |
 | `rand_choice(a)` | `Vec(T)` | `T` |
@@ -727,8 +730,8 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 | `yesno(c)` | `Bool` | `Str` |
 | `print(...)` / `dbg(x)` | 何でも（出せる型かは意味検査）。`sep` と `end` は `⊑ Str` | `Unit` |
 | `utf8_chars(s)` | `Str` | `Vec(Str)` |
-| `int(x)` | `N`・`Char`・`Bool`・`Enum` | `Int` |
-| `i128(x)` / `float(x)` / `f80(x)` | `N`（modint を除く）・`Char` | その型 |
+| `int(x)` | `N`・`Char`・`Bool`・`Enum`・`Str` | `Int` |
+| `i128(x)` / `float(x)` / `f80(x)` | `N`（modint を除く）・`Char`（`i128` は `Str` も） | その型 |
 | `floor(x)` / `ceil(x)` / `round(x)` | `Float`・`F80`・`Z` | `Int` |
 | `char(x)` | `Z` | `Char` |
 | `str(x)` | `Z`・`Char`・`Str` | `Str` |
@@ -754,6 +757,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 |  | `extend(b)` 【書】 | `b ⊑ Vec(T)` → `Unit` |
 |  | `count(x)` | `x ≤ T` → `Int` |
 |  | `sort_by_key(f)` 【書】 | `f` の仮引数 `≡ T` → `Unit` |
+|  | `sorted_by_key(f)` | `f` の仮引数 `≡ T` → `Vec(T)` |
 |  | `map(f)` | `f` の仮引数 `≡ T` → `Vec(f の戻り値)` |
 | `Deque(T)` | `push_front(x)` / `push_back(x)` 【書】 | `x ⊑ T` → `Unit` |
 |  | `pop_front()` / `pop_back()` 【書】 | → `T` |
@@ -980,7 +984,7 @@ a[0] = 0.5
 | 組み込み関数のメソッドの形 | `len`・`max`・`min`・`sum`・`sorted`・`all`・`any`・`enumerate`・`prefix`・`compress`・`rle` は `a.sum()` の形でも呼べる（仕様書の `a.map(...).sum()` の例に合わせる） |
 | `Vec` の `map(f)` | 仕様書の例にあるので用意する。`filter` などは初版では無し |
 | `enumerate` / `zip` | `for` と内包表記の回す値の位置だけ |
-| 型名の呼び出し | `int(x)` は浮動小数点を 0 の方向へ切り捨てる。`int("123")` のような文字列からの変換は無し。`str(x)` は整数・`char`・`str` だけ |
+| 型名の呼び出し | `int(x)` は浮動小数点を 0 の方向へ切り捨てる。`int("123")` と `i128("123")` は数字の文字列を整数にする（2026-12-24、Q28）。`str(x)` は整数・`char`・`str` だけ |
 | `len(r)`（範囲） | 使える。要素数が `int` に収まらなければ実行時の検査で止める |
 | modint のメソッド | `val()` と `inv()` |
 | `convolution` | `[int]` どうしは ACL の `convolution_ll`、`dmint` は型エラー |

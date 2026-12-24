@@ -39,6 +39,7 @@ pub mod codes {
     pub const GEN_TOUCHES_TOP: Code = Code::new(Stage::S, 17);
     pub const FLOAT_RANGE: Code = Code::new(Stage::S, 18);
     pub const BAD_WATCH: Code = Code::new(Stage::S, 19);
+    pub const BAD_FMT: Code = Code::new(Stage::S, 20);
     pub const UNUSED_VALUE: Code = Code::new(Stage::S, 1001);
 }
 
@@ -196,6 +197,29 @@ impl Checker<'_> {
         }
         if let Some(t) = &b.tail {
             self.expr(t);
+        }
+    }
+
+    /// f 文字列の桁数の指定が値の型に合うか（S0020）。
+    fn fmt_spec(&mut self, x: &HirExpr, t: &Ty, f: FmtSpec) {
+        let (ok, help) = match f {
+            FmtSpec::Zero(_) => (
+                matches!(t, Ty::Int | Ty::I128),
+                "0 を補う `:0N` は int・i128 に使う",
+            ),
+            FmtSpec::Prec(_) => (
+                matches!(t, Ty::Float | Ty::F80),
+                "小数点以下の桁数 `:.N` は float・f80 に使う。整数なら `float(x)` にする",
+            ),
+        };
+        if !ok && !matches!(t, Ty::Error | Ty::Never) {
+            let d = Diagnostic::new(
+                codes::BAD_FMT,
+                self.span(x.id),
+                format!("桁数の指定 `{f}` は `{}` に使えない", self.show(t)),
+            )
+            .help(help);
+            self.push(d);
         }
     }
 
@@ -594,7 +618,7 @@ impl Checker<'_> {
             HirExprKind::Var(s) => self.gen_const(*s, e),
             HirExprKind::FStr(parts) => {
                 for p in parts {
-                    if let HirFStrPart::Expr(x) = p {
+                    if let HirFStrPart::Expr(x, spec) = p {
                         self.expr(x);
                         let t = self.ty(x.id).clone();
                         if !t.is_error() && t != Ty::Never && !strable(&t) {
@@ -605,6 +629,8 @@ impl Checker<'_> {
                             )
                             .help("数値・modint・bool・char・str と、それらのタプル・配列を入れられる");
                             self.push(d);
+                        } else if let Some(f) = spec {
+                            self.fmt_spec(x, &t, *f);
                         }
                     }
                 }
@@ -997,7 +1023,7 @@ impl Checker<'_> {
                     }
                 }
                 let rt = self.ty(recv.id).clone();
-                if name == "sort_by_key"
+                if matches!(name, "sort_by_key" | "sorted_by_key")
                     && let Some(k) = args.first().and_then(|a| self.closure_ret(&a.value))
                 {
                     self.needs(name, &k, true, self.span(e.id));

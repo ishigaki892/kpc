@@ -206,6 +206,7 @@ impl CExpr {
 
 /// 純粋な補助関数（数値の計算だけをするもの）の名前の接頭辞。
 const PURE_HELPERS: &[&str] = &[
+    "const_cast<",
     "kp_idx",
     "kp_len",
     "kp_to_",
@@ -467,7 +468,7 @@ impl RuntimeId {
             Iter => (&[Range, Idx], &[Fail]),
             Modint => (&[Out, In], &[Fail]),
             Comb => (&[Modint], &[Fail]),
-            Acl => (&[Core], &[Fail]),
+            Acl => (&[Core], &[Fail, Conv]),
             Dbg => (&[Fail, Out], &[]),
             Depth => (&[Fail], &[]),
             Stack => (&[Core], &[]),

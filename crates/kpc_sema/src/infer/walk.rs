@@ -545,7 +545,7 @@ impl Infer<'_> {
             HirExprKind::Str(_) => self.known(Shape::Str),
             HirExprKind::FStr(parts) => {
                 for p in parts {
-                    if let HirFStrPart::Expr(x) = p {
+                    if let HirFStrPart::Expr(x, _) = p {
                         self.expr(x);
                     }
                 }
@@ -553,7 +553,11 @@ impl Infer<'_> {
             }
             HirExprKind::Var(s) => self.sym_var(*s),
             HirExprKind::Const { which, .. } => match which {
-                BuiltinConst::Inf => self.new_var(State::Open(Lower::IntLit), true),
+                BuiltinConst::Inf => {
+                    let v = self.new_var(State::Open(Lower::IntLit), true);
+                    self.infs.push((self.here(e.id), v, self.span(e.id)));
+                    v
+                }
                 BuiltinConst::IntMin | BuiltinConst::IntMax => self.int(),
                 BuiltinConst::I128Min | BuiltinConst::I128Max => {
                     self.known(Shape::Num(NumTy::I128))
@@ -972,6 +976,9 @@ impl Infer<'_> {
             }
             _ => {
                 let out = self.open();
+                if op == BinOp::Mul && self.is_const_expr(lhs) && self.is_const_expr(rhs) {
+                    self.const_muls.insert(e.id);
+                }
                 self.watch(
                     Deferred::Arith {
                         op,
@@ -987,6 +994,21 @@ impl Infer<'_> {
                 );
                 out
             }
+        }
+    }
+
+    /// 値が書いた時点で決まっている整数の式か。
+    fn is_const_expr(&self, e: &HirExpr) -> bool {
+        match &e.kind {
+            HirExprKind::Int { .. } => true,
+            HirExprKind::Var(s) => {
+                matches!(self.hir.sym(*s).kind, SymbolKind::Const(_))
+            }
+            HirExprKind::Paren(x) | HirExprKind::Unary { expr: x, .. } => self.is_const_expr(x),
+            HirExprKind::Binary { lhs, rhs, .. } => {
+                self.is_const_expr(lhs) && self.is_const_expr(rhs)
+            }
+            _ => false,
         }
     }
 

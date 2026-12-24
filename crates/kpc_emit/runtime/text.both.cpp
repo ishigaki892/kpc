@@ -78,3 +78,29 @@ inline std::string kp_str_lower(std::string s) {
     }
     return s;
 }
+// 数字の文字列を整数にする。先頭に符号を 1 つ書ける。
+template <class T>
+inline T kp_str_to_int(const std::string& s) {
+    std::size_t i = !s.empty() && (s[0] == '-' || s[0] == '+') ? 1 : 0;
+    bool neg = i == 1 && s[0] == '-';
+    T r = 0;
+    for (; i < s.size(); i++) {
+        T d = (T)(s[i] - '0');
+        r = r * 10 + (neg ? -d : d);
+    }
+    return r;
+}
+// f 文字列の桁数の指定。`:0N` は符号も含めて N 文字になるまで 0 を補い、`:.N` は小数点以下 N 桁にする。
+inline std::string kp_fmt_zero(const std::string& s, i64 n) {
+    std::size_t i = !s.empty() && s[0] == '-' ? 1 : 0;
+    if ((i64)s.size() >= n) {
+        return s;
+    }
+    return s.substr(0, i) + std::string((std::size_t)n - s.size(), '0') + s.substr(i);
+}
+template <class T>
+inline std::string kp_fmt_prec(T x, i64 n) {
+    std::ostringstream o;
+    o << std::fixed << std::setprecision((int)n) << x;
+    return o.str();
+}

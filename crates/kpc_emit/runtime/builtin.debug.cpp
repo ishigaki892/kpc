@@ -147,7 +147,36 @@ inline std::vector<R> kp_rotate_ccw_c(const std::vector<R>& g, kp_span sp) {
     return kp_rotate_ccw<R>(g);
 }
 template <class T>
+inline T kp_sum_step(const T& a, const T& b, const char* what, kp_span sp) {
+    if constexpr (std::is_same_v<T, i64> || std::is_same_v<T, i128>) {
+        T r = 0;
+        if (__builtin_add_overflow(a, b, &r)) {
+            kp_fail(sp, "X0003", std::string("整数のオーバーフローです (") + what + ")");
+        }
+        return r;
+    } else {
+        return a + b;
+    }
+}
+template <class T>
+inline std::vector<T> kp_prefix_c(const std::vector<T>& a, kp_span sp) {
+    std::vector<T> r(a.size() + 1);
+    for (std::size_t i = 0; i < a.size(); i++) {
+        r[i + 1] = kp_sum_step<T>(r[i], a[i], "prefix", sp);
+    }
+    return r;
+}
+template <class T>
 inline std::vector<std::vector<T>> kp_prefix2d_c(const std::vector<std::vector<T>>& g, kp_span sp) {
     kp_grid_check<std::vector<T>>(g, "prefix2d", sp);
-    return kp_prefix2d<T>(g);
+    std::size_t w = g.empty() ? 0 : g[0].size();
+    std::vector<std::vector<T>> r(g.size() + 1, std::vector<T>(w + 1));
+    for (std::size_t i = 0; i < g.size(); i++) {
+        T s = 0;
+        for (std::size_t j = 0; j < w; j++) {
+            s = kp_sum_step<T>(s, g[i][j], "prefix2d", sp);
+            r[i + 1][j + 1] = kp_sum_step<T>(r[i][j + 1], s, "prefix2d", sp);
+        }
+    }
+    return r;
 }

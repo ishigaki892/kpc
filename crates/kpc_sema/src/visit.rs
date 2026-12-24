@@ -28,7 +28,7 @@ pub fn expr_in<'a>(hir: &'a Hir, e: &'a HirExpr, cl: bool, f: &mut dyn FnMut(Nod
         | HirExprKind::Return(None) => {}
         HirExprKind::FStr(parts) => {
             for p in parts {
-                if let HirFStrPart::Expr(c) = p {
+                if let HirFStrPart::Expr(c, _) = p {
                     x(c);
                 }
             }

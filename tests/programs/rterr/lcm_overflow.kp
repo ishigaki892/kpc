@@ -1,0 +1,2 @@
+print(lcm(4, 6))
+print(lcm(INT_MAX, INT_MAX - 1))

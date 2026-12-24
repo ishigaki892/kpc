@@ -1,0 +1,3 @@
+s = "12a"
+print(int("12"))
+print(int(s))

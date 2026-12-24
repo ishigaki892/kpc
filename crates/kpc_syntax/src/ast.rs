@@ -3,6 +3,7 @@
 //! 書かれたとおりの木。式・文・左辺・パターン・型・read の型・定義・仮引数・分岐・識別子の
 //! どのノードにも [`NodeId`] を持たせ、位置は [`Ast::spans`] に分けて持つ（9 章）。
 
+use crate::token::FmtSpec;
 use kpc_base::{Span, StrId, Sym};
 
 /// ノードの通し番号。構文解析が作った順に 0 から振る（9.1）。
@@ -478,7 +479,8 @@ pub enum ExprKind {
 #[derive(Clone, PartialEq, Debug)]
 pub enum FStrPart {
     Text(StrId),
-    Expr(Expr),
+    /// 埋め込み式と桁数の指定。
+    Expr(Expr, Option<FmtSpec>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -497,7 +499,8 @@ pub struct Arg {
 #[derive(Clone, PartialEq, Debug)]
 pub struct ClosureParam {
     pub id: NodeId,
-    pub name: Ident,
+    /// 名前・`_`・タプルの分解 `(i, x)`。
+    pub pat: ForPat,
     pub ty: Option<TypeExpr>,
 }
 

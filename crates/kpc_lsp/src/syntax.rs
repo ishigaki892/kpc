@@ -668,6 +668,7 @@ pub fn colored_tokens(snap: &Snapshot, names: &dyn Fn(Span) -> Option<(u32, u32)
             | TokenKind::Str(_)
             | TokenKind::FStrStart
             | TokenKind::FStrText(_)
+            | TokenKind::FStrSpec(_)
             | TokenKind::FStrEnd => Some((ty("string"), 0)),
             TokenKind::Label(_) => Some((ty("label"), 0)),
             TokenKind::Punct(p) if is_operator(p) => Some((ty("operator"), 0)),

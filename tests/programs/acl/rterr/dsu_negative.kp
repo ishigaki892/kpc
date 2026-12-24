@@ -1,0 +1,3 @@
+n = -1
+d = dsu(n)
+print(d.size(0))

@@ -270,7 +270,7 @@ impl Builder<'_, '_> {
         match &e.kind {
             HirExprKind::FStr(parts) => {
                 for p in parts {
-                    if let HirFStrPart::Expr(c) = p {
+                    if let HirFStrPart::Expr(c, _) = p {
                         go(self, c);
                     }
                 }

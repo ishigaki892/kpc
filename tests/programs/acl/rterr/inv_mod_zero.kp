@@ -1,0 +1,2 @@
+m = 0
+print(inv_mod(3, m))

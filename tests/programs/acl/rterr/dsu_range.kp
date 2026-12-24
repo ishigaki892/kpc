@@ -1,0 +1,4 @@
+d = dsu(3)
+d.merge(0, 1)
+print(d.size(0))
+print(d.same(1, 5))

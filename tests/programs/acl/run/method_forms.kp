@@ -1,0 +1,14 @@
+fn total(fw, n) { fw.sum(0..n) + fw.sum(0, 1) }
+f = fenwick(4)
+for i in 0..4 { f.add(i, i + 1) }
+print(total(f, 4))
+testcases {
+    g = fenwick(3)
+    fn inner(k) { g.sum(0, k) }
+    g.add(1, 5)
+    print(inner(3))
+}
+a = [5, 3, 5]
+print(a.find(|x| x > 9, -1), a.find(|x| x < 5), a.argmax(), a.argmin(), a.sorted(), a.reversed(), a.prefix())
+print(a.fold(0, |s, x| s * 10 + x), a.max_by_key(|x| -x), a.min_by_key(|x| -x), a.sum(), a.max(), a.min(), a.count(5), a.index(3))
+print(a.rle(), [true].all(), [false].any(), a.sorted_by_key(|x| -x), f"{-5:04} {2.0:.3}")

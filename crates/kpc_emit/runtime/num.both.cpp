@@ -123,3 +123,13 @@ inline bool kp_bit_i64(i64 x, i64 i) {
 inline bool kp_bit_i128(i128 x, i64 i) {
     return ((u128)x >> i & 1) != 0;
 }
+// あふれた分を捨てる（2^64 で割った余りを符号付きで読む）計算。ハッシュなどに使う。
+inline i64 kp_wrapping_add(i64 a, i64 b) {
+    return (i64)((u64)a + (u64)b);
+}
+inline i64 kp_wrapping_sub(i64 a, i64 b) {
+    return (i64)((u64)a - (u64)b);
+}
+inline i64 kp_wrapping_mul(i64 a, i64 b) {
+    return (i64)((u64)a * (u64)b);
+}

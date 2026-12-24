@@ -586,14 +586,33 @@ impl Builder<'_> {
                         CExpr::Lit(CLit::Str(self.strs.get(*s).to_vec())),
                     ));
                 }
-                HirFStrPart::Expr(x) => {
+                HirFStrPart::Expr(x, spec) => {
                     let t = self.ty_of(cx, x);
                     let l = self.expr(cx, x);
                     pre.extend(l.pre);
                     match l.val {
                         Val::Expr(e) => {
-                            let f = self.tostr_fn(&t);
-                            pre.push(append(&v, CExpr::call(f, vec![e])));
+                            let s = match spec {
+                                Some(FmtSpec::Prec(n)) => {
+                                    self.use_rt(RuntimeId::Text);
+                                    CExpr::Call {
+                                        f: "kp_fmt_prec".into(),
+                                        targs: vec![self.cty(&t)],
+                                        args: vec![e, CExpr::Lit(CLit::Int(*n as i64))],
+                                        pos: None,
+                                    }
+                                }
+                                _ => CExpr::call(self.tostr_fn(&t), vec![e]),
+                            };
+                            let s = match spec {
+                                Some(FmtSpec::Zero(n)) => {
+                                    self.use_rt(RuntimeId::Text);
+                                    let n = CExpr::Lit(CLit::Int(*n as i64));
+                                    CExpr::call("kp_fmt_zero", vec![s, n])
+                                }
+                                _ => s,
+                            };
+                            pre.push(append(&v, s));
                         }
                         Val::Unit => unreachable!(),
                         Val::Never => return never(pre),

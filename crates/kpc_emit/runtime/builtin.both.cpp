@@ -27,6 +27,12 @@ inline C kp_sorted(C a) {
     std::sort(a.begin(), a.end(), L{});
     return a;
 }
+// 自作の `fn <` で並べるとき。等しいとみなす要素どうしの順を変えない。
+template <class C, class L>
+inline C kp_stable_sorted(C a) {
+    std::stable_sort(a.begin(), a.end(), L{});
+    return a;
+}
 template <class T>
 inline std::vector<T> kp_prefix(const std::vector<T>& a) {
     std::vector<T> r(a.size() + 1);

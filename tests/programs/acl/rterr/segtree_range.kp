@@ -1,0 +1,3 @@
+seg = segtree([1, 2, 3], op = |a, b| a + b, e = 0)
+print(seg.prod(0, 3))
+print(seg.prod(2, 1))

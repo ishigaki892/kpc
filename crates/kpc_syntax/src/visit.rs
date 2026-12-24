@@ -256,7 +256,7 @@ pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expr) {
         | ExprKind::Error => {}
         ExprKind::FStr(parts) => {
             for p in parts {
-                if let FStrPart::Expr(e) = p {
+                if let FStrPart::Expr(e, _) = p {
                     v.visit_expr(e);
                 }
             }
@@ -361,7 +361,7 @@ pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expr) {
         ExprKind::Closure { params, body } => {
             for p in params {
                 v.visit_id(p.id);
-                v.visit_ident(&p.name);
+                v.visit_for_pat(&p.pat);
                 if let Some(t) = &p.ty {
                     v.visit_type(t);
                 }

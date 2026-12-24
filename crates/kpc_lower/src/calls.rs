@@ -204,12 +204,12 @@ impl Builder<'_> {
                 };
                 self.use_rt(RuntimeId::Builtin);
                 let l = self.less_ty(&el);
-                call(
-                    "kp_sorted",
-                    vec![self.cty(&atys[0]), CType::Named(l)],
-                    vs,
-                    None,
-                )
+                let f = if self.user_less(&el) {
+                    "kp_stable_sorted"
+                } else {
+                    "kp_sorted"
+                };
+                call(f, vec![self.cty(&atys[0]), CType::Named(l)], vs, None)
             }
             Builtin::Reversed => {
                 self.use_rt(RuntimeId::Builtin);
@@ -270,7 +270,7 @@ impl Builder<'_> {
                     unreachable!()
                 };
                 self.use_rt(RuntimeId::Builtin);
-                call("kp_prefix", vec![self.cty(el)], vs, None)
+                call("kp_prefix", vec![self.cty(el)], vs, pos)
             }
             Builtin::Compress => {
                 let Ty::Vec(el) = &atys[0] else {
@@ -461,7 +461,12 @@ impl Builder<'_> {
             Builtin::Gcd | Builtin::Lcm => {
                 self.use_rt(RuntimeId::Num);
                 let n = if b == Builtin::Gcd { "gcd" } else { "lcm" };
-                call(&format!("kp_{n}_{}", int_suffix(&ty)), vec![], vs, None)
+                let pos = if b == Builtin::Lcm { pos } else { None };
+                call(&format!("kp_{n}_{}", int_suffix(&ty)), vec![], vs, pos)
+            }
+            Builtin::WrappingAdd | Builtin::WrappingSub | Builtin::WrappingMul => {
+                self.use_rt(RuntimeId::Num);
+                call(&format!("kp_{}", b.name()), vec![], vs, None)
             }
             Builtin::FloorDiv | Builtin::CeilDiv => {
                 self.use_rt(RuntimeId::Div);
@@ -682,6 +687,15 @@ impl Builder<'_> {
             (Ty::Int, Ty::Mint(_) | Ty::Dmint(_)) => {
                 CExpr::Cast(CType::I64, Box::new(mcall_val(x)))
             }
+            (Ty::Int | Ty::I128, Ty::Str) => {
+                self.use_rt(RuntimeId::Text);
+                CExpr::Call {
+                    f: "kp_str_to_int".into(),
+                    targs: vec![self.cty(&to)],
+                    args: vec![x],
+                    pos: Some(pos),
+                }
+            }
             (Ty::Int, _) => {
                 let x = self.pure_or_temp(cx, x, &from, &mut pre);
                 self.int_checked(x, &from, pos)
@@ -897,7 +911,12 @@ impl Builder<'_> {
                     ty: CType::Named(l),
                     elems: vec![],
                 });
-                unit_stmt(pre, CExpr::call("std::sort", a))
+                let f = if self.user_less(el) {
+                    "std::stable_sort"
+                } else {
+                    "std::sort"
+                };
+                unit_stmt(pre, CExpr::call(f, a))
             }
             (Ty::Vec(_) | Ty::Str, "rev") => {
                 unit_stmt(pre, CExpr::call("std::reverse", begin_end(&r)))
@@ -1015,7 +1034,7 @@ impl Builder<'_> {
                 vs.insert(0, r);
                 value(pre, helper("kp_map_get_or", vec![c], vs, None))
             }
-            (Ty::Vec(el), "sort_by_key") => {
+            (Ty::Vec(el), "sort_by_key" | "sorted_by_key") => {
                 // クロージャを一時変数に置き、安定なソートにする（7.1、14 章の仮案 3）。
                 self.use_rt(RuntimeId::Coll);
                 let ft = self.ty(cx, args[0].value.id);
@@ -1033,7 +1052,16 @@ impl Builder<'_> {
                 });
                 let less = self.less_ty(&key);
                 let st = self.elem_storage(el);
-                let r = if r.is_pure() {
+                let r = if name == "sorted_by_key" {
+                    let t = self.fresh(cx, "t");
+                    pre.push(CStmt::Decl {
+                        ty: self.cty(&rt),
+                        name: t.clone(),
+                        init: Some(r),
+                        konst: false,
+                    });
+                    CExpr::Var(t)
+                } else if r.is_pure() {
                     r
                 } else {
                     self.pure_or_temp_force(cx, r, &rt, &mut pre)
@@ -1042,17 +1070,19 @@ impl Builder<'_> {
                     ty: CType::Named(format!("kp_key_less<{}, {}, {less}>", st.cpp(), fct.cpp())),
                     elems: vec![CExpr::Unary("&", Box::new(CExpr::Var(fname)))],
                 };
-                unit_stmt(
-                    pre,
-                    CExpr::call(
-                        "std::stable_sort",
-                        vec![
-                            mcall(r.clone(), "begin", vec![]),
-                            mcall(r, "end", vec![]),
-                            cmp,
-                        ],
-                    ),
-                )
+                let sort = CExpr::call(
+                    "std::stable_sort",
+                    vec![
+                        mcall(r.clone(), "begin", vec![]),
+                        mcall(r.clone(), "end", vec![]),
+                        cmp,
+                    ],
+                );
+                if name == "sorted_by_key" {
+                    pre.push(CStmt::Expr(sort));
+                    return value(pre, r);
+                }
+                unit_stmt(pre, sort)
             }
             (Ty::Vec(el), "map") => {
                 // 前置きの文で展開する（7.1）。

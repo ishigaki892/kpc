@@ -334,7 +334,7 @@ impl Infer<'_> {
             }
             HirExprKind::FStr(parts) => {
                 for p in parts {
-                    if let HirFStrPart::Expr(x) = p {
+                    if let HirFStrPart::Expr(x, _) = p {
                         self.renumber(x);
                     }
                 }

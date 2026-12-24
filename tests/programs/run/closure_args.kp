@@ -1,0 +1,25 @@
+a = [3, 1, 2]
+print([(i, x) for (i, x) in enumerate(a)].map(|(i, x)| i * 10 + x))
+ps = [(1, ("b", 2)), (1, ("a", 5)), (0, ("z", 1))]
+ps.sort_by_key(|(k, (s, _))| (k, s))
+print(ps)
+print(ps.sorted_by_key(|(_, (_, n))| -n), len(ps))
+print(a.sorted_by_key(|x| -x), a)
+k = 100
+f = |(x, y): (int, int), z| x * y + z + k
+print(f((2, 3), 4))
+print([1, 2].map(|_| 7))
+fn sq(x) { x * x }
+fn add(a, b) { a + b }
+fn key(p) { p.1.1 }
+print(a.map(sq), a.fold(0, add), fold(a, 10, add), a.max_by_key(sq))
+print(ps.sorted_by_key(key))
+print([1.5, 2.0].map(sq))
+fn twice(g, x) { g(g(x)) }
+print(twice(sq, 3))
+seg = segtree([1, 5, 2], op = add, e = 0)
+print(seg.prod(0, 3))
+fn big(p) { p > 1 }
+print(a.find(big))
+memo fn fib(n) { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+print([0, 10, 50].map(fib))

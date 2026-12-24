@@ -1,0 +1,5 @@
+fw = fenwick(3)
+fw.add(0, INT_MAX)
+fw.add(1, INT_MAX)
+print(fw.sum(1, 2))
+print(fw.sum(0, 2))

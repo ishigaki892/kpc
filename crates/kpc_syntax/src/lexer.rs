@@ -3,7 +3,7 @@
 //! ソースのバイト列を一度に読み、トークンの配列を返す。誤りは診断を 1 つ記録して
 //! `Error` トークン（または値を埋めたトークン）にし、読み続ける。最後は必ず `Eof` 1 つ。
 
-use crate::token::{Keyword, Punct, Token, TokenKind};
+use crate::token::{FmtSpec, Keyword, Punct, Token, TokenKind};
 use kpc_base::{Code, Diagnostic, DiagnosticSink, Interner, Span, Stage, StrTable};
 
 /// ソースをトークン列にする。`interner` は [`crate::token::new_interner`] で作ったもの。
@@ -411,6 +411,15 @@ impl<'a> Lexer<'a> {
         };
         self.pos += len;
         let sp = self.span(lo, self.pos);
+        if p == Punct::Colon
+            && self
+                .fstack
+                .last()
+                .is_some_and(|f| f.in_expr && f.depth == 0)
+            && self.fstr_spec(lo)
+        {
+            return;
+        }
         if let Some(frame) = self.fstack.last_mut()
             && frame.in_expr
         {
@@ -921,6 +930,35 @@ impl<'a> Lexer<'a> {
             open: sp,
             expr_open: sp,
         });
+    }
+
+    /// 埋め込み式の深さ 0 の `:` の後の桁数の指定（`:02`、`:.3`）。指定の形でなければ何もせず
+    /// false を返す（クロージャの型注釈の `:` など）。
+    fn fstr_spec(&mut self, lo: usize) -> bool {
+        if !matches!(self.peek(), Some(b'0'..=b'9' | b'.')) {
+            return false;
+        }
+        let from = self.pos;
+        while matches!(self.peek(), Some(b'0'..=b'9' | b'.')) {
+            self.pos += 1;
+        }
+        let text = std::str::from_utf8(&self.src[from..self.pos]).expect("ASCII");
+        let num = |s: &str| s.parse::<u8>().ok().filter(|n| *n <= 100);
+        let spec = match (text.strip_prefix('.'), text.strip_prefix('0')) {
+            (Some(n), _) => num(n).map(FmtSpec::Prec),
+            (_, Some(n)) => num(n).filter(|n| *n > 0).map(FmtSpec::Zero),
+            _ => None,
+        };
+        let sp = self.span(lo, self.pos);
+        match spec.filter(|_| self.peek() == Some(b'}')) {
+            Some(s) => self.emit(TokenKind::FStrSpec(s), sp),
+            None => self.diag(
+                Diagnostic::new(code(14), sp, "f 文字列の桁数の指定の形が違う").help(
+                    "`{x:02}`（0 を補って 2 文字）か `{x:.3}`（小数点以下 3 桁）と書く。桁数は 100 まで",
+                ),
+            ),
+        }
+        true
     }
 
     /// f 文字列の文字列の部分を、`"`・`{`・行末のいずれかまで読む。

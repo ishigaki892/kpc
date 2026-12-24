@@ -17,7 +17,7 @@ use crate::hir::*;
 use crate::ty::NumTy;
 use crate::typed::*;
 use kpc_base::{Code, DiagnosticSink, Interner, Span};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use store::{Flow, Lookup, Shape, TyVar, VarData};
 
 /// 型推論のエラーと警告（型推論 8.3）。
@@ -51,6 +51,8 @@ pub mod codes {
     pub const SEALED: Code = Code::new(Stage::T, 26);
     pub const UNCALLED: Code = Code::new(Stage::T, 1001);
     pub const INT_DIV_TO_FLOAT: Code = Code::new(Stage::T, 1002);
+    pub const INT_MUL_TO_I128: Code = Code::new(Stage::T, 1003);
+    pub const INF_TO_MODINT: Code = Code::new(Stage::T, 1004);
 }
 
 /// 1 つの関数のインスタンスの上限（6.4）。
@@ -88,6 +90,8 @@ pub fn infer(hir: &Hir, interner: &Interner, sink: &mut DiagnosticSink) -> Typed
         chain_lookups: HashMap::new(),
         index_lookup: HashMap::new(),
         char_as_int: Vec::new(),
+        const_muls: HashSet::new(),
+        infs: Vec::new(),
         memo_clears: Vec::new(),
         reassigns: HashMap::new(),
         reassigning: None,
@@ -432,6 +436,10 @@ struct Infer<'a> {
     index_lookup: HashMap<u32, u32>,
     /// 演算で `Char` を `Int` として扱った式（7.2 の 6）。
     char_as_int: Vec<Node>,
+    /// 両辺が定数の掛け算（T1003 を出さない）。
+    const_muls: HashSet<NodeId>,
+    /// `INF` を書いた位置（T1004）。
+    infs: Vec<(Node, TyVar, Span)>,
     memo_clears: Vec<(Node, FnId)>,
     /// 前からある変数への代入。(変数の型変数, 右辺の位置) → 変数と `let` の書き方（T0001 の説明用）。
     reassigns: HashMap<(TyVar, u32, u32), (SymbolId, Option<String>)>,

@@ -49,6 +49,7 @@ pub fn builtin(b: Builtin) -> Doc {
 fn builtin_cost(b: Builtin) -> &'static str {
     use Builtin as B;
     match b {
+        B::WrappingAdd | B::WrappingSub | B::WrappingMul => "O(1)",
         B::Len | B::Popcount | B::Isqrt | B::FloorDiv | B::CeilDiv | B::Rand | B::RandChoice => {
             "O(1)"
         }
@@ -299,6 +300,18 @@ fn builtin_text(b: Builtin) -> Doc {
         B::Exp => d("exp(x: float | f80) -> 同じ型", "e の x 乗"),
         B::Gcd => d("gcd(a: Z, b: Z) -> Z", "最大公約数"),
         B::Lcm => d("lcm(a: Z, b: Z) -> Z", "最小公倍数"),
+        B::WrappingAdd => d(
+            "wrapping_add(a: int, b: int) -> int",
+            "あふれた分を捨てる足し算（2^64 で割った余り）。デバッグ用でもエラーにならない",
+        ),
+        B::WrappingSub => d(
+            "wrapping_sub(a: int, b: int) -> int",
+            "あふれた分を捨てる引き算（2^64 で割った余り）。デバッグ用でもエラーにならない",
+        ),
+        B::WrappingMul => d(
+            "wrapping_mul(a: int, b: int) -> int",
+            "あふれた分を捨てる掛け算（2^64 で割った余り）。ハッシュの計算などに使う。デバッグ用でもエラーにならない",
+        ),
         B::FloorDiv => d(
             "floor_div(a: Z, b: Z) -> Z",
             "負の無限大の方向に丸めた割り算（`/` と同じ）",
@@ -603,7 +616,7 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
     match (r, name) {
         (R::Vec, "push" | "pop")
         | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
-        (R::Vec, "sort" | "sort_by_key") => "O(n log n)",
+        (R::Vec, "sort" | "sort_by_key" | "sorted_by_key") => "O(n log n)",
         (R::Num, "max" | "min" | "abs_diff") => "O(1)",
         (R::Num, "bit") => "O(1)",
         (R::Vec, "insert" | "remove_at" | "count" | "index") => "O(n)",
@@ -747,6 +760,10 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Str, "rev") => d("s.rev()", "文字列をその場で逆順にする（値を返さない）"),
         (R::Vec | R::Other, "rev") => d("a.rev()", "配列をその場で逆順にする（値を返さない）"),
         (R::Vec | R::Other, "dedup") => d("a.dedup()", "隣り合う同じ要素を 1 つにする"),
+        (R::Vec | R::Other, "sorted_by_key") => d(
+            "a.sorted_by_key(f: |x: T| -> K) -> [T]",
+            "f の値の昇順に並べた新しい配列（安定）。a は変わらない",
+        ),
         (R::Vec | R::Other, "sort_by_key") => d(
             "a.sort_by_key(f: |x: T| -> K)",
             "キー `f(x)` の昇順にその場で並べる",

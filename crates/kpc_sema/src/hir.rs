@@ -6,6 +6,7 @@
 
 use kpc_base::{Span, StrId, Sym};
 pub use kpc_syntax::ast::{BinOp, CmpOp, CollKw, CompoundOp, NodeId, PassMode, RangeLit, UnOp};
+pub use kpc_syntax::token::FmtSpec;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct SymbolId(pub u32);
@@ -138,6 +139,8 @@ pub struct Settings {
 
 pub struct Hir {
     pub symbols: Vec<Symbol>,
+    /// 変換器が作った、ソースに名前の無い仮引数（`|(i, x)|`・`a.map(f)`）。エディタには出さない。
+    pub hidden: std::collections::BTreeSet<SymbolId>,
     pub fns: Vec<HirFn>,
     pub closures: Vec<HirClosure>,
     pub testcases: Vec<HirTestcases>,
@@ -489,6 +492,9 @@ pub enum Builtin {
     Prefix2d,
     Gcd,
     Lcm,
+    WrappingAdd,
+    WrappingSub,
+    WrappingMul,
     FloorDiv,
     CeilDiv,
     Rand,
@@ -595,6 +601,9 @@ impl Builtin {
         ("prefix2d", Builtin::Prefix2d),
         ("gcd", Builtin::Gcd),
         ("lcm", Builtin::Lcm),
+        ("wrapping_add", Builtin::WrappingAdd),
+        ("wrapping_sub", Builtin::WrappingSub),
+        ("wrapping_mul", Builtin::WrappingMul),
         ("floor_div", Builtin::FloorDiv),
         ("ceil_div", Builtin::CeilDiv),
         ("rand", Builtin::Rand),
@@ -693,6 +702,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "rev",
     "dedup",
     "sort_by_key",
+    "sorted_by_key",
     "map",
     "push_front",
     "push_back",
@@ -820,7 +830,7 @@ pub struct HirArg {
 #[derive(Clone, PartialEq, Debug)]
 pub enum HirFStrPart {
     Text(StrId),
-    Expr(HirExpr),
+    Expr(HirExpr, Option<FmtSpec>),
 }
 
 #[derive(Clone, PartialEq, Debug)]

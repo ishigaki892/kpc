@@ -53,7 +53,7 @@ print(b)                // → 7 3 5
 | 真偽値 | `true`、`false` |
 | 文字（1 バイト） | `'a'`、`'\n'` |
 | 文字列 | `"abc"`、`"""複数行"""`（エスケープを解かない） |
-| f 文字列 | `f"{x} + {y + 1}"`（波括弧そのものは `{{` と `}}`。桁数の指定は無い） |
+| f 文字列 | `f"{x} + {y + 1}"`（波括弧そのものは `{{` と `}}`）。`{x:02}` は 0 を補って 2 文字、`{y:.3}` は小数点以下 3 桁 |
 | 組み込み定数 | `INF`、`INT_MIN`、`INT_MAX`、`I128_MIN`、`I128_MAX`、`PI`、`E`、`DIR4`、`DIR8` |
 
 - `INF` は `int` なら 2×10^18、`i128` なら 2×10^36、`float` と `f80` なら無限大。届かないかどうかは `is_inf(x)` で調べる
@@ -74,6 +74,7 @@ print(b)                // → 7 3 5
 - 型を書くときは `x: i128 = 0`、`a: [int] = []`。必要なのは、空の配列に一度も要素を入れないときなど、型が決まらない場合だけ
 - 広い型へは自動で変わる（`int` → `i128` → `float` → `f80`、`int` → `mint`）
 - 狭い型へは `int(x)`、`floor(x)`、`ceil(x)`、`round(x)`、`char(x)` で変える。収まらなければエラー
+- 数字の文字列は `int(s)`、`i128(s)` で整数にする
 - `char` と整数の計算は `int` になる（`c - '0'`）
 
 ## 5. 変数と代入
@@ -264,6 +265,8 @@ print(sq(9))                             // → 81
 - 最後の行が式ならそれが戻り値になる。返したくないときは末尾に `;` を付ける
 - 関数の中に関数を書くと、外側の変数を使ったまま再帰できる
 - クロージャは再帰できない。再帰には `fn` を使う
+- クロージャの引数ではタプルを分けて受けられる：`ps.map(|(i, x)| i * x)`
+- クロージャを渡す所には関数の名前も書ける：`a.map(f)` は `a.map(|x| f(x))` と同じ（`ref` の引数がある関数は渡せない）
 
 **メモ化**は `memo` を付けるだけ。
 
@@ -313,7 +316,7 @@ print(int(d), d == Dir::L)     // → 2 true
 
 | 型 | 作り方 | 主な操作 |
 | --- | --- | --- |
-| `[T]` | `[1, 2]`、`[0; n]` | `push` `pop` `insert(i, x)` `remove_at(i)` `extend` `sort` `sort_by_key` `rev` `dedup` `map` `count` `index` |
+| `[T]` | `[1, 2]`、`[0; n]` | `push` `pop` `insert(i, x)` `remove_at(i)` `extend` `sort` `sort_by_key` `sorted_by_key` `rev` `dedup` `map` `count` `index` |
 | `deque<T>` | `deque[1, 2]` | `push_front` `push_back` `pop_front` `pop_back` |
 | `set<T>` | `set[3, 1]` | `insert` `remove` `min` `max` `ge` `gt` `le` `lt` |
 | `multiset<T>` | `multiset[1, 1]` | `insert` `remove_one` `remove_all` `count`、探索は `set` と同じ |
@@ -436,7 +439,7 @@ print(sqrt(2))                 // → 1.414
 | 集計 | `len` `sum` `max` `min` `all` `any` `argmax` `argmin` `max_by_key` `min_by_key` `fold(a, init, f)` `mex` |
 | 並べ替え・検索 | `sorted` `reversed` `lower_bound(a, x)` `upper_bound(a, x)` `find(a, f)` `next_permutation(a)` `lis(a)` |
 | 変換 | `prefix`（累積和） `prefix2d` `compress`（座標圧縮） `rle` `digits` `from_digits` `transpose` `rotate_cw` `rotate_ccw` `utf8_chars` |
-| 整数 | `abs` `abs_diff` `gcd` `lcm` `isqrt` `icbrt` `floor_div` `ceil_div` `popcount` `bit_length` `ctz` `x.bit(i)` |
+| 整数 | `abs` `abs_diff` `gcd` `lcm` `wrapping_add` `wrapping_sub` `wrapping_mul`（2^64 で割った余り。ハッシュ用） `isqrt` `icbrt` `floor_div` `ceil_div` `popcount` `bit_length` `ctz` `x.bit(i)` |
 | 数論 | `is_prime` `primes` `factorize` `divisors` `comb` `perm` `pow_mod` `inv_mod` `crt` `floor_sum` |
 | 小数 | `sqrt` `pow` `exp` `log` `log2` `log10` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `hypot` |
 | 乱数 | `rand(lo, hi)`（両端を含む） `shuffle` `rand_choice` |
@@ -448,7 +451,24 @@ print(sqrt(2))                 // → 1.414
 | そのほかの ACL | `convolution` `scc_graph(n)` `max_flow(n)` `mcf_graph(n)` `two_sat(n)` |
 
 - `max(a, b)`・`min(a, b)`・`abs_diff(a, b)` は `a.max(b)` のようにも書ける
-- その場で変えるものと新しい値を返すものがある：`a.sort()` と `sorted(a)`、`a.rev()` と `reversed(a)`
+- その場で変えるものと新しい値を返すものがある：`a.sort()` と `sorted(a)`、`a.sort_by_key(f)` と `a.sorted_by_key(f)`、`a.rev()` と `reversed(a)`
+
+配列 `a` をまとめて扱うものは、次の形で書ける（× の形は無い）。
+
+| 関数の形 | メソッドの形 | 返すもの |
+| --- | --- | --- |
+| × | `a.map(f)` | 各要素に `f` を当てた配列 |
+| × | `a.sort_by_key(f)` | 無し（その場で並べ替える。同じキーなら元の順） |
+| × | `a.sorted_by_key(f)` | 並べ替えた新しい配列（同じキーなら元の順） |
+| `sorted(a)` | `a.sorted()` | 並べ替えた新しい配列 |
+| `reversed(a)` | `a.reversed()` | 逆順の新しい配列 |
+| `fold(a, init, f)` | `a.fold(init, f)` | `f(f(init, a[0]), a[1])` …… の値 |
+| `find(a, f)`、`find(a, f, d)` | `a.find(f)`、`a.find(f, d)` | `f` が真になる最初の要素（無ければ `d`。`d` も無ければエラー） |
+| `max_by_key(a, f)`、`min_by_key(a, f)` | `a.max_by_key(f)`、`a.min_by_key(f)` | `f` の値が最大・最小の要素 |
+| `argmax(a)`、`argmin(a)` | `a.argmax()`、`a.argmin()` | 最大・最小の要素の添字 |
+| `sum(a)` `max(a)` `min(a)` `all(a)` `any(a)` | `a.sum()` など | 集計した値 |
+| `prefix(a)` `compress(a)` `rle(a)` | `a.prefix()` など | 累積和・座標圧縮・連長圧縮 |
+| × | `a.count(x)`、`a.index(x)` | 個数・最初の位置（どちらも関数ではなく値を渡す） |
 
 ```kp
 uf = dsu(4)

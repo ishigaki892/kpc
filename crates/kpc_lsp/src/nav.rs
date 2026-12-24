@@ -370,6 +370,22 @@ impl<'a> Cx<'a> {
             .collect()
     }
 
+    /// 定義のすぐ上に続けて書いた `///` の行（7.2）。1 行を 1 段落にする。
+    fn doc_comment(&self, def: Span) -> Vec<String> {
+        let head = self.span_text(Span::new(0, def.lo));
+        let mut lines: Vec<&str> = head.split('\n').collect();
+        lines.pop(); // 定義のある行
+        let mut out: Vec<String> = lines
+            .iter()
+            .rev()
+            .map_while(|l| l.trim().strip_prefix("///"))
+            .map(|l| l.trim().to_string())
+            .collect();
+        out.reverse();
+        out.retain(|l| !l.is_empty());
+        out
+    }
+
     fn span_text(&self, s: Span) -> &str {
         std::str::from_utf8(&self.snap.index.text()[s.lo as usize..s.hi as usize]).unwrap_or("")
     }
@@ -402,7 +418,12 @@ pub fn hover(v: &View, pos: lt::Position) -> Option<lt::Hover> {
                     });
                     builtin_docs::method(recv, m).map(Cx::doc)
                 }
-                _ => cx.target_hover(t),
+                _ => cx.target_hover(t).map(|(c, mut n)| {
+                    if let Some(d) = cx.ix.defs.get(t) {
+                        n.splice(0..0, cx.doc_comment(*d));
+                    }
+                    (c, n)
+                }),
             };
             if let Some(h) = h {
                 parts.push(h);

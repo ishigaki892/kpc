@@ -27,3 +27,22 @@ inline i64 kp_str_index_c(const std::string& s, const std::string& t, kp_span sp
     }
     return i;
 }
+template <class T>
+inline T kp_str_to_int_c(const std::string& s, kp_span sp) {
+    std::size_t i = !s.empty() && (s[0] == '-' || s[0] == '+') ? 1 : 0;
+    bool neg = i == 1 && s[0] == '-';
+    if (i == s.size()) {
+        kp_fail(sp, "X0019", "数字の無い文字列 \"" + s + "\" は整数にできません");
+    }
+    T r = 0;
+    for (; i < s.size(); i++) {
+        if (s[i] < '0' || s[i] > '9') {
+            kp_fail(sp, "X0019", "数字でない文字のある文字列 \"" + s + "\" は整数にできません");
+        }
+        T d = (T)(s[i] - '0');
+        if (__builtin_mul_overflow(r, (T)10, &r) || __builtin_add_overflow(r, neg ? -d : d, &r)) {
+            kp_fail(sp, "X0007", "\"" + s + "\" は" + (sizeof(T) == 8 ? " int " : " i128 ") + "に収まりません");
+        }
+    }
+    return r;
+}

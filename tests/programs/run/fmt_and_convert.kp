@@ -1,0 +1,23 @@
+t = 3
+print(f"{t:02}:{7:02} {-5:04} {123:02}")
+x = 1.5
+print(f"{x:.3} {x + 0.25:.0} {x}")
+y: i128 = 5
+print(f"{y:010}|{[1, 2][0]:03}")
+print(int("123") + 1, int("-45"), int("+7"), int(""  + "0012"))
+b: i128 = i128("123456789012345678901234567890")
+print(b)
+s = "10 20 30"
+print(sum([int(w) for w in s.split(" ")]))
+print(wrapping_mul(INT_MAX, 3), wrapping_add(INT_MAX, 1), wrapping_sub(INT_MIN, 1))
+struct P { a: int, b: int }
+impl P { fn <(self, o) { self.a < o.a } }
+ps = [P(i % 3, i) for i in 0..60]
+qs = sorted(ps)
+ps.sort()
+ok = true
+for i in 1..60 {
+    if ps[i - 1].a == ps[i].a && ps[i - 1].b > ps[i].b { ok = false }
+    if qs[i].b != ps[i].b { ok = false }
+}
+print(ok)

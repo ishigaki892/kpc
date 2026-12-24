@@ -257,10 +257,16 @@ impl Infer<'_> {
         let num = self.num_of(arg);
         let s = self.shape(arg);
         let ok = match target {
-            // int(x)：数値・char・bool・列挙型（9.2）。
+            // int(x)：数値・char・bool・列挙型・数字の文字列（9.2）。
             Shape::Num(NumTy::Int) => {
-                num.is_some() || matches!(s, Some(Shape::Char | Shape::Bool | Shape::Enum(_)))
+                num.is_some()
+                    || matches!(
+                        s,
+                        Some(Shape::Char | Shape::Bool | Shape::Enum(_) | Shape::Str)
+                    )
             }
+            // i128(s) は数字の文字列も受ける。
+            Shape::Num(NumTy::I128) if s == Some(Shape::Str) => true,
             Shape::Num(t) if !t.is_modint() => {
                 num.is_some_and(|n| !n.is_modint()) || s == Some(Shape::Char)
             }
@@ -860,6 +866,17 @@ impl Infer<'_> {
                     },
                     &[],
                 );
+                true
+            }
+            B::WrappingAdd | B::WrappingSub | B::WrappingMul => {
+                if !self.arity(b, &pos, 2, 2, span) {
+                    self.set_error(out);
+                    return true;
+                }
+                for a in &pos {
+                    self.flow_int(a);
+                }
+                self.set_out(out, Shape::Num(NumTy::Int), span);
                 true
             }
             B::Rand => {
@@ -1697,7 +1714,7 @@ impl Infer<'_> {
                         self.set_out(out, Shape::Unit, span);
                         Done(true)
                     }
-                    (CollTy::Vec, "sort_by_key") => {
+                    (CollTy::Vec, "sort_by_key" | "sorted_by_key") => {
                         if !self.method_arity(name, n, 1, 1, span) {
                             return Bad;
                         }
@@ -1710,6 +1727,11 @@ impl Infer<'_> {
                             },
                             &[args[0].var],
                         );
+                        if name == "sorted_by_key" {
+                            let v = self.vec_of(t);
+                            self.unify(out, v, span);
+                            return Done(false);
+                        }
                         self.set_out(out, Shape::Unit, span);
                         Done(true)
                     }

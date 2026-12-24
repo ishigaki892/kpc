@@ -649,10 +649,15 @@ impl<'a> Parser<'a> {
                     self.push_frame(FrameKind::FStr);
                     let saved = self.save_cond();
                     let e = self.expr();
+                    let mut spec = None;
+                    if let TokenKind::FStrSpec(s) = self.peek() {
+                        self.bump();
+                        spec = Some(s);
+                    }
                     self.expect_close(Closer::FStrExpr, open);
                     self.restore_cond(saved);
                     self.pop_frame();
-                    parts.push(FStrPart::Expr(e));
+                    parts.push(FStrPart::Expr(e, spec));
                 }
                 TokenKind::FStrEnd => {
                     self.bump();
@@ -1088,7 +1093,13 @@ impl<'a> Parser<'a> {
             self.bump(); // |
             while !self.is(Punct::Pipe) {
                 let plo = self.lo();
-                let name = self.expect_ident("クロージャの仮引数の名前");
+                let pat = match self.peek() {
+                    TokenKind::Punct(Punct::LParen) | TokenKind::Underscore => self.for_pat(false),
+                    _ => ForPat::Name {
+                        name: self.expect_ident("クロージャの仮引数の名前"),
+                        mutable: false,
+                    },
+                };
                 let ty = if self.is(Punct::Colon) {
                     self.bump_op();
                     Some(self.ty())
@@ -1096,7 +1107,7 @@ impl<'a> Parser<'a> {
                     None
                 };
                 let id = self.new_id(self.span_from(plo));
-                params.push(ClosureParam { id, name, ty });
+                params.push(ClosureParam { id, pat, ty });
                 if self.is(Punct::Comma) {
                     self.bump_op();
                 } else {

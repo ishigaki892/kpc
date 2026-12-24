@@ -326,7 +326,11 @@ impl SexprPrinter<'_> {
                     .iter()
                     .map(|p| match p {
                         FStrPart::Text(s) => quote_bytes(self.strs.get(*s)),
-                        FStrPart::Expr(e) => self.expr(e),
+                        FStrPart::Expr(e, None) => self.expr(e),
+                        FStrPart::Expr(e, Some(f)) => {
+                            let v = vec![self.expr(e), quote_bytes(f.to_string().as_bytes())];
+                            self.list("fmt", v)
+                        }
                     })
                     .collect(),
             ),
@@ -476,8 +480,8 @@ impl SexprPrinter<'_> {
                 let ps = params
                     .iter()
                     .map(|p| match &p.ty {
-                        None => self.name(&p.name),
-                        Some(t) => self.paren_list(vec![self.name(&p.name), self.ty(t)]),
+                        None => self.for_pat(&p.pat),
+                        Some(t) => self.paren_list(vec![self.for_pat(&p.pat), self.ty(t)]),
                     })
                     .collect();
                 self.list("closure", vec![self.paren_list(ps), self.expr(body)])

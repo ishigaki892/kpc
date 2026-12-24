@@ -1,0 +1,2 @@
+a = [[INT_MAX], [1]]
+print(prefix2d(a))

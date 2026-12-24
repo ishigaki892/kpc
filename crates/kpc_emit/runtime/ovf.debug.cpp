@@ -29,6 +29,9 @@ inline i64 kp_shl_i64(i64 a, i64 k, kp_span sp) {
     if (k < 0 || k >= 64) {
         kp_fail(sp, "X0006", "シフト量 " + std::to_string(k) + " が範囲外です (0 <= k < 64)");
     }
+    if (((a << k) >> k) != a) {
+        kp_fail(sp, "X0003", "int のオーバーフローです (" + std::to_string(a) + " << " + std::to_string(k) + ")");
+    }
     return a << k;
 }
 inline i64 kp_shr_i64(i64 a, i64 k, kp_span sp) {
@@ -67,6 +70,9 @@ inline i128 kp_neg_i128(i128 a, kp_span sp) {
 inline i128 kp_shl_i128(i128 a, i64 k, kp_span sp) {
     if (k < 0 || k >= 128) {
         kp_fail(sp, "X0006", "シフト量 " + std::to_string(k) + " が範囲外です (0 <= k < 128)");
+    }
+    if (((a << k) >> k) != a) {
+        kp_fail(sp, "X0003", "i128 のオーバーフローです (<<)");
     }
     return a << k;
 }
