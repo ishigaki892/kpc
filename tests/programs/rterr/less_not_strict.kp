@@ -1,0 +1,7 @@
+struct P { x: int }
+impl P {
+    fn <(self, o) { self.x <= o.x }
+}
+a = [P(1), P(2), P(1)]
+print(len(a))
+a.sort()

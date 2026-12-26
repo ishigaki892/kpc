@@ -117,3 +117,21 @@ inline typename O::key_type kp_oset_kth_c(const O& s, i64 i, kp_span sp) {
     }
     return kp_oset_kth<O>(s, i);
 }
+// sort_by_key のデバッグ用の比較：同じ値のキーが、取り出すたびに変わらないかも確かめる。
+template <class T, class F, class Less>
+struct kp_key_less_at {
+    const F* f;
+    kp_span sp;
+    bool operator()(const T& a, const T& b) const {
+        const auto ka = (*f)(a);
+        const auto again = (*f)(a);
+        if (Less{}(ka, again) || Less{}(again, ka)) {
+            kp_fail(sp, "X0023", "並べ替えのキーが、同じ値なのに呼ぶたびに変わりました");
+        }
+        return Less{}(ka, (*f)(b));
+    }
+};
+template <class T, class F, class Less>
+inline kp_key_less_at<T, F, Less> kp_key_less_c(const F* f, kp_span sp) {
+    return kp_key_less_at<T, F, Less>{f, sp};
+}

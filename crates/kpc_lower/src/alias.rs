@@ -28,6 +28,14 @@ pub struct Alias {
     pub vars: HashSet<SymbolId>,
     /// 仮引数を値で受けるクロージャ（組み込みの `map` などが要素の参照を渡すもの）。
     pub closures: HashSet<ClosureId>,
+    /// 本体が回している変数を書き換えうるループ（回す式の NodeId）。
+    pub loops: HashSet<NodeId>,
+    /// 要素を `ref` で渡していて、呼び出し先がその入れ物も書き換えうる呼び出し。
+    pub ref_calls: HashSet<NodeId>,
+    /// 渡したクロージャが、受け手などの変数を書き換えうる組み込みの呼び出し。
+    pub closure_calls: HashSet<NodeId>,
+    /// 長さを変える所に検査を入れるか（`ref_calls`・`closure_calls` か、`for mut` の `loops` がある）。
+    pub touch: bool,
     /// 自分に戻ってくる呼び出しがあるか（デバッグ用のスタックを広げるかを決める。9.1）。
     pub recursive: bool,
 }
@@ -40,14 +48,18 @@ struct Effects {
 }
 
 struct Site {
+    at: NodeId,
     callee: Owner,
     /// 印の無い引数（実引数の NodeId と、中身がたどれる変数）。
     plain: Vec<(NodeId, Syms)>,
     /// `ref` の仮引数に渡した変数。
     refs: BTreeMap<SymbolId, Syms>,
+    /// `refs` のうち、添字を通した場所（コレクションの要素など）を渡したもの。
+    elems: Syms,
 }
 
 struct Loop {
+    at: NodeId,
     vars: Vec<SymbolId>,
     over: Syms,
     body: Effects,
@@ -65,7 +77,7 @@ struct Analysis<'a> {
     sites: Vec<Site>,
     loops: Vec<Loop>,
     /// 組み込みがクロージャに渡す値の元の変数。
-    passed: Vec<(ClosureId, Syms)>,
+    passed: Vec<(NodeId, ClosureId, Syms)>,
     /// `for mut` の変数 → 回している変数。
     mut_vars: HashMap<SymbolId, Syms>,
 }
@@ -126,6 +138,17 @@ pub fn analyze(hir: &Hir, typed: &TypedHir) -> Alias {
                 out.args.insert(*id);
             }
         }
+        for (p, roots) in &s.refs {
+            if !s.elems.contains(p) {
+                continue;
+            }
+            let mut w = writes[&s.callee].clone();
+            w.extend(s.refs.iter().filter(|(q, _)| *q != p).flat_map(|(_, r)| r));
+            if a.overlap(roots, &w) {
+                out.ref_calls.insert(s.at);
+                out.touch = true;
+            }
+        }
     }
     for l in &a.loops {
         let mut w = l.body.writes.clone();
@@ -135,10 +158,19 @@ pub fn analyze(hir: &Hir, typed: &TypedHir) -> Alias {
         if a.overlap(&l.over, &w) {
             out.vars.extend(&l.vars);
         }
+        // 回している要素の中だけを書き換えるもの（`for mut x in a { x += 1 }`）では長さは変わらない
+        let own = a.inside(&l.vars);
+        w.retain(|v| !own.contains(v));
+        if a.overlap(&l.over, &w) {
+            out.loops.insert(l.at);
+            out.touch |= l.vars.iter().any(|v| a.mut_vars.contains_key(v));
+        }
     }
-    for (c, roots) in &a.passed {
+    for (at, c, roots) in &a.passed {
         if a.overlap(roots, &writes[&Owner::Closure(*c)]) {
             out.closures.insert(*c);
+            out.closure_calls.insert(*at);
+            out.touch = true;
         }
     }
     out
@@ -318,7 +350,12 @@ impl<'a> Analysis<'a> {
             }
         }
         let body = self.effects(inner);
-        self.loops.push(Loop { vars, over, body });
+        self.loops.push(Loop {
+            at: iter.id,
+            vars,
+            over,
+            body,
+        });
     }
 
     fn call(&mut self, e: &'a HirExpr) {
@@ -334,13 +371,15 @@ impl<'a> Analysis<'a> {
                     roots.extend(self.roots(x));
                 }
             }
-            self.passed.push((c, roots));
+            self.passed.push((e.id, c, roots));
         }
         for &u in self.callees.get(&e.id).cloned().iter().flatten() {
             let mut site = Site {
+                at: e.id,
                 callee: u,
                 plain: Vec::new(),
                 refs: BTreeMap::new(),
+                elems: Syms::new(),
             };
             let given: Vec<(usize, &HirExpr)> = match (&e.kind, u) {
                 (HirExprKind::Binary { lhs, rhs, .. }, _) => vec![(0, lhs), (1, rhs)],
@@ -361,6 +400,13 @@ impl<'a> Analysis<'a> {
                 };
                 match param {
                     Some(p) if p.mode == PassMode::Ref => {
+                        let mut index = false;
+                        visit::expr_in(self.hir, x, false, &mut |n| {
+                            index |= matches!(n, Node::Expr(e) if matches!(e.kind, HirExprKind::Index { .. }));
+                        });
+                        if index {
+                            site.elems.insert(p.sym);
+                        }
                         site.refs.entry(p.sym).or_default().extend(roots);
                     }
                     Some(p) if p.mode == PassMode::Mut => {}
@@ -368,6 +414,22 @@ impl<'a> Analysis<'a> {
                 }
             }
             self.sites.push(site);
+        }
+    }
+
+    /// `vars` と、その中を回す `for mut` の変数。
+    fn inside(&self, vars: &[SymbolId]) -> Syms {
+        let mut own: Syms = vars.iter().copied().collect();
+        loop {
+            let n = own.len();
+            for (v, over) in &self.mut_vars {
+                if !over.is_empty() && over.is_subset(&own) {
+                    own.insert(*v);
+                }
+            }
+            if own.len() == n {
+                return own;
+            }
         }
     }
 

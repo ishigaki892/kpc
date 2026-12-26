@@ -37,6 +37,11 @@ inline T kp_sum_coll_c(const C& a, kp_span sp) {
         } else {
             s += x;
         }
+        if constexpr (std::is_floating_point_v<T>) {
+            if (std::isnan(s)) {
+                kp_fail(sp, "X0019", "sum の結果が数になりません（NaN）");
+            }
+        }
     }
     return s;
 }
@@ -155,7 +160,13 @@ inline T kp_sum_step(const T& a, const T& b, const char* what, kp_span sp) {
         }
         return r;
     } else {
-        return a + b;
+        T r = a + b;
+        if constexpr (std::is_floating_point_v<T>) {
+            if (std::isnan(r)) {
+                kp_fail(sp, "X0019", std::string(what) + " の結果が数になりません（NaN）");
+            }
+        }
+        return r;
     }
 }
 template <class T>

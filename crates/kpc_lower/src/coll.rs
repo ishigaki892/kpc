@@ -31,6 +31,20 @@ pub(crate) fn size_of(b: &CExpr) -> CExpr {
     }
 }
 
+/// 場所 `v` を要素として持つ入れ物（`a[i].x[j]` なら `a[i].x` と `a`）を足す。
+pub(crate) fn containers(v: &CExpr, out: &mut Vec<CExpr>) {
+    match v {
+        CExpr::Index(b, _) => {
+            if b.is_pure() {
+                out.push((**b).clone());
+            }
+            containers(b, out);
+        }
+        CExpr::Member(b, _) | CExpr::Get(b, _) => containers(b, out),
+        _ => {}
+    }
+}
+
 /// 場所の式に重なった添字の数（`a[i].x[j]` なら 2）。
 fn index_depth(e: &CExpr) -> usize {
     match e {
@@ -79,6 +93,131 @@ pub(crate) struct Part {
 }
 
 impl Builder<'_> {
+    /// 場所 `v` の長さを変える前の検査（X0022）。使っている途中の入れ物があるプログラムだけに入れる。
+    pub(crate) fn touch(&mut self, v: &CExpr, t: &Ty, pos: Pos, out: &mut Vec<CStmt>) {
+        if !self.plan.alias.touch || !v.is_pure() || !has_length(t) {
+            return;
+        }
+        self.use_rt(RuntimeId::Lock);
+        out.push(CStmt::DebugOnly(vec![CStmt::Expr(CExpr::Call {
+            f: "kp_touch".into(),
+            targs: vec![],
+            args: vec![
+                CExpr::Unary("&", Box::new(v.clone())),
+                CExpr::call("sizeof", vec![v.clone()]),
+            ],
+            pos: Some(pos),
+        })]));
+    }
+
+    /// 要素を貸している間 `ptrs` の長さを変えさせない文で、`l` の最後の呼び出しを挟む（X0022）。
+    fn lock_around(
+        &mut self,
+        cx: &mut FnCx,
+        ptrs: Vec<CExpr>,
+        ty: &Ty,
+        pos: Pos,
+        at: usize,
+        l: Lowered,
+    ) -> Lowered {
+        if ptrs.is_empty() || matches!(l.val, Val::Never) {
+            return l;
+        }
+        self.use_rt(RuntimeId::Lock);
+        let Lowered { mut pre, val } = l;
+        pre.insert(at, CStmt::LockBegin(ptrs, pos));
+        let val = match val {
+            Val::Expr(v) if !v.is_pure() => Val::Expr(self.pure_or_temp_force(cx, v, ty, &mut pre)),
+            v => v,
+        };
+        pre.push(CStmt::DebugOnly(vec![CStmt::Expr(CExpr::Call {
+            f: "kp_lock_end".into(),
+            targs: vec![],
+            args: vec![],
+            pos: Some(pos),
+        })]));
+        Lowered { pre, val }
+    }
+
+    /// 要素を `ref` で渡す呼び出し。`ptrs` はその要素を持つ入れ物。
+    pub(crate) fn lock_refs(
+        &mut self,
+        cx: &mut FnCx,
+        e: &HirExpr,
+        ptrs: Vec<CExpr>,
+        l: Lowered,
+    ) -> Lowered {
+        if !self.plan.alias.ref_calls.contains(&e.id) {
+            return l;
+        }
+        // 値の無い呼び出しは最後の文になっている
+        let at = l.pre.len() - usize::from(matches!(l.val, Val::Unit));
+        let (ty, pos) = (self.ty(cx, e.id), self.pos(self.span(e.id)));
+        self.lock_around(cx, ptrs, &ty, pos, at, l)
+    }
+
+    /// クロージャを受け取る組み込みの呼び出し。クロージャが元のコレクションを書き換えうるときだけ、
+    /// 渡した場所（受け手など）を守る。
+    pub(crate) fn lock_closure_call(&mut self, cx: &mut FnCx, e: &HirExpr, l: Lowered) -> Lowered {
+        if !self.plan.alias.closure_calls.contains(&e.id) {
+            return l;
+        }
+        let mut ptrs = Vec::new();
+        let at = match &l.val {
+            Val::Expr(v) if !v.is_pure() => {
+                given_places(v, &mut ptrs);
+                l.pre.len()
+            }
+            // 最後のループか文がクロージャを呼ぶ
+            _ => {
+                let k = l
+                    .pre
+                    .iter()
+                    .rposition(|s| matches!(s, CStmt::RangeFor { .. } | CStmt::Expr(_)));
+                match k.map(|k| &l.pre[k]) {
+                    Some(CStmt::RangeFor { iter, .. }) => given_places(iter, &mut ptrs),
+                    Some(CStmt::Expr(x)) => given_places(x, &mut ptrs),
+                    _ => {}
+                }
+                k.unwrap_or(l.pre.len())
+            }
+        };
+        let (ty, pos) = (self.ty(cx, e.id), self.pos(self.span(e.id)));
+        self.lock_around(cx, ptrs, &ty, pos, at, l)
+    }
+
+    /// `for mut` の本体の先頭に置く、回している入れ物 `colls` を守る文。
+    fn loop_guard(&mut self, iter: &HirExpr, colls: &[&CExpr], head: &mut Vec<CStmt>) {
+        if !self.plan.alias.loops.contains(&iter.id) {
+            return;
+        }
+        let mut ps = Vec::new();
+        for c in colls {
+            if is_place(c) && c.is_pure() {
+                ps.push((*c).clone());
+            }
+            containers(c, &mut ps);
+        }
+        if !ps.is_empty() {
+            self.use_rt(RuntimeId::Lock);
+            head.insert(0, CStmt::LockGuard(ps, self.pos(self.span(iter.id))));
+        }
+    }
+
+    /// 範囲 for で回す入れ物。本体が書き換えうるときは、次へ進む前に確かめる（X0022）。
+    fn walked(&mut self, iter: &HirExpr, t: &Ty, coll: CExpr) -> CExpr {
+        if !self.plan.alias.loops.contains(&iter.id) || *t == Ty::Range || !is_place(&coll) {
+            return coll;
+        }
+        self.use_rt(RuntimeId::Lock);
+        CExpr::Check {
+            f: format!("kp_walk<{}>", self.cty(t).cpp()),
+            inner: Box::new(CExpr::Arg(0)),
+            args: vec![coll],
+            pos: self.pos(self.span(iter.id)),
+        }
+    }
+
     /// 部分式を左から右に評価する（6.1 の規則 1）。`ordered` なら C++ 側も左から右に評価する
     /// 文脈（波括弧の初期化）で、前置きの文が後ろにあるときだけ一時変数に取る。
     pub(crate) fn sequence(
@@ -872,7 +1011,7 @@ impl Builder<'_> {
                     self.state_loop(cx, id, pat, iter, b, &srcs, out, body)
                 }
                 Builtin::Enumerate if !self.indexable(cx, srcs[0]) => {
-                    self.count_loop(cx, id, pat, srcs[0], out, body)
+                    self.count_loop(cx, id, pat, iter, srcs[0], out, body)
                 }
                 _ => self.index_loop(cx, id, pat, iter, b, &srcs, out, body),
             }
@@ -1123,6 +1262,12 @@ impl Builder<'_> {
         } else {
             (elem_cty, RefKind::ConstRef)
         };
+        let coll = if mutable {
+            self.loop_guard(iter, &[&coll], &mut head);
+            coll
+        } else {
+            self.walked(iter, &iter_ty, coll)
+        };
         let (b, brk) = self.loop_body_with(cx, id, head, None, body);
         out.push(CStmt::RangeFor {
             ty,
@@ -1208,11 +1353,13 @@ impl Builder<'_> {
     }
 
     /// `enumerate` を添字で読めない入れ物に使ったとき：範囲 for の先頭で数える（6.6）。
+    #[allow(clippy::too_many_arguments)]
     fn count_loop(
         &mut self,
         cx: &mut FnCx,
         id: Option<NodeId>,
         pat: &HirForPat,
+        iter: &HirExpr,
         src: &HirExpr,
         out: &mut Vec<CStmt>,
         body: &mut dyn FnMut(&mut Self, &mut FnCx) -> Vec<CStmt>,
@@ -1245,6 +1392,7 @@ impl Builder<'_> {
             },
         ];
         self.bind_parts(cx, pat, parts, &mut head);
+        let coll = self.walked(iter, &t, coll);
         let (b, brk) = self.loop_body_with(cx, id, head, None, body);
         out.push(CStmt::RangeFor {
             ty: elc,
@@ -1403,6 +1551,8 @@ impl Builder<'_> {
         };
         let at = CExpr::var(&i);
         let mut parts = Vec::new();
+        // 本体が書き換えうるときに、回るたびに確かめる添字（入れ物の番号と組）
+        let mut reads: Vec<(usize, CExpr)> = Vec::new();
         let mut single = None;
         let bound = match b {
             Builtin::Product => {
@@ -1415,11 +1565,14 @@ impl Builder<'_> {
                     &colls[0].1,
                     bin("/", at.clone(), mv.clone()),
                 ));
+                reads.push((0, bin("/", at.clone(), mv.clone())));
+                reads.push((1, bin("%", at.clone(), mv.clone())));
                 parts.push(self.item_at(&colls[1].0, &colls[1].1, bin("%", at, mv.clone())));
                 bin("*", lens[0].clone(), mv)
             }
             Builtin::Pairwise => {
                 let (c, t) = colls[0].clone();
+                reads.push((0, bin("+", at.clone(), int(1))));
                 parts.push(self.item_at(&c, &t, at.clone()));
                 parts.push(self.item_at(&c, &t, bin("+", at, int(1))));
                 bin("-", lens[0].clone(), int(1))
@@ -1439,6 +1592,9 @@ impl Builder<'_> {
                     };
                     c = c2;
                     t = Ty::Vec(Box::new(el));
+                }
+                if colls[0].0 == c {
+                    reads.push((0, bin("-", bin("+", at.clone(), CExpr::var(&k)), int(1))));
                 }
                 let (f, targs) = match &t {
                     Ty::Vec(el) => ("kp_slice_vec", vec![self.elem_storage(el)]),
@@ -1471,7 +1627,8 @@ impl Builder<'_> {
                         bool_storage: false,
                     });
                 }
-                for (c, t) in &colls {
+                for (k, (c, t)) in colls.iter().enumerate() {
+                    reads.push((k, at.clone()));
                     parts.push(self.item_at(c, t, at.clone()));
                 }
                 let mut ls = lens.into_iter();
@@ -1489,6 +1646,29 @@ impl Builder<'_> {
         match single {
             Some(p) => self.bind_one(cx, pat, p, &mut head),
             None => self.bind_parts(cx, pat, parts, &mut head),
+        }
+        if self.plan.alias.loops.contains(&iter.id) {
+            if self.pat_mutable(pat) {
+                let cs: Vec<&CExpr> = colls.iter().map(|(c, _)| c).collect();
+                self.loop_guard(iter, &cs, &mut head);
+            } else {
+                let mut checks = Vec::new();
+                for (k, at) in reads {
+                    let (c, t) = &colls[k];
+                    if *t != Ty::Range {
+                        self.use_rt(RuntimeId::Lock);
+                        checks.push(CStmt::Expr(CExpr::Call {
+                            f: "kp_loop_at".into(),
+                            targs: vec![],
+                            args: vec![at, len_i64(c)],
+                            pos: Some(self.pos(self.span(iter.id))),
+                        }));
+                    }
+                }
+                if !checks.is_empty() {
+                    head.insert(0, CStmt::DebugOnly(checks));
+                }
+            }
         }
         let (bd, brk) = self.loop_body_with(cx, id, head, None, body);
         out.push(CStmt::For {
@@ -1633,6 +1813,35 @@ fn is_fixed_place(v: &CExpr) -> bool {
     match v {
         CExpr::Var(_) => true,
         CExpr::Member(b, _) | CExpr::Get(b, _) | CExpr::Unary("*", b) => is_fixed_place(b),
+        _ => false,
+    }
+}
+
+/// 呼び出しに渡している場所（とそれを持つ入れ物）。
+fn given_places(v: &CExpr, out: &mut Vec<CExpr>) {
+    if is_place(v) && v.is_pure() {
+        if !out.contains(v) {
+            out.push(v.clone());
+            containers(v, out);
+        }
+        return;
+    }
+    match v {
+        CExpr::Call { args, .. } => args.iter().for_each(|a| given_places(a, out)),
+        CExpr::MethodCall { recv, args, .. } => {
+            given_places(recv, out);
+            args.iter().for_each(|a| given_places(a, out));
+        }
+        CExpr::Cast(_, b) => given_places(b, out),
+        _ => {}
+    }
+}
+
+/// 長さの変わる入れ物を含む型か。
+fn has_length(t: &Ty) -> bool {
+    match t {
+        Ty::Vec(_) | Ty::Str | Ty::Coll(..) | Ty::Struct(..) | Ty::Opaque(_) => true,
+        Ty::Tuple(ts) => ts.iter().any(has_length),
         _ => false,
     }
 }

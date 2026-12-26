@@ -305,6 +305,10 @@ pub enum CStmt {
     DebugOnly(Vec<CStmt>),
     /// 関数の先頭の再帰の深さの検査 `kp_depth_guard kp_dg(位置);`（文の検査ノード。段階 C が消す）。
     DepthGuard(Pos),
+    /// このブロックの終わりまで、番地の入れ物の長さを変えさせない（デバッグ用だけ）。
+    LockGuard(Vec<CExpr>, Pos),
+    /// `kp_lock_end` まで、番地の入れ物の長さを変えさせない（デバッグ用だけ）。
+    LockBegin(Vec<CExpr>, Pos),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -390,6 +394,9 @@ pub enum RuntimeId {
     Rhash,
     Memo,
     Clos,
+    Lock,
+    Less,
+    Nan,
     Graph,
     In,
     Out,
@@ -403,7 +410,7 @@ pub enum RuntimeId {
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 33] = [
+    pub const ALL: [RuntimeId; 36] = [
         RuntimeId::Core,
         RuntimeId::Fail,
         RuntimeId::Inf,
@@ -427,6 +434,9 @@ impl RuntimeId {
         RuntimeId::Rhash,
         RuntimeId::Memo,
         RuntimeId::Clos,
+        RuntimeId::Lock,
+        RuntimeId::Less,
+        RuntimeId::Nan,
         RuntimeId::Graph,
         RuntimeId::In,
         RuntimeId::Out,
@@ -466,6 +476,9 @@ impl RuntimeId {
             Rhash => (&[Core, Hash], &[Fail]),
             Memo => (&[Core], &[Fail]),
             Clos => (&[Fail], &[]),
+            Lock => (&[Fail], &[]),
+            Less => (&[Fail], &[]),
+            Nan => (&[Fail], &[]),
             Graph => (&[Coll, Inf], &[Fail]),
             In => (&[Core], &[Fail]),
             Out => (&[Core], &[]),
@@ -487,6 +500,9 @@ impl RuntimeId {
                 | RuntimeId::Conv
                 | RuntimeId::Math
                 | RuntimeId::Clos
+                | RuntimeId::Lock
+                | RuntimeId::Less
+                | RuntimeId::Nan
                 | RuntimeId::Dbg
                 | RuntimeId::Depth
         )
@@ -514,6 +530,8 @@ pub struct GenHelper {
     pub decl: String,
     /// 11 段目の本体。
     pub def: String,
+    /// デバッグ用の本体が違うとき（検査付きの比較）の本体。段階 C が消す。
+    pub debug_def: Option<String>,
     /// 関数オブジェクト（5 段目）か。
     pub functor: bool,
     /// デバッグ用だけに出すか（`dbg` の補助関数。段階 C が消す）。

@@ -61,7 +61,7 @@ inline double kp_read_float_c(kp_span sp) {
     std::string s = kp_in_token_c(sp, "float");
     char* end = nullptr;
     double v = std::strtod(s.c_str(), &end);
-    if (end != s.c_str() + s.size()) {
+    if (end != s.c_str() + s.size() || std::isnan(v)) {
         kp_fail(sp, "X0014", "数ではない入力です: \"" + s + "\"");
     }
     return v;
@@ -70,7 +70,7 @@ inline long double kp_read_f80_c(kp_span sp) {
     std::string s = kp_in_token_c(sp, "f80");
     char* end = nullptr;
     long double v = std::strtold(s.c_str(), &end);
-    if (end != s.c_str() + s.size()) {
+    if (end != s.c_str() + s.size() || std::isnan(v)) {
         kp_fail(sp, "X0014", "数ではない入力です: \"" + s + "\"");
     }
     return v;

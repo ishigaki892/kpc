@@ -17,6 +17,7 @@ pub fn strip(p: &mut CppProgram) {
     }
     stmts(&mut p.main);
     p.helpers.retain(|h| !h.debug);
+    p.helpers.iter_mut().for_each(|h| h.debug_def = None);
 }
 
 fn stmts(ss: &mut [CStmt]) {
@@ -59,7 +60,9 @@ fn stmt(s: &mut CStmt) {
         }
         CStmt::Block(b) => stmts(b),
         CStmt::DebugOnly(b) => b.clear(),
-        CStmt::DepthGuard(_) => *s = CStmt::DebugOnly(Vec::new()),
+        CStmt::DepthGuard(_) | CStmt::LockGuard(..) | CStmt::LockBegin(..) => {
+            *s = CStmt::DebugOnly(Vec::new())
+        }
         CStmt::Return(Some(e)) => expr(e),
         CStmt::Return(None)
         | CStmt::Break
@@ -135,7 +138,7 @@ fn fill(e: &mut CExpr, args: &mut [Option<CExpr>]) {
             fill(a, args);
             fill(b, args);
         }
-        CExpr::Call { args: xs, .. } => {
+        CExpr::Call { args: xs, .. } | CExpr::Init { elems: xs, .. } => {
             for x in xs {
                 fill(x, args);
             }

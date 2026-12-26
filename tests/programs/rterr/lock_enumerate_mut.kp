@@ -1,0 +1,6 @@
+a = [1, 2]
+b = [3, 4]
+for mut x in a {
+    a, b = b, a
+    x = 0
+}

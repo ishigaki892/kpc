@@ -115,8 +115,12 @@ impl Builder<'_> {
             .collect();
         let last = last.max(copied.iter().rposition(|&c| c));
         let mut slots: Vec<Option<CExpr>> = vec![None; np];
+        let mut lent = Vec::new();
         for (k, (pi, p, v, is_ref)) in parts.into_iter().enumerate() {
             pre.extend(p);
+            if is_ref {
+                crate::coll::containers(&v, &mut lent);
+            }
             let guard = copied[k] || matches!(last, Some(l) if k < l) && !self.is_stable(&v, cx);
             // 印なしの引数は読むだけなので、コレクションと ACL の型の場所は写さない（6.1）
             let v = if guard
@@ -155,7 +159,7 @@ impl Builder<'_> {
         let mut all: Vec<CExpr> = slots.into_iter().map(Option::unwrap).collect();
         all.extend(self.capture_args(cx, inst));
         let call = CExpr::call(name, all);
-        if self.typed.instance(inst).ret == Ty::Unit {
+        let l = if self.typed.instance(inst).ret == Ty::Unit {
             pre.push(CStmt::Expr(call));
             Lowered {
                 pre,
@@ -166,7 +170,8 @@ impl Builder<'_> {
             never(pre)
         } else {
             value(pre, call)
-        }
+        };
+        self.lock_refs(cx, e, lent, l)
     }
 
     /// 演算子とクロージャに渡す、評価済みの値 `vs`。呼び出し先が元の変数を書き換えうるものは

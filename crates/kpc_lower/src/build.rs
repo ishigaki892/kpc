@@ -797,6 +797,8 @@ impl<'a> Builder<'a> {
                     } else {
                         self.var_expr(cx, *sym)
                     };
+                    let ty = self.sym_ty(cx, *sym);
+                    self.touch(&lv, &ty, self.pos(self.span(p.id)), out);
                     out.push(CStmt::Expr(CExpr::Binary("=", Box::new(lv), Box::new(v))));
                 }
             }
@@ -818,6 +820,10 @@ impl<'a> Builder<'a> {
                     v
                 };
                 out.extend(ppre);
+                if self.plan.alias.touch {
+                    let ty = self.place_ty(cx, p);
+                    self.touch(&lv, &ty, self.pos(self.span(p.id)), out);
+                }
                 out.push(CStmt::Expr(CExpr::Binary("=", Box::new(lv), Box::new(v))));
             }
         }
@@ -890,6 +896,10 @@ impl<'a> Builder<'a> {
                     let j = (i + 1..ls.len()).find(|&j| cur[j] == rs[i]).unwrap();
                     let a = self.var_name(cx, ls[i]);
                     let b = self.var_name(cx, ls[j]);
+                    for (s, k) in [(&a, i), (&b, j)] {
+                        let ty = self.sym_ty(cx, ls[k]);
+                        self.touch(&CExpr::var(s), &ty, self.pos(self.span(lhs[k].id)), out);
+                    }
                     out.push(CStmt::Expr(CExpr::call(
                         "std::swap",
                         vec![CExpr::Var(a), CExpr::Var(b)],
@@ -995,6 +1005,7 @@ impl<'a> Builder<'a> {
             rv = CExpr::Var(t);
         }
         out.extend(ppre);
+        self.touch(&lv, &place_ty, self.pos(self.span(lhs.id)), out);
         let assign =
             |lv: CExpr, v: CExpr| CStmt::Expr(CExpr::Binary("=", Box::new(lv), Box::new(v)));
         if let C::Min | C::Max = op {
@@ -1622,7 +1633,10 @@ impl<'a> Builder<'a> {
             HirExprKind::Comprehension { elem, clauses } => {
                 self.comprehension(cx, ty, elem, clauses)
             }
-            HirExprKind::MethodCall { recv, args, .. } => self.method_call(cx, e, recv, args),
+            HirExprKind::MethodCall { recv, args, .. } => {
+                let l = self.method_call(cx, e, recv, args);
+                self.lock_closure_call(cx, e, l)
+            }
             HirExprKind::Collection { elems, .. } => self.coll_lit(cx, ty, elems),
             HirExprKind::MapLit { entries, .. } => self.map_lit(cx, ty, entries),
             HirExprKind::StructLit { struct_id, fields } => {
@@ -1678,6 +1692,23 @@ impl<'a> Builder<'a> {
         let pos = self.pos(span);
         let is_int = matches!(ty, Ty::Int | Ty::I128);
         let bin = |s: &'static str, a: CExpr, b: CExpr| CExpr::Binary(s, Box::new(a), Box::new(b));
+        // 浮動小数点は、結果が NaN になったら止める（比較と並べ替えが壊れるため）
+        if matches!(ty, Ty::Float | Ty::F80) {
+            let sym = match op {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
+                BinOp::Div => "/",
+                _ => unreachable!("浮動小数点に使えない演算子 {op:?}"),
+            };
+            self.use_rt(RuntimeId::Nan);
+            return CExpr::Check {
+                f: format!("kp_num<{}>", self.cty(ty).cpp()),
+                inner: Box::new(CExpr::Arg(0)),
+                args: vec![bin(sym, a, b)],
+                pos,
+            };
+        }
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul if is_int => {
                 self.use_rt(RuntimeId::Ovf);
@@ -2153,7 +2184,8 @@ impl<'a> Builder<'a> {
             Callee::Builtin(Builtin::Segtree | Builtin::LazySegtree) => self.acl_new(cx, e, args),
             Callee::Builtin(b) => {
                 let vals: Vec<&HirExpr> = args.iter().map(|a| &a.value).collect();
-                self.builtin_call(cx, e, *b, &vals)
+                let l = self.builtin_call(cx, e, *b, &vals);
+                self.lock_closure_call(cx, e, l)
             }
             Callee::TypeConv(_) => self.conv_call(cx, e, args),
             Callee::User(_) => {

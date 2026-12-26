@@ -240,6 +240,7 @@ impl Builder<'_> {
                                     "using {name} = __gnu_pbds::tree<{e}, __gnu_pbds::null_type, {l}, __gnu_pbds::rb_tree_tag, __gnu_pbds::tree_order_statistics_node_update>;"
                                 ),
                                 def: String::new(),
+                                debug_def: None,
                                 functor: true,
                                 debug: false,
                             });

@@ -1,0 +1,4 @@
+m = map[1: 2, 3: 4]
+for (k, v) in m {
+    m.remove(k)
+}

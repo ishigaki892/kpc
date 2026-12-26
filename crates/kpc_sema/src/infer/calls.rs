@@ -16,8 +16,6 @@ use crate::typed::{CallTarget, InstanceId, InstanceKind};
 use kpc_base::{Span, Sym};
 use std::collections::{HashMap, HashSet};
 
-/// キーの型の大きさの上限（型を木として数えた節の数）。
-
 /// 呼び出しを結び付ける段階（6.2）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {

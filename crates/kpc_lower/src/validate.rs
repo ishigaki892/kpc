@@ -127,6 +127,11 @@ fn stmt(s: &CStmt, scope: &mut Vec<BTreeSet<String>>, labels: &BTreeSet<String>,
         CStmt::Block(b) | CStmt::DebugOnly(b) => block(b, scope, labels, f),
         CStmt::Goto(l) => assert!(labels.contains(l), "変換器のバグ: {f} のラベル {l} が無い"),
         CStmt::Return(Some(e)) => expr(e, scope, f),
+        CStmt::LockGuard(ps, _) | CStmt::LockBegin(ps, _) => {
+            for p in ps {
+                expr(p, scope, f);
+            }
+        }
         _ => {}
     }
 }
@@ -178,8 +183,9 @@ fn expr(e: &CExpr, scope: &[BTreeSet<String>], f: &str) {
         }
         CExpr::Check { inner, args, .. } => {
             for a in args {
+                // 引数が 1 つなら、どちらのモードでも 1 回だけ同じ順に評価される
                 assert!(
-                    a.is_pure(),
+                    args.len() == 1 || a.is_pure(),
                     "変換器のバグ: {f} の検査ノードの引数が純粋でない"
                 );
                 expr(a, scope, f);

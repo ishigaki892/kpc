@@ -17,6 +17,7 @@ impl Builder<'_> {
             name: name.to_string(),
             decl,
             def,
+            debug_def: None,
             functor,
             debug: false,
         });
@@ -423,6 +424,7 @@ impl Builder<'_> {
         let ct = self.cty(t).cpp();
         let sig = format!("bool {name}::operator()(const {ct}& a, const {ct}& b) const");
         let (x, y) = if greater { ("b", "a") } else { ("a", "b") };
+        let mut debug_body = None;
         let body = match t {
             Ty::Tuple(ts) => {
                 let mut lines = Vec::new();
@@ -457,6 +459,13 @@ impl Builder<'_> {
             }
             Ty::Struct(sid, args) => {
                 if let Some(f) = self.struct_op(t, Some(OverloadOp::Lt)) {
+                    // デバッグ用は、両方の向きで true になる比較を見つける（X0023）
+                    self.use_rt(RuntimeId::Less);
+                    let sp = self.less_pos(*sid);
+                    debug_body = Some(format!(
+                        "    const bool r = {f}({x}, {y});\n    if (r && {f}({y}, {x})) {{\n        kp_less_fail(kp_span{{{}, {}}});\n    }}\n    return r;",
+                        sp.line, sp.col
+                    ));
                     format!("    return {f}({x}, {y});")
                 } else {
                     // フィールドの定義順の辞書順（仕様書の表）。
@@ -485,7 +494,20 @@ impl Builder<'_> {
             format!("{sig} {{\n{body}\n}}"),
             true,
         );
+        self.helpers.last_mut().unwrap().debug_def =
+            debug_body.map(|b| format!("{sig} {{\n{b}\n}}"));
         name
+    }
+
+    /// 構造体の `fn <` の名前の位置。
+    fn less_pos(&self, sid: StructId) -> Pos {
+        let f = self.hir.structs[sid.index()]
+            .methods
+            .iter()
+            .map(|&f| self.hir.func(f))
+            .find(|f| f.method.is_some_and(|(_, x)| x == Some(OverloadOp::Lt)))
+            .expect("変換器のバグ: `fn <` が無い");
+        self.pos(f.name_span)
     }
 
     /// 比較に利用者の `fn <` が関わる型か。等しいとみなされる要素どうしが区別できるので、

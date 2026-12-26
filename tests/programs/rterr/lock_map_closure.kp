@@ -1,0 +1,6 @@
+a = [1, 2]
+b = a.map(|x| {
+    a.push(x)
+    x
+})
+print(b)

@@ -170,6 +170,8 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | memo の配列の範囲、配列版の大きさ | `kp_memo_idx2_c<V>(m, i, j, 位置)` | `kp_memo_idx2<V>(m, i, j)`（`i * m.n1 + j` を返すだけの `inline` 関数） | X0013 |
 | 入力の誤り（値が型に収まらない、数でない、入力の終わり） | 読み込みの補助関数が中で検査 | 検査なしの版 | X0014 |
 | ACL の位置の引数が `int` に収まるか | `kp_acl_int(x, 何番目, 個数, 位置)` | `(int)x` | X0015 |
+| 浮動小数点の `+` `-` `*` `/` の結果が NaN | `kp_num<T>(値, 位置)`。引数が 1 つの検査ノードなので、引数は純粋でなくてよい | 値 | X0019 |
+| 利用者の `fn <` の矛盾 | 比較の関数オブジェクトのデバッグ用の本体が、逆向きも呼んで `kp_less_fail` | 1 回だけ呼ぶ | X0023 |
 | ACL の `assert`（位置が範囲外など） | `kp_acl_int` と `kp_acl_at_c(位置)` が直前の位置と値を覚え、`assert` の失敗を受ける関数（macOS の `__assert_rtn`、glibc の `__assert_fail`）を差し替えて報告する | ACL の `assert` のまま | X0021 |
 | 長さの引数が負（`[x; n]` の `n` など） | `kp_len(n, 位置)` | `(size_t)n` | X0016 |
 | まだ代入されていないクロージャの呼び出し | `(kp_chk_init(f.kp_init, 位置), f(x))` | `f(x)` | X0017 |
@@ -177,7 +179,7 @@ enum CExpr { Lit(CLit), Var(Name), Field(Box<CExpr>, Name), Get(Box<CExpr>, u32)
 | 警告（`int1` の 0、再帰の深さ 10^5） | 読み込みの補助関数と `kp_depth_guard`（文の検査ノード） | 何もしない | X1001・X1002 |
 | `dbg(x)` | `kp_dbg_…("x", x)`（文の検査ノード） | 何もしない | — |
 
-番号は `docs/errors.md` の「X：実行時エラー」。表に無い組み込み関数の引数の検査は X0009（探したものが無い）・X0019（引数が決まりの外）・X0020（グラフ）・X0021（ACL の `assert`）。`kp_unreachable`（変換器のバグ）には番号を付けない。
+番号は `docs/errors.md` の「X：実行時エラー」。表に無い組み込み関数の引数の検査は X0009（探したものが無い）・X0019（引数が決まりの外）・X0020（グラフ）・X0021（ACL の `assert`）・X0022（使っている途中の変更。6.6）・X0023（`fn <` が両方の向きで true）。`kp_unreachable`（変換器のバグ）には番号を付けない。
 
 **補助関数の名前**：両方のモードにある補助関数は、提出用を素の名前、デバッグ用を末尾に `_c` を付けた名前にし、`_c` 版は最後の引数に位置を受け取る（`kp_floor_div_i64` / `kp_floor_div_i64_c`、`kp_slice_vec` / `kp_slice_vec_c`、`kp_read_int` / `kp_read_int_c`、`kp_adj_unw` / `kp_adj_unw_c`）。デバッグ用にしか無い検査の関数（`kp_idx`・`kp_add_i64`・`kp_to_int`・`kp_len`・`kp_chk_init`・`kp_opt_get` など）は `_c` を付けない。どれもオーバーロードにはせず、段階 C は `_c` 版の呼び出しを素の名前の呼び出しに置き換えて位置の引数を落とすだけでよい。
 
@@ -490,7 +492,11 @@ C++ で順番が決まっているのは、`&&`・`||`・`?:`・カンマ演算�
 | `for _ in …` | 変数名を `kp_u<n>` にする |
 
 - **回す値が変数でないとき**：`for x in f()` のように回す値が右辺値なら、先に `T kp_c1 = f();` と値で受けてから回す。一時オブジェクトの寿命の規則（C++23 で変わった）に頼らないため
-- **回している途中の変更**：本体の中で回しているコレクションの長さを変えると、C++ では反復子が無効になる。言語としてはエラーとし、デバッグ用は `-D_GLIBCXX_DEBUG` の反復子の検査で検出する（pb\_ds の木は検出できない。14 章の仮案 11）
+- **使っている途中の変更**：回している・要素を `ref` で渡している・クロージャに渡しているコレクションの長さを変えると、C++ では反復子や参照が無効になる。言語としてはエラーとし、デバッグ用で X0022 を出す（`lock` 断片。提出用の動作は保証しない）。検査は、段階 A の別名の解析（3.1 の A.8）で「起こりうる」と分かった所にだけ入れるので、普通のプログラムのデバッグ用の出力は変わらない
+  - `for`（写しで受けるもの）：範囲を `kp_walk` で包み、次の要素へ進む前に反復子が無効になっていないかを確かめる。書き換えてすぐ `break` するのは正しい使い方として通す。`enumerate` などの添字のループは、要素が残っているかを `kp_loop_at_c` で確かめる
+  - `for mut`：本体の先頭の `kp_lock_guard` が、回している入れ物とそれを持つ入れ物の番地を覚える
+  - `ref` で要素を渡す呼び出し、クロージャを受け取る組み込みの呼び出し：前後を `kp_lock_begin_c` と `kp_lock_end_c` で挟む
+  - 長さを変える文（`push`・`remove`・代入・入れ替えなど）の前の `kp_touch_c(番地, 大きさ, 位置)` が、覚えた番地が含まれていれば止める。集合への `insert` と `map` への追加は、ほかの要素を動かさないので調べない
 
 **`return`**：`return e;`。`e` に前置きの文があればその前に出す。関数の本体の末尾の式は `return 式;` にする。値を返す関数で、本体の最後まで制御が届いてしまう形（末尾が `Never` のループ、網羅した `match` など）は、最後に `kp_unreachable(位置)` / `__builtin_unreachable()` を置く。
 
@@ -584,7 +590,7 @@ i64 kp_clos_1::operator()(i64 u_x) const { *u_cnt += 1; return u_x * *u_k; }
 
 **引数の分解と関数の名前**：`|(i, x)| 本体` は、名前解決で `|arg| match arg { (i, x) => 本体 }` に直す（`arg` は隠した仮引数）。クロージャを受け取る所（`map`・`sort_by_key`・`fold`・`segtree` の `op` など、利用者の関数やクロージャの呼び出し）に関数の名前 `f` を書いたら、必須の引数の数だけ仮引数を持つ `|x| f(x)` と同じクロージャにする。`ref` の引数を持つ関数と、それ以外の場所に書いた関数の名前は R0008 のまま。
 
-**クロージャを要素として使う組み込み**：`sort_by_key(f)`・`map(f)`・`max_right(l, f)` などは、クロージャの値をローカルの一時変数に置いてから使う。比較が要るものはランタイムのテンプレート `kp_key_less<T, F, Less>`（`const F* f` を持ち、`Less{}((*f)(a), (*f)(b))` を返す）を型引数を明示して作る。`a.map(f)` は前置きの文で `std::vector<R> kp_c1; kp_c1.reserve(a.size()); for (const T& kp_x : a) kp_c1.push_back(kp_t1(kp_x));` と展開する（`R` は戻り値の型）。`a` を `a.size()` と `for` の 2 か所で使うので、`a` が変数（とそのフィールド・要素）でなければ先に一時変数に受ける（右辺値なら値で受ける。11 章の不変条件 12）。`a` が `[bool]`（`std::vector<char>`）なら `for (char kp_x : a)` にして `kp_t1((bool)kp_x)` と渡し、`R` が `bool` なら `std::vector<char>` にして `(char)` を挟む（11 章の不変条件 7）。
+**クロージャを要素として使う組み込み**：`sort_by_key(f)`・`map(f)`・`max_right(l, f)` などは、クロージャの値をローカルの一時変数に置いてから使う。比較が要るものはランタイムのテンプレート `kp_key_less<T, F, Less>`（`const F* f` を持ち、`Less{}((*f)(a), (*f)(b))` を返す）を型引数を明示して作る。`a.map(f)` は前置きの文で `std::vector<R> kp_c1; kp_c1.reserve(a.size()); for (const T& kp_x : a) kp_c1.push_back(kp_t1(kp_x));` と展開する（`R` は戻り値の型）。`a` を `a.size()` と `for` の 2 か所で使うので、`a` が変数（とそのフィールド・要素）でなければ先に一時変数に受ける（右辺値なら値で受ける。11 章の不変条件 12）。`a` が `[bool]`（`std::vector<char>`）なら `for (char kp_x : a)` にして `kp_t1((bool)kp_x)` と渡し、`R` が `bool` なら `std::vector<char>` にして `(char)` を挟む（11 章の不変条件 7）。デバッグ用は `kp_key_less_c` が作る比較で、キーをもう 1 回取り出して変わっていないことも確かめる（X0023）。
 
 ```
 // a.sort_by_key(|p| (p.1, -p.0))
@@ -701,7 +707,10 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `pow` | `kp_ipow_i64`・`kp_ipow_i128`、`kp_mpow<M>` | `core`（デバッグ用は `ovf`・`fail`） |
 | `conv` | `kp_to_i64_from_f64` などの狭い変換、`kp_to_char`、`kp_to_int`（ACL の位置）、`kp_len` | `fail`。デバッグ用だけ（提出用ではどれも型変換に置き換わる。3.4） |
 | `dir` | `kp_DIR4`・`kp_DIR8`（`const std::vector<std::pair<i64, i64>>`。`DIR4`・`DIR8` を使うときだけ出し、写さずに名前のまま使う） | `core` |
-| `math` | 定義域を確かめる `kp_sqrt<T>`・`kp_pow<T>`・`kp_asin<T>`・`kp_acos<T>`・`kp_log<T>`・`kp_log2<T>`・`kp_log10<T>`（`T` は `double` か `long double`） | `fail`。デバッグ用だけ（提出用は `std::sqrt` など） |
+| `math` | 定義域を確かめる `kp_sqrt<T>`・`kp_pow<T>`・`kp_asin<T>`・`kp_acos<T>`・`kp_log<T>`・`kp_log2<T>`・`kp_log10<T>`・`kp_sin<T>`・`kp_cos<T>`・`kp_tan<T>`（`T` は `double` か `long double`） | `fail`。デバッグ用だけ（提出用は `std::sqrt` など） |
+| `lock` | 使っている途中のコレクションの変更を見つける `kp_walk<C>`・`kp_loop_at_c`・`kp_lock_guard`・`kp_lock_begin_c`・`kp_lock_end_c`・`kp_touch_c`（6.6） | `fail`。デバッグ用だけ |
+| `less` | `fn <` の矛盾を報告する `kp_less_fail` | `fail`。デバッグ用だけ |
+| `nan` | 計算の結果が NaN でないかを確かめる `kp_num<T>` | `fail`。デバッグ用だけ |
 | `num` | `kp_isqrt_*`、`kp_icbrt_*`、`kp_bit_length_*`、`kp_bit_*`、`kp_gcd_*`・`kp_lcm_*`、`kp_popcount_i128`、`kp_ctz_*`、`kp_round_f64`、`kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付きで最小値のオーバーフローを検査）、`kp_abs_diff_*`（整数のデバッグ用は `_c` 付きで差のオーバーフローを検査）など | `core`（デバッグ用は `fail`） |
 | `nt` | `kp_is_prime`（ミラー・ラビン。底は最初の 12 個の素数）、`kp_factorize`（ポラード・ロー法）、`kp_divisors`、`kp_primes`（奇数だけの篩）。`factorize`・`divisors` はデバッグ用の `_c` 版で `n >= 1` を検査 | `core`（デバッグ用は `fail`） |
 | `iter` | `kp_combinations<T>`・`kp_permutations<T>`・`kp_subsets`（`next()` と `cur`）、作る関数 `kp_make_*`（デバッグ用の `_c` 版で個数・範囲を検査）、`kp_windows_count`、`kp_items<T, C>`・`kp_range_items` | `range`・`idx`（デバッグ用は `fail`） |
@@ -1457,7 +1466,7 @@ C++ 出力は「ソース → C++」の期待値との比較と、「出した C
 | 8 | `round(x)` の丸め方 | 0 から遠い方へ（`std::round`。`round(2.5) == 3`、`round(-2.5) == -3`） | 偶数への丸め（Python の `round`。`round(2.5) == 2`） | 競プロで「四捨五入」を求める問題に合う。Python の動きは知らないと驚きやすい |
 | 9 | `zip(a, b)` の長さが違うとき | 短い方に合わせる（6.6） | 実行時エラー | Python と Rust と同じ。違う長さをわざと渡す書き方もある |
 | 10 | 実行時エラーの終了コード | 101。標準出力を flush してからエラーを書く（3.4） | 1（一般的な失敗）、134（abort と同じ） | サニタイザや `std::abort` の終了コードと区別でき、`kpc test` が「言語の実行時エラー」と判断できる。Rust の panic と同じ値 |
-| 11 | `for` で回している途中にそのコレクションの長さを変えたとき | 言語としてはエラー。デバッグ用は `-D_GLIBCXX_DEBUG` の反復子の検査で検出し（メッセージは libstdc++ のもの）、`ordset` は検出しない（6.6） | 開始時の写しを回す（安全だが、大きな配列では毎回コピーが走る）。自前の検査で長さを毎回比べる | 仕様書は「中身を消費もコピーもしない」と書いているのでコピーはしない。デバッグ用はもともと `_GLIBCXX_DEBUG` で動かす |
+| 11 | `for` で回している途中にそのコレクションの長さを変えたとき | 言語としてはエラー。デバッグ用は X0022（6.6）。`ordset` は長さが減ったときだけ検出する | 開始時の写しを回す（安全だが、大きな配列では毎回コピーが走る）。自前の検査で長さを毎回比べる | 仕様書は「中身を消費もコピーもしない」と書いているのでコピーはしない。デバッグ用はもともと `_GLIBCXX_DEBUG` で動かす |
 | 12 | `read` で読む modint | 数字を 1 桁ずつ法で割りながら読む（`int` に収まらない値も読める。6.8） | `int` として読んでから変換する（収まらなければ入力のエラー） | 10^100 のような巨大な整数を mod で扱う問題がある。負の数も同じ方法で読める |
 
 ### 14.2 仮に決めた細部

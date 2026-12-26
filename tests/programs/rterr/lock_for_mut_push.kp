@@ -1,0 +1,5 @@
+a = [1, 2]
+for mut x in a {
+    a.push(3)
+    x = 0
+}

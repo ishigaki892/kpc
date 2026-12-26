@@ -1,0 +1,5 @@
+struct P { x: int }
+impl P {
+    fn <(self, o) { true }
+}
+s = set[P(1), P(2)]

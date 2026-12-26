@@ -1,0 +1,4 @@
+s = "ab"
+for c in s {
+    s += c
+}

@@ -433,6 +433,9 @@ impl Builder<'_> {
                 let partial = matches!(
                     b,
                     Builtin::Sqrt
+                        | Builtin::Sin
+                        | Builtin::Cos
+                        | Builtin::Tan
                         | Builtin::Pow
                         | Builtin::Asin
                         | Builtin::Acos
@@ -806,6 +809,13 @@ impl Builder<'_> {
             return never(pre);
         };
         let r = vs.remove(0);
+        // 長さを変えるもの。集合への `insert` は、使っている途中の要素を動かさない
+        if mutates
+            && !matches!(name, "sort" | "sort_by_key" | "rev")
+            && (name != "insert" || matches!(rt, Ty::Vec(_)))
+        {
+            self.touch(&r, &rt, self.pos(self.span(e.id)), &mut pre);
+        }
         if matches!(rt, Ty::Acl(_) | Ty::Opaque(_)) {
             let r = if mutates {
                 r
@@ -1098,9 +1108,15 @@ impl Builder<'_> {
                 } else {
                     self.pure_or_temp_force(cx, r, &rt, &mut pre)
                 };
-                let cmp = CExpr::Init {
-                    ty: CType::Named(format!("kp_key_less<{}, {}, {less}>", st.cpp(), fct.cpp())),
-                    elems: vec![CExpr::Unary("&", Box::new(CExpr::Var(fname)))],
+                let targs = format!("<{}, {}, {less}>", st.cpp(), fct.cpp());
+                let cmp = CExpr::Check {
+                    f: format!("kp_key_less_c{targs}"),
+                    inner: Box::new(CExpr::Init {
+                        ty: CType::Named(format!("kp_key_less{targs}")),
+                        elems: vec![CExpr::Arg(0)],
+                    }),
+                    args: vec![CExpr::Unary("&", Box::new(CExpr::Var(fname)))],
+                    pos: self.pos(self.span(e.id)),
                 };
                 let sort = CExpr::call(
                     "std::stable_sort",

@@ -215,6 +215,7 @@ impl Builder<'_> {
             name: name.clone(),
             decl: format!("{sig};"),
             def: format!("{sig} {{\n{body}\n}}"),
+            debug_def: None,
             functor: false,
             debug: false,
         });

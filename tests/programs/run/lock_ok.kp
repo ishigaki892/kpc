@@ -1,0 +1,64 @@
+// 使っている途中の入れ物に触れても、長さを変えないものや途中で抜けるものは止めない
+a = [1, 2, 3]
+for x in a {
+    if x == 2 {
+        a.push(4)
+        break
+    }
+}
+print(a)
+for (i, x) in enumerate(a) {
+    a[i] = x * 2
+    if i == 0 { a.push(9) }
+}
+print(a)
+s = set[1, 5]
+for x in s {
+    if x < 4 { s.insert(x + 1) }
+}
+print(len(s))
+g = [[1], [2]]
+for mut row in g {
+    row.push(len(row))
+    for mut y in row { y += 1 }
+}
+print(g[0], g[1])
+fn add(ref x, ref y) {
+    x += y
+    y = 0
+}
+add(a[0], a[1])
+print(a)
+fn grow(ref v, ref w) {
+    v.push(len(w))
+    w = [0]
+}
+grow(g[0], g[1])
+print(g[0], g[1])
+fn rec(ref v, d) {
+    if d == 0 { return 0 }
+    v.push(d)
+    r = rec(v, d - 1)
+    v.pop()
+    r + len(v)
+}
+print(rec(g[0], 3), g[0])
+b = a.map(|x| {
+    g[0].push(x)
+    x + 1
+})
+print(b, len(g[0]))
+c = [2, 1]
+c.sort_by_key(|x| {
+    c[0]
+    x
+})
+print(c)
+m = map[1: 1]
+fn put(ref v, k) {
+    global m
+    m[k] = v
+    v += 1
+}
+put(m[1], 7)
+print(m[1], m[7])

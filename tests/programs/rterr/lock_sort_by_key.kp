@@ -1,0 +1,6 @@
+a = [3, 1, 2]
+a.sort_by_key(|x| {
+    a.push(x)
+    x
+})
+print(a)

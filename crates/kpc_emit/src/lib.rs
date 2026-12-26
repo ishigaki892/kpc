@@ -235,7 +235,7 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
     }
     // 11 段目：型ごとの補助関数の本体
     for h in &prog.helpers {
-        for l in h.def.lines() {
+        for l in h.debug_def.as_ref().unwrap_or(&h.def).lines() {
             w.line(l.to_string());
         }
         w.blank();
@@ -608,6 +608,18 @@ impl Writer<'_> {
                     self.line("}".into());
                 }
             }
+            CStmt::LockGuard(ps, p) => {
+                if self.mode == Mode::Debug {
+                    let (list, sp) = (self.addr_list(ps), Self::span_arg(p));
+                    self.line(format!("kp_lock_guard kp_lg({list}, {sp});"));
+                }
+            }
+            CStmt::LockBegin(ps, p) => {
+                if self.mode == Mode::Debug {
+                    let (list, sp) = (self.addr_list(ps), Self::span_arg(p));
+                    self.line(format!("kp_lock_begin_c({list}, {sp});"));
+                }
+            }
             CStmt::DepthGuard(p) => {
                 if self.mode == Mode::Debug {
                     let sp = Self::span_arg(p);
@@ -776,6 +788,15 @@ impl Writer<'_> {
                 Mode::Submit => unreachable!("変換器のバグ: 提出用に検査ノードが残っている"),
             },
         }
+    }
+
+    /// `{&a, &b}`
+    fn addr_list(&mut self, ps: &[CExpr]) -> String {
+        let v: Vec<String> = ps
+            .iter()
+            .map(|p| format!("&{}", self.expr(p, 16)))
+            .collect();
+        format!("{{{}}}", v.join(", "))
     }
 
     /// 二項演算子の子。ビット演算・シフト・論理演算の中の別の二項演算は、g++ の

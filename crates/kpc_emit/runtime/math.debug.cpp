@@ -47,3 +47,21 @@ template <class T> inline T kp_pow(T x, T y, kp_span sp) {
     }
     return std::pow(x, y);
 }
+template <class T> inline T kp_sin(T x, kp_span sp) {
+    if (std::isinf(x)) {
+        kp_math_domain("sin", x, sp);
+    }
+    return std::sin(x);
+}
+template <class T> inline T kp_cos(T x, kp_span sp) {
+    if (std::isinf(x)) {
+        kp_math_domain("cos", x, sp);
+    }
+    return std::cos(x);
+}
+template <class T> inline T kp_tan(T x, kp_span sp) {
+    if (std::isinf(x)) {
+        kp_math_domain("tan", x, sp);
+    }
+    return std::tan(x);
+}
