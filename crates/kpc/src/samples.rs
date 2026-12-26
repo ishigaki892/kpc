@@ -111,6 +111,9 @@ pub fn build_debug(
 
 /// 実行の結果と期待する出力から判定する。
 pub fn verdict(r: &judge::Run, expected: &[u8], eps: Option<f64>) -> Verdict {
+    if r.too_much {
+        return Verdict::OutputLimit((judge::OUTPUT_LIMIT >> 20) as u64);
+    }
     if r.timed_out {
         return Verdict::Timeout(RUN_LIMIT.as_secs());
     }

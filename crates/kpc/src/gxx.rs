@@ -115,10 +115,9 @@ fn is_gnu(cmd: &str) -> bool {
 
 /// サニタイザ付きでリンクして動くかを小さなプログラムで試す。
 fn probe_sanitize(cmd: &str) -> bool {
-    let dir = std::env::temp_dir().join(format!("kpc-probe-{}", std::process::id()));
-    if std::fs::create_dir_all(&dir).is_err() {
+    let Ok(dir) = crate::tmp::unique_dir("kpc-probe") else {
         return false;
-    }
+    };
     let src = dir.join("p.cpp");
     let exe = dir.join("p");
     let ok = std::fs::write(&src, "int main() { return 0; }\n").is_ok()

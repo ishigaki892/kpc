@@ -77,6 +77,7 @@ fn verdict_name(v: &Verdict) -> &'static str {
         Verdict::Wrong => "wrong",
         Verdict::RuntimeError => "runtimeError",
         Verdict::Timeout(_) => "timeout",
+        Verdict::OutputLimit(_) => "outputLimit",
         Verdict::Exit(_) => "exit",
         Verdict::Signal => "signal",
     }
@@ -89,6 +90,7 @@ pub fn verdict_text(v: &Verdict) -> String {
         Verdict::Wrong => "不一致".into(),
         Verdict::RuntimeError => "実行時エラー".into(),
         Verdict::Timeout(s) => format!("時間切れ（{s} 秒）"),
+        Verdict::OutputLimit(m) => format!("出力が多すぎる（{m} MiB を超えた）"),
         Verdict::Exit(c) => format!("終了コード {c}"),
         Verdict::Signal => "シグナルで止まった".into(),
     }

@@ -13,7 +13,7 @@ cargo install --path crates/kpc
 ## 使い方
 
 ```sh
-kpc build main.kp            # 提出用の C++ を main.cpp に書く
+kpc build main.kp            # 提出用の C++ を main.cpp に書く（kpc が作ったものでない main.cpp があれば上書きせずに止まる）
 kpc build --debug main.kp    # デバッグ用（実行時の検査・#line 付き）を main.debug.cpp に書く
 kpc test main.kp             # sample をすべて動かして照合する
 kpc stress main.kp           # gen の入力で本体と brute を比べる

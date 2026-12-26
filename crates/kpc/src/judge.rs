@@ -87,12 +87,32 @@ pub fn same_output(actual: &[u8], expected: &[u8], eps: Option<f64>) -> bool {
     })
 }
 
+/// 標準出力・標準エラー出力それぞれの大きさの上限。無限ループの `print` でメモリを使い切らない。
+pub const OUTPUT_LIMIT: usize = 64 << 20;
+
+/// 上限を超えたときに残す先頭の大きさ。
+const OUTPUT_HEAD: usize = 4 << 10;
+
+/// `r` を最後まで読む。上限を超えたら `over` を立て、先頭だけ残して読むのをやめる。
+fn read_limited(r: impl Read, over: &AtomicBool) -> Vec<u8> {
+    let mut b = Vec::new();
+    let _ = r.take(OUTPUT_LIMIT as u64 + 1).read_to_end(&mut b);
+    if b.len() > OUTPUT_LIMIT {
+        over.store(true, Ordering::Relaxed);
+        b.truncate(OUTPUT_HEAD);
+        b.shrink_to_fit();
+    }
+    b
+}
+
 /// 実行の結果。`code` が None ならシグナルで止まったか時間切れ。
 pub struct Run {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub timed_out: bool,
+    /// 出力が [`OUTPUT_LIMIT`] を超えたので止めた（`stdout`・`stderr` は先頭だけ）。
+    pub too_much: bool,
     /// 止められた（[`run_cancellable`] の `cancel`）。
     pub cancelled: bool,
 }
@@ -141,18 +161,12 @@ fn run_command(
     let w = std::thread::spawn(move || {
         let _ = stdin.write_all(&input);
     });
-    let mut out = child.stdout.take().unwrap();
-    let mut err = child.stderr.take().unwrap();
-    let ro = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = out.read_to_end(&mut b);
-        b
-    });
-    let re = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = err.read_to_end(&mut b);
-        b
-    });
+    let out = child.stdout.take().unwrap();
+    let err = child.stderr.take().unwrap();
+    let over = std::sync::Arc::new(AtomicBool::new(false));
+    let (o1, o2) = (over.clone(), over.clone());
+    let ro = std::thread::spawn(move || read_limited(out, &o1));
+    let re = std::thread::spawn(move || read_limited(err, &o2));
     let start = Instant::now();
     let mut timed_out = false;
     let mut cancelled = false;
@@ -166,6 +180,11 @@ fn run_command(
             cancelled = true;
             break None;
         }
+        if over.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
         if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
@@ -175,11 +194,14 @@ fn run_command(
         std::thread::sleep(Duration::from_millis(5));
     };
     let _ = w.join();
+    let stdout = ro.join().unwrap_or_default();
+    let stderr = re.join().unwrap_or_default();
     Ok(Run {
         code: status.and_then(|s| s.code()),
-        stdout: ro.join().unwrap_or_default(),
-        stderr: re.join().unwrap_or_default(),
+        stdout,
+        stderr,
         timed_out,
+        too_much: over.load(Ordering::Relaxed),
         cancelled,
     })
 }
@@ -199,6 +221,24 @@ mod tests {
         assert!(same_output(b"1000000.5\n", b"1000000.0\n", Some(1e-6)));
         assert!(!same_output(b"0.51\n", b"0.5\n", Some(1e-6)));
         assert!(!same_output(b"Yes\n", b"No\n", Some(1e-6)));
+    }
+
+    #[test]
+    fn endless_output_is_stopped() {
+        let t = Instant::now();
+        let r = run(Path::new("/usr/bin/yes"), &[], b"", Duration::from_secs(60)).unwrap();
+        assert!(r.too_much && !r.timed_out);
+        assert_eq!(r.stdout.len(), OUTPUT_HEAD);
+        assert!(t.elapsed() < Duration::from_secs(50));
+        let r = run(
+            Path::new("/bin/echo"),
+            &["a".into()],
+            b"",
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert!(!r.too_much);
+        assert_eq!((r.code, r.stdout.as_slice()), (Some(0), &b"a\n"[..]));
     }
 
     #[test]

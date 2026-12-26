@@ -34,6 +34,8 @@ pub enum Verdict {
     RuntimeError,
     /// 時間切れ（秒）。
     Timeout(u64),
+    /// 出力が多すぎるので止めた（上限の MiB）。
+    OutputLimit(u64),
     /// 0・101 以外の終了コード。
     Exit(i32),
     /// シグナルで止まった。
