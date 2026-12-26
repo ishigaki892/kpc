@@ -1,4 +1,4 @@
-<!-- 原本は Claude Docs（https://claude.ai/artifact/94zRv6TfXParexdrsBVikX）。これはその Markdown 書き出し（rev 70）。図は落ちている -->
+<!-- 原本は Claude Docs（https://claude.ai/artifact/94zRv6TfXParexdrsBVikX）。これはその Markdown 書き出し（rev 73）。図は落ちている -->
 
 # LSP 詳細設計書
 
