@@ -30,10 +30,13 @@ struct kp_hash_bool {
 };
 struct kp_hash_str {
     std::size_t operator()(const std::string& s) const {
-        u64 h = kp_hash_seed;
-        for (char c : s) {
-            h = h * 1000003ULL + (u64)(unsigned char)c;
+        // 8 バイトごとに混ぜる（多項式の mod 2^64 は、基数によらず衝突する文字列を作れる）
+        u64 h = kp_splitmix64(kp_hash_seed ^ (u64)s.size());
+        for (std::size_t i = 0; i < s.size(); i += 8) {
+            u64 x = 0;
+            std::memcpy(&x, s.data() + i, std::min<std::size_t>(8, s.size() - i));
+            h = kp_splitmix64(h ^ x);
         }
-        return (std::size_t)kp_splitmix64(h);
+        return (std::size_t)h;
     }
 };
