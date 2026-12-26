@@ -139,7 +139,7 @@ fn expr(e: &CExpr, scope: &[BTreeSet<String>], f: &str) {
                 "変換器のバグ: {f} で宣言していない名前 {n} を使っている"
             );
         }
-        CExpr::Lit(_) | CExpr::Raw(_) => {}
+        CExpr::Lit(_) | CExpr::Raw(_) | CExpr::Arg(_) => {}
         CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Member(a, _) => {
             expr(a, scope, f)
         }

@@ -124,12 +124,16 @@ pub enum CExpr {
         pos: Option<Pos>,
     },
     /// 式の検査ノード：デバッグ用は `f(args..., 位置)`、提出用は `inner`。`args` は純粋な式だけ。
+    /// `inner` は `args` の式を [`CExpr::Arg`] で指す（写しを持つと、入れ子のたびに木が 2 倍になる）。
     Check {
         f: String,
         inner: Box<CExpr>,
         args: Vec<CExpr>,
         pos: Pos,
     },
+    /// 検査ノードの `inner` の中だけに置く、`args` の i 番目の式。同じ番号は 1 回だけ使う。
+    /// 段階 C が中身に置き換える。
+    Arg(usize),
     /// `recv.name(args)`
     MethodCall {
         recv: Box<CExpr>,
@@ -181,7 +185,7 @@ impl CExpr {
     /// 検査ノードは失敗したら止まるだけなので純粋として扱う。
     pub fn is_pure(&self) -> bool {
         match self {
-            CExpr::Lit(_) | CExpr::Var(_) | CExpr::Raw(_) => true,
+            CExpr::Lit(_) | CExpr::Var(_) | CExpr::Raw(_) | CExpr::Arg(_) => true,
             CExpr::Get(e, _) | CExpr::Unary(_, e) | CExpr::Cast(_, e) | CExpr::Member(e, _) => {
                 e.is_pure()
             }

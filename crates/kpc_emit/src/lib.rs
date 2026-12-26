@@ -675,6 +675,7 @@ impl Writer<'_> {
         match e {
             CExpr::Lit(l) => lit(l),
             CExpr::Var(n) => (n.clone(), PRIMARY),
+            CExpr::Arg(_) => unreachable!("変換器のバグ: 検査ノードの外に Arg がある"),
             CExpr::Raw(s) => (s.clone(), PRIMARY),
             CExpr::Get(a, i) => {
                 let s = self.expr(a, PRIMARY);
@@ -763,7 +764,7 @@ impl Writer<'_> {
             }
             CExpr::Check {
                 f,
-                inner,
+                inner: _,
                 args,
                 pos,
             } => match self.mode {
@@ -772,7 +773,7 @@ impl Writer<'_> {
                     a.push(Self::span_arg(pos));
                     (format!("{f}({})", a.join(", ")), PRIMARY)
                 }
-                Mode::Submit => self.expr_p(inner),
+                Mode::Submit => unreachable!("変換器のバグ: 提出用に検査ノードが残っている"),
             },
         }
     }

@@ -31,6 +31,15 @@ pub(crate) fn size_of(b: &CExpr) -> CExpr {
     }
 }
 
+/// 場所の式に重なった添字の数（`a[i].x[j]` なら 2）。
+fn index_depth(e: &CExpr) -> usize {
+    match e {
+        CExpr::Index(b, _) => 1 + index_depth(b),
+        CExpr::Member(b, _) | CExpr::Get(b, _) | CExpr::Cast(_, b) => index_depth(b),
+        _ => 0,
+    }
+}
+
 /// `(i64)a.size()`。
 pub(crate) fn len_i64(b: &CExpr) -> CExpr {
     CExpr::Cast(CType::I64, Box::new(size_of(b)))
@@ -365,6 +374,21 @@ impl Builder<'_> {
                     };
                     b
                 };
+                // 要素数の検査で `b` を 2 回書くので、添字の深い重なりは参照に受けて倍々にしない
+                let b = if index_depth(&b) < 4 {
+                    b
+                } else if write {
+                    let r = self.fresh(cx, "r");
+                    pre.push(CStmt::Decl {
+                        ty: CType::Named(format!("{}&", self.cty(&bt).cpp())),
+                        name: r.clone(),
+                        init: Some(b),
+                        konst: false,
+                    });
+                    CExpr::Var(r)
+                } else {
+                    self.borrowed(cx, b, &bt, &mut pre)
+                };
                 let l = self.idx_part(cx, index, &b);
                 pre.extend(l.pre);
                 let Val::Expr(i) = l.val else {
@@ -374,7 +398,7 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Idx);
                 let chk = CExpr::Check {
                     f: "kp_idx".into(),
-                    inner: Box::new(i.clone()),
+                    inner: Box::new(CExpr::Arg(0)),
                     args: vec![i, size_of(&b)],
                     pos,
                 };
@@ -493,7 +517,7 @@ impl Builder<'_> {
             f: "kp_len".into(),
             inner: Box::new(CExpr::Cast(
                 CType::Named("std::size_t".into()),
-                Box::new(n.clone()),
+                Box::new(CExpr::Arg(0)),
             )),
             args: vec![n],
             pos,

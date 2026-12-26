@@ -1047,7 +1047,7 @@ impl<'a> Builder<'a> {
             self.use_rt(RuntimeId::Conv);
             let v = CExpr::Check {
                 f: "kp_to_char".into(),
-                inner: Box::new(CExpr::Cast(CType::Char, Box::new(sum.clone()))),
+                inner: Box::new(CExpr::Cast(CType::Char, Box::new(CExpr::Arg(0)))),
                 args: vec![sum],
                 pos: self.pos(self.span(s.id)),
             };
@@ -1131,7 +1131,7 @@ impl<'a> Builder<'a> {
     /// 一時変数にしなくてよい純粋な式か（リテラル・読み取り専用の引数・`for` の変数だけを読む）。
     pub(crate) fn is_stable(&self, e: &CExpr, cx: &FnCx) -> bool {
         match e {
-            CExpr::Lit(_) | CExpr::Raw(_) => true,
+            CExpr::Arg(_) | CExpr::Lit(_) | CExpr::Raw(_) => true,
             CExpr::Var(n) => {
                 cx.names.iter().any(|(s, name)| {
                     name == n
@@ -1440,7 +1440,7 @@ impl<'a> Builder<'a> {
                             self.use_rt(RuntimeId::Ovf);
                             CExpr::Check {
                                 f: format!("kp_neg_{}", int_suffix(ty)),
-                                inner: Box::new(CExpr::Unary("-", Box::new(v.clone()))),
+                                inner: Box::new(CExpr::Unary("-", Box::new(CExpr::Arg(0)))),
                                 args: vec![v],
                                 pos: self.pos(span),
                             }
@@ -1688,7 +1688,7 @@ impl<'a> Builder<'a> {
                 };
                 CExpr::Check {
                     f: format!("kp_{name}_{}", int_suffix(ty)),
-                    inner: Box::new(bin(sym, a.clone(), b.clone())),
+                    inner: Box::new(bin(sym, CExpr::Arg(0), CExpr::Arg(1))),
                     args: vec![a, b],
                     pos,
                 }
@@ -1728,7 +1728,7 @@ impl<'a> Builder<'a> {
                         let m = self.cty(ty);
                         let chk = CExpr::Check {
                             f: format!("kp_minv_check<{}>", m.cpp()),
-                            inner: Box::new(b.clone()),
+                            inner: Box::new(CExpr::Arg(0)),
                             args: vec![b],
                             pos,
                         };
@@ -1749,7 +1749,7 @@ impl<'a> Builder<'a> {
                 };
                 CExpr::Check {
                     f: format!("kp_{name}_{}", int_suffix(ty)),
-                    inner: Box::new(bin(sym, a.clone(), b.clone())),
+                    inner: Box::new(bin(sym, CExpr::Arg(0), CExpr::Arg(1))),
                     args: vec![a, b],
                     pos,
                 }

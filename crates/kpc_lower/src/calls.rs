@@ -450,7 +450,7 @@ impl Builder<'_> {
                         .collect();
                     CExpr::Check {
                         f: format!("kp_{n}<{}>", self.cty(&ty).cpp()),
-                        inner: Box::new(CExpr::call(std, vs.clone())),
+                        inner: Box::new(CExpr::call(std, (0..vs.len()).map(CExpr::Arg).collect())),
                         args: vs,
                         pos: self.pos(self.span(e.id)),
                     }
@@ -664,7 +664,7 @@ impl Builder<'_> {
         self.use_rt(RuntimeId::Conv);
         CExpr::Check {
             f: f.into(),
-            inner: Box::new(CExpr::Cast(CType::I64, Box::new(x.clone()))),
+            inner: Box::new(CExpr::Cast(CType::I64, Box::new(CExpr::Arg(0)))),
             args: vec![x],
             pos,
         }
@@ -709,7 +709,7 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Conv);
                 CExpr::Check {
                     f: format!("kp_to_i128_from_{}", int_suffix(&from)),
-                    inner: Box::new(CExpr::Cast(CType::I128, Box::new(x.clone()))),
+                    inner: Box::new(CExpr::Cast(CType::I128, Box::new(CExpr::Arg(0)))),
                     args: vec![x],
                     pos,
                 }
@@ -723,7 +723,7 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Conv);
                 CExpr::Check {
                     f: "kp_to_char".into(),
-                    inner: Box::new(CExpr::Cast(CType::Char, Box::new(x.clone()))),
+                    inner: Box::new(CExpr::Cast(CType::Char, Box::new(CExpr::Arg(0)))),
                     args: vec![x],
                     pos,
                 }
@@ -1188,7 +1188,7 @@ impl Builder<'_> {
                 };
                 let chk = CExpr::Check {
                     f: format!("kp_minv_check<{}>", c.cpp()),
-                    inner: Box::new(r.clone()),
+                    inner: Box::new(CExpr::Arg(0)),
                     args: vec![r],
                     pos: self.pos(self.span(e.id)),
                 };

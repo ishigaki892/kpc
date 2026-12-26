@@ -64,11 +64,14 @@ impl Builder<'_> {
     /// `int` への変換（`x` は純粋）。デバッグ用は `f(x, extra…, 位置)`。
     fn to_int(&self, f: &str, x: CExpr, extra: &[i64], pos: Pos) -> CExpr {
         self.use_rt(RuntimeId::Conv);
-        let mut args = vec![x.clone()];
+        let mut args = vec![x];
         args.extend(extra.iter().map(|&k| CExpr::Lit(CLit::Int(k))));
         CExpr::Check {
             f: f.into(),
-            inner: Box::new(CExpr::Cast(CType::Named("int".into()), Box::new(x))),
+            inner: Box::new(CExpr::Cast(
+                CType::Named("int".into()),
+                Box::new(CExpr::Arg(0)),
+            )),
             args,
             pos,
         }
@@ -491,13 +494,18 @@ impl Builder<'_> {
                         }
                         let a = self.acl_ints(cx, vs, &all_int(2), &mut pre, pos);
 
-                        let mut args = vec![r.clone()];
-                        args.extend(a.iter().cloned());
+                        let inner = mcall(
+                            CExpr::Arg(0),
+                            "sum",
+                            (1..=a.len()).map(CExpr::Arg).collect(),
+                        );
+                        let mut args = vec![r];
+                        args.extend(a);
                         value(
                             pre,
                             CExpr::Check {
                                 f: "kp_fenwick_sum".into(),
-                                inner: Box::new(mcall(r, "sum", a)),
+                                inner: Box::new(inner),
                                 args,
                                 pos,
                             },
@@ -595,7 +603,7 @@ impl Builder<'_> {
         self.use_rt(RuntimeId::Acl);
         CExpr::Check {
             f: format!("kp_opt_get<{}>", self.acl_alias(*idx).cpp()),
-            inner: Box::new(CExpr::Unary("*", Box::new(CExpr::Var(name.clone())))),
+            inner: Box::new(CExpr::Unary("*", Box::new(CExpr::Arg(0)))),
             args: vec![CExpr::Var(name)],
             pos: self.pos(self.span(id)),
         }

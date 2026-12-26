@@ -75,6 +75,7 @@ fn stmt(s: &mut CStmt) {
 fn expr(e: &mut CExpr) {
     match e {
         CExpr::Lit(_) | CExpr::Var(_) | CExpr::Raw(_) => {}
+        CExpr::Arg(_) => unreachable!("検査ノードの外に Arg がある"),
         CExpr::Get(a, _) | CExpr::Unary(_, a) | CExpr::Cast(_, a) | CExpr::Member(a, _) => expr(a),
         CExpr::Init { elems: args, .. }
         | CExpr::Construct { args, .. }
@@ -110,10 +111,41 @@ fn expr(e: &mut CExpr) {
                 expr(a);
             }
         }
-        CExpr::Check { inner, .. } => {
+        CExpr::Check { inner, args, .. } => {
             let mut x = std::mem::replace(&mut **inner, CExpr::Raw(String::new()));
+            let mut args: Vec<Option<CExpr>> = std::mem::take(args).into_iter().map(Some).collect();
+            fill(&mut x, &mut args);
             expr(&mut x);
             *e = x;
         }
+    }
+}
+
+/// 検査ノードの `inner` の `Arg` を、`args` の式に置き換える（写さずに移す）。`inner` は
+/// 変換器が作る小さな式で、入れた式の中へは入らない。
+fn fill(e: &mut CExpr, args: &mut [Option<CExpr>]) {
+    match e {
+        CExpr::Arg(i) => {
+            *e = args[*i]
+                .take()
+                .expect("変換器のバグ: 検査ノードの同じ引数を 2 回使っている");
+        }
+        CExpr::Unary(_, a) | CExpr::Cast(_, a) => fill(a, args),
+        CExpr::Binary(_, a, b) => {
+            fill(a, args);
+            fill(b, args);
+        }
+        CExpr::Call { args: xs, .. } => {
+            for x in xs {
+                fill(x, args);
+            }
+        }
+        CExpr::MethodCall { recv, args: xs, .. } => {
+            fill(recv, args);
+            for x in xs {
+                fill(x, args);
+            }
+        }
+        _ => unreachable!("変換器のバグ: 検査ノードの inner に置けない式"),
     }
 }

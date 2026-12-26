@@ -75,3 +75,26 @@ fn loop_variables() {
     let b = body("a = [[1], [2]]\nfor r in a { a[1] = r }");
     assert!(b.contains("for (std::vector<i64> u_r : u_a)"), "{b}");
 }
+
+/// 検査ノードが引数の写しを持たない（持つと、式の重なり 1 段ごとに木が 2 倍になって終わらない）。
+#[test]
+fn long_expressions_stay_linear() {
+    let n = 2000;
+    let sum = vec!["a"; n].join(" + ");
+    let deep = format!("{}a{}", "(a - ".repeat(100), ")".repeat(100));
+    let neg = format!("{}a{}", "-(".repeat(50), ")".repeat(50));
+    let div = format!("{}m{}", "m / (".repeat(100), ")".repeat(100));
+    let shl = vec!["a"; 100].join(" << ");
+    let src =
+        format!("mod 998244353\na = 1\nm: mint = 2\nprint({sum}, {deep}, {neg}, {div}, {shl})");
+    // kpc と同じ大きさのスタックで動かす
+    let b = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || body(&src))
+        .unwrap()
+        .join()
+        .unwrap();
+    // 値の数と、宣言の 1 つ。引き算・シフトの入れ子も写さない
+    assert_eq!(b.matches("u_a").count(), n + 101 + 1 + 100 + 1);
+    assert_eq!(b.matches("u_m").count(), 101 + 1);
+}

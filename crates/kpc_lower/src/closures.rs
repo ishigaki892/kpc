@@ -650,7 +650,7 @@ impl Builder<'_> {
         self.use_rt(RuntimeId::Clos);
         let checked = CExpr::Check {
             f: "kp_chk_init".into(),
-            inner: Box::new(f.clone()),
+            inner: Box::new(CExpr::Arg(0)),
             args: vec![f],
             pos: self.pos(self.span(e.id)),
         };
