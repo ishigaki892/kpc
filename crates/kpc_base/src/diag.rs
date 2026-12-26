@@ -142,12 +142,12 @@ impl Diagnostic {
         };
         format!(
             "{}:{}:{}: {}[{}]: {}",
-            src.name(),
+            printable(src.name()),
             lc.line,
             lc.col,
             sev,
             self.code,
-            self.message
+            printable(&self.message)
         )
     }
 
@@ -212,7 +212,7 @@ impl Diagnostic {
                 out,
                 "{:>gutter$} | {}",
                 line + 1,
-                String::from_utf8_lossy(text)
+                printable(&String::from_utf8_lossy(text))
             );
             for m in marks.iter().filter(|m| m.line == line) {
                 let mut s = format!("{pad} | {}", " ".repeat(m.start));
@@ -221,18 +221,35 @@ impl Diagnostic {
                 }
                 if !m.msg.is_empty() {
                     s.push(' ');
-                    s.push_str(m.msg);
+                    s.push_str(&printable(m.msg));
                 }
                 let _ = writeln!(out, "{}", s);
             }
         }
         for h in &self.help {
-            let _ = writeln!(out, "{pad} = 直し方: {h}");
+            let _ = writeln!(out, "{pad} = 直し方: {}", printable(h));
         }
         for n in &self.notes {
-            let _ = writeln!(out, "{pad} = 注: {n}");
+            let _ = writeln!(out, "{pad} = 注: {}", printable(n));
         }
         out
+    }
+}
+
+/// 端末に出してよい形にする。ソースに紛れた制御文字（端末の色・題名・カーソルを変える ESC など）と
+/// 文字の向きを変える文字を、同じ幅 1 の見える文字に置き換える。タブと改行はそのまま。
+pub fn printable(s: &str) -> std::borrow::Cow<'_, str> {
+    let shown = |c: char| match c as u32 {
+        0x09 | 0x0A => c,
+        n @ 0..=0x1F => char::from_u32(0x2400 + n).unwrap(),
+        0x7F => '\u{2421}',
+        0x80..=0x9F | 0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 => '\u{FFFD}',
+        _ => c,
+    };
+    if s.chars().all(|c| shown(c) == c) {
+        s.into()
+    } else {
+        s.chars().map(shown).collect::<String>().into()
     }
 }
 
@@ -388,6 +405,20 @@ mod tests {
             "使えない文字",
         );
         assert!(d.render(&src).contains("  |          ^\n"));
+    }
+
+    #[test]
+    fn control_chars_are_shown() {
+        let text = "x\u{1b}[31m\u{202e}\r\n";
+        let src = SourceFile::new("ma\u{7}in.kp", text);
+        let d = Diagnostic::new(Code::new(Stage::L, 1), Span::new(1, 2), "文字 \u{1b}")
+            .help("\u{9b}1m")
+            .note("a\tb\u{7f}");
+        let r = d.render(&src);
+        assert_eq!(
+            r,
+            "ma␇in.kp:1:2: エラー[L0001]: 文字 ␛\n  |\n1 | x␛[31m\u{fffd}\n  |  ^\n  = 直し方: \u{fffd}1m\n  = 注: a\tb␡\n"
+        );
     }
 
     #[test]
