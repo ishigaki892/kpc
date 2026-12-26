@@ -541,6 +541,28 @@ fn one_error_per_statement() {
     err("fn f() {\n x = )\n y = )\n}", &["P0001@2:6", "P0001@3:6"]);
 }
 
+/// 演算子や後置のつながりは 4096 個まで（Q29 の 1）。
+#[test]
+fn chain_limit() {
+    let run = |src: String| {
+        // kpc と同じ大きさのスタックで動かす
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || parse_str(&src).diags)
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    let sum = |n: usize| format!("x = {}", vec!["a"; n + 1].join(" + "));
+    assert_eq!(run(sum(4096)), Vec::<String>::new());
+    let d = run(sum(100_000));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].starts_with("P0033@1:"), "{d:?}");
+    let d = run(format!("x = a{}", ".f()".repeat(50_000)));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].starts_with("P0033@1:"), "{d:?}");
+}
+
 #[test]
 fn nesting_limit_q2() {
     // 128 段までは読める（docs/open-questions.md Q2）

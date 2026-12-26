@@ -162,6 +162,7 @@ impl<'a> Parser<'a> {
     /// 読み終えた左辺から、優先順位 `min` 以上 `max` 以下の中置の演算子を読み続ける（6.6）。
     pub(super) fn infix_from(&mut self, mut lhs: Expr, min: u8, max: u8) -> Expr {
         let lo = self.spans[lhs.id.index()].lo;
+        let mut n = 0;
         loop {
             let k = self.peek();
             if k == TokenKind::Kw(Keyword::Not)
@@ -250,6 +251,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            lhs = self.chain(&mut n, lhs);
         }
         lhs
     }
@@ -313,6 +315,7 @@ impl<'a> Parser<'a> {
     fn postfix(&mut self) -> Expr {
         let lo = self.lo();
         let mut e = self.primary();
+        let mut n = 0;
         loop {
             match self.peek() {
                 TokenKind::Punct(Punct::LParen) => {
@@ -379,6 +382,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => break,
             }
+            e = self.chain(&mut n, e);
         }
         e
     }

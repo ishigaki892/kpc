@@ -24,6 +24,10 @@ pub const MAX_DIAGNOSTICS: usize = 100;
 /// 入れ子の深さの上限（P0033）。再帰下降のスタックあふれを防ぐ。
 pub const MAX_DEPTH: u32 = 128;
 
+/// 1 つの式につなげられる演算子や後置（`.f()`・`[i]`）の数の上限（P0033）。左にどこまでも深い木に
+/// なり、後の段階の再帰がスタックをあふれさせるため。
+pub const MAX_CHAIN: u32 = 4096;
+
 pub struct ParseResult {
     pub ast: Ast,
     /// 診断が上限を超えて構文解析を打ち切ったか（「以降は省略」を表示する）。
@@ -514,6 +518,26 @@ impl<'a> Parser<'a> {
             return false;
         }
         true
+    }
+
+    /// 演算子や後置を 1 つつなげた式を返す。上限を超えたら P0033 を出して、読んだ分を誤りにする。
+    fn chain(&mut self, n: &mut u32, e: Expr) -> Expr {
+        *n += 1;
+        if *n <= MAX_CHAIN {
+            return e;
+        }
+        *n = 0;
+        let sp = self.peek_tok().span;
+        let d = self
+            .diag(
+                33,
+                sp,
+                format!("式が長すぎる（つなげるのは {MAX_CHAIN} 個まで）"),
+            )
+            .help("途中の値を変数に入れて分ける");
+        self.error(d);
+        let lo = self.spans[e.id.index()].lo;
+        self.mk_expr(lo, ExprKind::Error)
     }
 
     fn leave(&mut self) {
