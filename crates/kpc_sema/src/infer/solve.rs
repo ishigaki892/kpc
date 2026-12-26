@@ -4,11 +4,12 @@
 //! 誤り型にして消す（4.1）。
 
 use super::store::{Lower, SealVerdict, Shape, State, TyVar};
-use super::{ArgV, Deferred, Infer, PTree, codes};
+use super::{ArgV, Deferred, Infer, MAX_TYPE_SIZE, PTree, codes};
 use crate::hir::*;
 use crate::ty::{CollTy, NumTy, OpaqueTy};
 use crate::typed::CallTarget;
 use kpc_base::Span;
+use std::collections::HashMap;
 
 impl Infer<'_> {
     pub(super) fn solve_deferred(&mut self, id: u32) {
@@ -1145,6 +1146,10 @@ impl Infer<'_> {
                     return true;
                 }
                 let (xc, yc) = (x.children().to_vec(), y.children().to_vec());
+                // 大きすぎる型は中を比べない（確定のときに T0027 になる）
+                if !xc.is_empty() && self.type_size(a, &mut HashMap::new()) > MAX_TYPE_SIZE {
+                    return true;
+                }
                 for (p, q) in xc.into_iter().zip(yc) {
                     self.lookup(p, q, None, span, same);
                 }

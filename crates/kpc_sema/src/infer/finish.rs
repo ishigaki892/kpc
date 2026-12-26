@@ -1,7 +1,7 @@
 //! 型の確定と表の書き出し（型推論 7.2 の 2〜8）。
 
 use super::store::{Lower, Shape, State, TyVar};
-use super::{Deferred, Infer, NumKind, codes};
+use super::{Deferred, Infer, MAX_TYPE_SIZE, NumKind, codes};
 use crate::hir::*;
 use crate::ty::{NumTy, Ty};
 use crate::typed::*;
@@ -19,6 +19,10 @@ struct Fin {
     group: HashMap<u32, Vec<u32>>,
     /// T0002 を出した同値類。
     undetermined: HashSet<u32>,
+    /// 型の大きさ（[`Infer::type_size`]）の覚え書き。
+    sizes: HashMap<TyVar, usize>,
+    /// T0027 を出したか。
+    too_big: bool,
 }
 
 impl Infer<'_> {
@@ -200,7 +204,39 @@ impl Infer<'_> {
 
     /// 型変数の確定した型（7.2 の 2・3）。`ctx` は決まらないときに報告する既定の位置。
     fn final_ty(&mut self, fin: &mut Fin, v: TyVar, ctx: Span) -> Ty {
+        self.limit_size(fin, v, ctx);
         self.final_ty_depth(fin, v, ctx, 0)
+    }
+
+    /// 木として数えると大きすぎる型（`x = (x0, x0)` を重ねたものなど）を T0027 にして誤り型に
+    /// する。上限を超えた一番内側の型で報告するので、それを含む型からは出ない。
+    fn limit_size(&mut self, fin: &mut Fin, v: TyVar, ctx: Span) {
+        while self.type_size(v, &mut fin.sizes) > MAX_TYPE_SIZE {
+            let mut r = self.find(v);
+            let mut span = ctx;
+            while let State::Known(s) = self.state(r) {
+                span = self.data(r).site.map_or(span, |s| s.span);
+                let big = s
+                    .children()
+                    .iter()
+                    .copied()
+                    .find(|&c| self.type_size(c, &mut fin.sizes) > MAX_TYPE_SIZE);
+                let Some(c) = big else { break };
+                r = self.find(c);
+            }
+            // 続けて大きくなる型からも出るので、最初の 1 つだけ報告する
+            if !fin.too_big {
+                fin.too_big = true;
+                self.error(
+                    codes::TYPE_TOO_BIG,
+                    span,
+                    "型が大きくなりすぎた".to_string(),
+                    "同じタプルを重ねて含めないようにする（構造体か配列にまとめる）",
+                );
+            }
+            self.set_error(r);
+            fin.sizes.clear();
+        }
     }
 
     fn final_ty_depth(&mut self, fin: &mut Fin, v: TyVar, ctx: Span, depth: u32) -> Ty {

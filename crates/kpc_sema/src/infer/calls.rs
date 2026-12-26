@@ -7,7 +7,9 @@
 use super::builtins::{builtin_fixed_result, builtin_mutates};
 use super::solve::MethodOfKey;
 use super::store::{Lower, SITE_DECL, SITE_EMPTY, Shape, State, TyVar};
-use super::{ArgV, CallSite, Deferred, Infer, Inst, KeyTy, MAX_INSTANCES, PTree, codes};
+use super::{
+    ArgV, CallSite, Deferred, Infer, Inst, KeyTy, MAX_INSTANCES, MAX_TYPE_SIZE, PTree, codes,
+};
 use crate::hir::*;
 use crate::ty::NumTy;
 use crate::typed::{CallTarget, InstanceId, InstanceKind};
@@ -15,7 +17,6 @@ use kpc_base::{Span, Sym};
 use std::collections::{HashMap, HashSet};
 
 /// キーの型の大きさの上限（型を木として数えた節の数）。
-const MAX_KEY_SIZE: usize = 1024;
 
 /// 呼び出しを結び付ける段階（6.2）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -823,11 +824,17 @@ impl Infer<'_> {
             None => None,
         };
         // 型が大きすぎるキー（多相再帰で `(x, x)` を重ねたものなど）は T0020 と同じに扱う。
-        let too_big = self
+        let too_big: Vec<TyVar> = self
             .key_params(f)
             .into_iter()
-            .any(|i| self.type_size(args[i].var, &mut HashMap::new()) > MAX_KEY_SIZE);
-        if too_big {
+            .map(|i| args[i].var)
+            .filter(|&v| self.type_size(v, &mut HashMap::new()) > MAX_TYPE_SIZE)
+            .collect();
+        if !too_big.is_empty() {
+            for v in too_big {
+                // 同じ型を T0027 で重ねて報告しない
+                self.set_error(v);
+            }
             let name = self.interner.resolve(func.name).to_string();
             self.error(
                 codes::TOO_MANY_INSTANCES,
@@ -919,7 +926,7 @@ impl Infer<'_> {
     }
 
     /// 型を木として数えたときの節の数（同じ同値類は覚えておく）。
-    fn type_size(&mut self, v: TyVar, memo: &mut HashMap<TyVar, usize>) -> usize {
+    pub(super) fn type_size(&mut self, v: TyVar, memo: &mut HashMap<TyVar, usize>) -> usize {
         let r = self.find(v);
         if let Some(&n) = memo.get(&r) {
             return n;

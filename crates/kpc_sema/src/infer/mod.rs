@@ -49,6 +49,7 @@ pub mod codes {
     pub const NO_MOD: Code = Code::new(Stage::T, 24);
     pub const BAD_TYPE: Code = Code::new(Stage::T, 25);
     pub const SEALED: Code = Code::new(Stage::T, 26);
+    pub const TYPE_TOO_BIG: Code = Code::new(Stage::T, 27);
     pub const UNCALLED: Code = Code::new(Stage::T, 1001);
     pub const INT_DIV_TO_FLOAT: Code = Code::new(Stage::T, 1002);
     pub const INT_MUL_TO_I128: Code = Code::new(Stage::T, 1003);
@@ -57,6 +58,9 @@ pub mod codes {
 
 /// 1 つの関数のインスタンスの上限（6.4）。
 pub const MAX_INSTANCES: usize = 64;
+
+/// 1 つの型を木として数えた節の数の上限（6.4・7.2）。
+pub const MAX_TYPE_SIZE: usize = 1024;
 
 pub fn infer(hir: &Hir, interner: &Interner, sink: &mut DiagnosticSink) -> TypedHir {
     let mut cx = Infer {
