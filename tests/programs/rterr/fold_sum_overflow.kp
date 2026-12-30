@@ -1,0 +1,3 @@
+a = [4 * 10 ** 18, 5]
+print(sum(x for x in a))
+print(sum(x + x / 2 for x in a) + sum(x for x in a for y in 0..3))

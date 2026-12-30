@@ -685,20 +685,114 @@ impl Builder<'_> {
             init: None,
             konst: false,
         }];
-        self.comp_level(cx, clauses, 0, elem, &v, &mut pre);
+        self.comp_level(cx, clauses, None, elem, &mut pre, &mut |_, _, x| {
+            vec![CStmt::Expr(CExpr::MethodCall {
+                recv: Box::new(CExpr::var(&v)),
+                name: "push_back".into(),
+                args: vec![x],
+            })]
+        });
         value(pre, CExpr::Var(v))
+    }
+
+    /// `sum(e for x in a)` など（6.7）。配列を作らず、要素を 1 つずつ一時変数へ畳む。
+    /// `any`・`all` は答えが決まったところで全部のループを抜ける。
+    pub(crate) fn aggregate(
+        &mut self,
+        cx: &mut FnCx,
+        e: &HirExpr,
+        b: Builtin,
+        arg: &HirExpr,
+    ) -> Lowered {
+        let HirExprKind::Comprehension { elem, clauses, .. } = &arg.kind else {
+            unreachable!()
+        };
+        let pos = Some(self.pos(self.span(e.id)));
+        let Ty::Vec(el) = self.ty_of(cx, arg) else {
+            unreachable!()
+        };
+        let t = self.cty(&el);
+        let decl = |ty: CType, name: &str, init: CExpr| CStmt::Decl {
+            ty,
+            name: name.into(),
+            init: Some(init),
+            konst: false,
+        };
+        let bool_lit = |v: bool| CExpr::Lit(CLit::Bool(v));
+        let acc = self.fresh(cx, "r");
+        let zero = CExpr::Init {
+            ty: t.clone(),
+            elems: vec![],
+        };
+        let call = |f: &str, targs: Vec<CType>, args: Vec<CExpr>, pos: Option<Pos>| CExpr::Call {
+            f: f.into(),
+            targs,
+            args,
+            pos,
+        };
+        let mut pre = Vec::new();
+        match b {
+            Builtin::Any | Builtin::All => {
+                let all = b == Builtin::All;
+                pre.push(decl(CType::Bool, &acc, bool_lit(all)));
+                self.comp_level(cx, clauses, Some(e.id), elem, &mut pre, &mut |b, cx, x| {
+                    let set =
+                        CExpr::Binary("=", Box::new(CExpr::var(&acc)), Box::new(bool_lit(!all)));
+                    vec![CStmt::If {
+                        cond: if all {
+                            CExpr::Unary("!", Box::new(x))
+                        } else {
+                            x
+                        },
+                        then: vec![CStmt::Expr(set), b.jump(cx, e.id, true)],
+                        els: vec![],
+                    }]
+                });
+                value(pre, CExpr::Var(acc))
+            }
+            Builtin::Sum => {
+                self.use_rt(RuntimeId::Agg);
+                pre.push(decl(t.clone(), &acc, zero));
+                self.comp_level(cx, clauses, None, elem, &mut pre, &mut |_, _, x| {
+                    let args = vec![CExpr::var(&acc), x];
+                    vec![CStmt::Expr(call("kp_agg_sum", vec![t.clone()], args, pos))]
+                });
+                value(pre, CExpr::Var(acc))
+            }
+            _ => {
+                self.use_rt(RuntimeId::Agg);
+                let seen = self.fresh(cx, "s");
+                pre.push(decl(t.clone(), &acc, zero));
+                pre.push(decl(CType::Bool, &seen, bool_lit(false)));
+                let less = CType::Named(self.less_ty(&el));
+                let f = format!("kp_agg_{}", b.name());
+                self.comp_level(cx, clauses, None, elem, &mut pre, &mut |_, _, x| {
+                    let args = vec![CExpr::var(&acc), CExpr::var(&seen), x];
+                    vec![CStmt::Expr(call(
+                        &f,
+                        vec![t.clone(), less.clone()],
+                        args,
+                        None,
+                    ))]
+                });
+                let is_max = bool_lit(b == Builtin::Max);
+                let args = vec![CExpr::Var(acc), CExpr::Var(seen), is_max];
+                value(pre, call("kp_agg_got", vec![t], args, pos))
+            }
+        }
     }
 
     fn comp_level(
         &mut self,
         cx: &mut FnCx,
         clauses: &[HirCompClause],
-        k: usize,
+        // 途中で抜けるときの行き先の番号（一番外のループに付ける）
+        id: Option<NodeId>,
         elem: &HirExpr,
-        v: &str,
         out: &mut Vec<CStmt>,
+        leaf: &mut dyn FnMut(&mut Self, &mut FnCx, CExpr) -> Vec<CStmt>,
     ) {
-        let c = &clauses[k];
+        let (c, rest) = clauses.split_first().expect("内包表記には節がある");
         let mut body = |b: &mut Self, cx: &mut FnCx| -> Vec<CStmt> {
             let mut body = Vec::new();
             for cond in &c.conds {
@@ -711,22 +805,18 @@ impl Builder<'_> {
                     els: vec![],
                 });
             }
-            if k + 1 < clauses.len() {
-                b.comp_level(cx, clauses, k + 1, elem, v, &mut body);
+            if !rest.is_empty() {
+                b.comp_level(cx, rest, None, elem, &mut body, leaf);
             } else {
                 let l = b.expr(cx, elem);
                 body.extend(l.pre);
                 if let Val::Expr(x) = l.val {
-                    body.push(CStmt::Expr(CExpr::MethodCall {
-                        recv: Box::new(CExpr::var(v)),
-                        name: "push_back".into(),
-                        args: vec![x],
-                    }));
+                    body.extend(leaf(b, cx, x));
                 }
             }
             body
         };
-        self.for_each(cx, None, &c.pat, &c.iter, out, &mut body);
+        self.for_each(cx, id, &c.pat, &c.iter, out, &mut body);
     }
 
     /// f 文字列（6.8）：前置きの文で文字列を組み立てる。

@@ -33,6 +33,7 @@
 | R0022 | 知らない設定 `@名前`、または設定の値の形が違う | `@precison 10`、`@yes 1` | 使える設定（@precision・@yes・@no・@interactive・@stack・@seed・@eps）と値の形を確かめる | 仕様書「設定」。設計書に記述なし |
 | R0023 | 型引数の数が違う | `struct P<T> { x: T }` に対する `p: P`・`p: P<int, int>`、`o: option`、`T<int>`（`T` は型引数） | 定義と同じ数だけ書く | Q28 の 24 |
 | R0024 | 構造体の型引数が、自分自身へ戻るたびに大きくなる | `struct P<T> { x: [P<[T]>] }` | 自分自身へ戻る型の型引数は `T` のようにそのまま渡す（`P<U, T>` の入れ替えや `P<int>` はよい） | Q28 の 24 |
+| R0025 | `[ ]` の無い内包表記を、`sum`・`max`・`min`・`any`・`all` の唯一の引数でない所に書いた | `sorted(x for x in a)`、`max(x for x in a, 0)` | 配列を渡すなら `[x for x in a]` のように `[ ]` で囲む | open-questions Q30 |
 
 ## S：意味検査（全体 6.3）
 

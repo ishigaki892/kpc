@@ -631,8 +631,12 @@ impl Printer<'_> {
                 self.expr(count);
                 self.w("]");
             }
-            ExprKind::Comprehension { elem, clauses } => {
-                self.w("[");
+            ExprKind::Comprehension {
+                elem,
+                clauses,
+                bare,
+            } => {
+                self.w(if *bare { "" } else { "[" });
                 self.expr(elem);
                 for c in clauses {
                     self.w(" for ");
@@ -644,7 +648,7 @@ impl Printer<'_> {
                         self.expr(cond);
                     }
                 }
-                self.w("]");
+                self.w(if *bare { "" } else { "]" });
             }
             ExprKind::Collection { kind, args, elems } => {
                 self.w(kind.as_str());

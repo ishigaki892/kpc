@@ -337,7 +337,7 @@ pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expr) {
             v.visit_expr(elem);
             v.visit_expr(count);
         }
-        ExprKind::Comprehension { elem, clauses } => {
+        ExprKind::Comprehension { elem, clauses, .. } => {
             v.visit_expr(elem);
             for c in clauses {
                 v.visit_id(c.id);

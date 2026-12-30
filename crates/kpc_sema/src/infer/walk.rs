@@ -838,7 +838,7 @@ impl Infer<'_> {
                 self.flow(cv, int, Some(self.here(count.id)), cs);
                 self.new_var(State::Known(Shape::Coll(CollTy::Vec, vec![a])), true)
             }
-            HirExprKind::Comprehension { elem, clauses } => {
+            HirExprKind::Comprehension { elem, clauses, .. } => {
                 for c in clauses {
                     let ev = self.iter_elem(&c.iter, false);
                     let pv = self.for_pat(&c.pat);

@@ -44,6 +44,11 @@ impl Builder<'_> {
         b: Builtin,
         args: &[&HirExpr],
     ) -> Lowered {
+        if let [a] = args
+            && matches!(&a.kind, HirExprKind::Comprehension { bare: true, .. })
+        {
+            return self.aggregate(cx, e, b, a);
+        }
         let pos = Some(self.pos(self.span(e.id)));
         let ty = self.ty(cx, e.id);
         let mut pre = Vec::new();

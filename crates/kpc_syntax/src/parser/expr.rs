@@ -405,7 +405,21 @@ impl<'a> Parser<'a> {
                 }
                 _ => None,
             };
-            let value = p.expr();
+            let vlo = p.lo();
+            let mut value = p.expr();
+            if p.is_kw(Keyword::For) {
+                let clauses = p.comp_clauses();
+                let elem = Box::new(value);
+                let bare = true;
+                value = p.mk_expr(
+                    vlo,
+                    ExprKind::Comprehension {
+                        elem,
+                        clauses,
+                        bare,
+                    },
+                );
+            }
             if name.is_some() {
                 seen_named = true;
             } else if seen_named {
@@ -954,6 +968,7 @@ impl<'a> Parser<'a> {
                     ExprKind::Comprehension {
                         elem: Box::new(first),
                         clauses,
+                        bare: false,
                     }
                 }
                 TokenKind::Punct(Punct::Comma) => {

@@ -162,6 +162,8 @@ print(a[1..=3])                // → 2 3 4
 print(a[..^1])                 // → 1 2 3 4
 print(a[^2..])                 // → 4 5
 print([x * x for x in a if x % 2 == 1])   // → 1 9 25
+// sum・max・min・any・all の中では [ ] を省ける。配列を作らず、any と all は決まったら止まる
+print(sum(x * x for x in a if x % 2 == 1))   // → 35
 print(len([(i, j) for i in 0..3 for j in 0..i]))  // → 3
 t = (10, "ab")
 print(t.0, t.1)                // → 10 ab

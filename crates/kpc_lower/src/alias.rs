@@ -323,7 +323,7 @@ impl<'a> Analysis<'a> {
                     visit::block_in(self.hir, body, false, &mut |n| inner.push(n));
                     self.add_loop(pat, iter, &inner);
                 }
-                HirExprKind::Comprehension { elem, clauses } => {
+                HirExprKind::Comprehension { elem, clauses, .. } => {
                     let mut inner = Vec::new();
                     visit::expr_in(self.hir, elem, false, &mut |n| inner.push(n));
                     for c in clauses {

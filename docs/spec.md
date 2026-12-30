@@ -368,6 +368,7 @@ power := postfix ('**' unary)?
 - `while cond { }`、`loop { }`（`break 値` で値を返せる）
 - ラベル付き break / continue：`'outer: for i in 0..n { for j in 0..m { break 'outer } }`
 - 内包表記：`[x * x for x in a if x % 2 == 0]`、ネストも可能 `[(i, j) for i in 0..n for j in 0..m]`
+- **集計の中の内包表記**：`sum`・`max`・`min`・`any`・`all` の唯一の引数には、`sum(x * x for x in a)` のように `[ ]` なしで書ける。配列を作らずに計算する。`any` と `all` は答えが決まったところで止まり、残りの要素は計算しない（`[ ]` を付けると全部計算してから調べる）。空のときは `[ ]` を付けたときと同じ（`sum` は 0、`any` は `false`、`all` は `true`、`max` と `min` はエラー）
 
 ### match
 

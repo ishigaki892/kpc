@@ -420,9 +420,11 @@ pub enum ExprKind {
         elem: P<Expr>,
         count: P<Expr>,
     },
+    /// `[e for x in a]`。`bare` は呼び出しの引数に `[ ]` なしで書いた `sum(e for x in a)`。
     Comprehension {
         elem: P<Expr>,
         clauses: Vec<CompClause>,
+        bare: bool,
     },
     Collection {
         kind: CollKw,

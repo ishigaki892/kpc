@@ -72,6 +72,7 @@ pub mod codes {
     pub const BAD_SETTING: Code = Code::new(Stage::R, 22);
     pub const TYPE_ARGS: Code = Code::new(Stage::R, 23);
     pub const TYPE_GROWS: Code = Code::new(Stage::R, 24);
+    pub const BARE_COMP: Code = Code::new(Stage::R, 25);
 }
 
 pub fn resolve(
@@ -110,6 +111,7 @@ pub fn resolve_probe(
         const_vals: Vec::new(),
         items: HashMap::new(),
         top_vars: HashMap::new(),
+        bare_ok: None,
         scopes: Vec::new(),
         units: Vec::new(),
         uses: BTreeMap::new(),
@@ -284,6 +286,8 @@ struct Resolver<'a> {
     items: HashMap<Sym, Item>,
     /// 本体の最上位の（ブロックの中でない）変数（全体 6.1 の 9）。
     top_vars: HashMap<Sym, SymbolId>,
+    /// `[ ]` の無い内包表記を書いてよい引数（`sum(…)` などの唯一の引数）。
+    bare_ok: Option<NodeId>,
     scopes: Vec<Scope<'a>>,
     units: Vec<Unit>,
     /// 本体ごとの、外側の変数の直接の参照（キャプチャの種）。
@@ -2523,7 +2527,21 @@ impl<'a> Resolver<'a> {
                 elem: Box::new(self.expr(elem, true)),
                 count: Box::new(self.expr(count, true)),
             },
-            ast::ExprKind::Comprehension { elem, clauses } => {
+            ast::ExprKind::Comprehension {
+                elem,
+                clauses,
+                bare,
+            } => {
+                if *bare && self.bare_ok != Some(e.id) {
+                    let d = self
+                        .err(
+                            codes::BARE_COMP,
+                            sp,
+                            "`[ ]` の無い内包表記は、`sum`・`max`・`min`・`any`・`all` の唯一の引数にだけ書ける",
+                        )
+                        .help("配列を渡すなら `[x for x in a]` のように `[ ]` で囲む");
+                    self.push(d);
+                }
                 self.push_scope(ScopeKind::Block);
                 let mut hc = Vec::new();
                 for c in clauses {
@@ -2539,7 +2557,11 @@ impl<'a> Resolver<'a> {
                 }
                 let elem = Box::new(self.expr(elem, true));
                 self.pop_scope();
-                HirExprKind::Comprehension { elem, clauses: hc }
+                HirExprKind::Comprehension {
+                    elem,
+                    clauses: hc,
+                    bare: *bare,
+                }
             }
             ast::ExprKind::Collection { kind, args, elems } => {
                 let Some(args) = self.types(args) else {
@@ -2819,6 +2841,12 @@ impl<'a> Resolver<'a> {
                 }
                 Lookup::Builtin(b) => {
                     adj = b == Builtin::Adj;
+                    if let [a] = args
+                        && a.name.is_none()
+                        && b.folds()
+                    {
+                        self.bare_ok = Some(a.value.id);
+                    }
                     Callee::Builtin(b)
                 }
                 Lookup::Struct(s) => Callee::Struct(s),

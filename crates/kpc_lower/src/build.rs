@@ -1630,7 +1630,7 @@ impl<'a> Builder<'a> {
             }
             HirExprKind::Tuple(elems) | HirExprKind::Array(elems) => self.braced(cx, ty, elems),
             HirExprKind::Repeat { elem, count } => self.repeat(cx, e.id, ty, elem, count),
-            HirExprKind::Comprehension { elem, clauses } => {
+            HirExprKind::Comprehension { elem, clauses, .. } => {
                 self.comprehension(cx, ty, elem, clauses)
             }
             HirExprKind::MethodCall { recv, args, .. } => {

@@ -239,7 +239,7 @@ impl Builder<'_, '_> {
                     self.expr(&a.body, asc, unit);
                 }
             }
-            HirExprKind::Comprehension { elem, clauses } => {
+            HirExprKind::Comprehension { elem, clauses, .. } => {
                 let cs = self.s.new_scope(Some(sc), unit);
                 for c in clauses {
                     self.expr(&c.iter, cs, unit);

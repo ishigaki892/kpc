@@ -668,3 +668,21 @@ fn typo_hints() {
         "もしかして `cost`",
     );
 }
+
+#[test]
+fn r0025_bare_comprehension() {
+    ok("a = [1]\nprint(sum(x for x in a), max(x for x in a), min(x for x in a))");
+    ok("a = [1]\nprint(any(x > 0 for x in a), all(x > 0 for x in a))");
+    err("a = [1]\nprint(sorted(x for x in a))", &["R0025@2:14"]);
+    err("a = [1]\nprint(max(x for x in a, 0))", &["R0025@2:11"]);
+    err("a = [1]\nprint(sum(a = x for x in a))", &["R0025@2:15"]);
+    err(
+        "s = \",\"\nprint(s.join(\"b\" for i in 0..2))",
+        &["R0025@2:14"],
+    );
+    err(
+        "fn sum(a: [int]) -> int { len(a) }\nprint(sum(x for x in [1]))",
+        &["R0025@2:11"],
+    );
+    err("print(any(x for x in [1]))", &["T0001@1:11"]);
+}

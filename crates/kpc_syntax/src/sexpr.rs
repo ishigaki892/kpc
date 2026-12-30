@@ -447,7 +447,11 @@ impl SexprPrinter<'_> {
             ExprKind::Repeat { elem, count } => {
                 self.list("repeat", vec![self.expr(elem), self.expr(count)])
             }
-            ExprKind::Comprehension { elem, clauses } => {
+            ExprKind::Comprehension {
+                elem,
+                clauses,
+                bare,
+            } => {
                 let mut v = vec![self.expr(elem)];
                 for c in clauses {
                     let mut cv = vec![self.for_pat(&c.pat), self.expr(&c.iter)];
@@ -456,7 +460,7 @@ impl SexprPrinter<'_> {
                     }
                     v.push(self.list("for", cv));
                 }
-                self.list("comp", v)
+                self.list(if *bare { "gen" } else { "comp" }, v)
             }
             ExprKind::Collection { kind, args, elems } => {
                 let mut v = vec![kind.as_str().to_string()];

@@ -1,0 +1,45 @@
+// sum・max・min・any・all の中に [ ] なしで書く内包表記
+struct P {
+    x: int,
+    y: int,
+}
+impl P {
+    fn <(self, o: P) -> bool { self.y < o.y }
+}
+read h: int, w: int, g: [[int; w]; h]
+a = g[0]
+print(sum(x * x for x in a))
+print(sum(x for x in a if x % 2 == 0))
+print(sum(0.5 for x in a), sum(1 for x in a if x > 100))
+print(max(g[i][j] for i in 0..h for j in 0..w), min(g[i][j] for i in 0..h for j in 0..w if i != j))
+print(max((x % 3, -i) for (i, x) in enumerate(a)))
+print(max(c for c in "hello"), min(s for s in ["b", "abc"]))
+p = max(P(i, i % 3) for i in 0..9)
+print(p.x, p.y)
+q = min(P(i, i % 3) for i in 0..9)
+print(q.x, q.y)
+print(max(x > 3 for x in a))
+print(any(x == 3 for x in a), all(x > 0 for x in a), any(false for x in a if x < 0), all(false for x in a if x < 0))
+// 答えが決まったら残りは調べない（一番外のループまで抜ける）
+fn seen(x: int) -> bool {
+    global cnt
+    cnt += 1
+    x == 1
+}
+cnt = 0
+print(any(seen(i * j) for i in 0..10 for j in 0..10), cnt)
+cnt = 0
+print(all(!seen(j) for i in 0..3 for j in 0..4), cnt)
+// 式の途中・条件・再帰・クロージャの中・入れ子
+if any(x > 2 for x in a) && !all(x > 2 for x in a) {
+    print("mix", sum(x for x in a) + max(sum(v for v in r) for r in g))
+}
+f = |k| sum(x * k for x in a)
+print(f(2))
+for r in g {
+    if any(v == 5 for v in r) {
+        continue
+    }
+    print(sum(v for v in r))
+}
+print(sum((t[0] - t[1]).max(0) for t in [[5, 3], [1, 2]]))

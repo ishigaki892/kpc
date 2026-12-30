@@ -207,6 +207,11 @@ fn literals_and_calls_11_4() {
         "[x * x for x in a if x % 2 == 0]",
         &["(expr (comp (* x x) (for x a (if (== (% x 2) 0)))))"],
     );
+    // 呼び出しの引数では `[ ]` を省いて書ける
+    ok(
+        "sum(x for x in a if x > 0 for y in b)",
+        &["(expr (call sum (gen x (for x a (if (> x 0))) (for y b))))"],
+    );
     ok(
         "print(a, sep = \"\\n\")",
         &["(expr (call print a (named sep \"\\n\")))"],

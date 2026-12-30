@@ -690,6 +690,14 @@ impl Builtin {
         Builtin::ALL.iter().find(|(n, _)| *n == s).map(|(_, b)| *b)
     }
 
+    /// `sum(e for x in a)` のように、`[ ]` の無い内包表記を受け取れるか（要素を順に見て 1 つの値にする）。
+    pub fn folds(self) -> bool {
+        matches!(
+            self,
+            Builtin::Sum | Builtin::Max | Builtin::Min | Builtin::Any | Builtin::All
+        )
+    }
+
     /// `for` と内包表記の回す値の位置だけで使えるもの（型推論 5.6）。
     pub fn iter_only(self) -> bool {
         matches!(
@@ -1041,6 +1049,8 @@ pub enum HirExprKind {
     Comprehension {
         elem: Box<HirExpr>,
         clauses: Vec<HirCompClause>,
+        /// `sum(e for x in a)` のように `[ ]` なしで書いたか。配列を作らずに集計する。
+        bare: bool,
     },
     Collection {
         kind: CollKw,

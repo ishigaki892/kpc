@@ -512,6 +512,7 @@ C++ で順番が決まっているのは、`&&`・`||`・`?:`・カンマ演算�
 | `map[k: v, …]`・`hashmap[…]` | `kp_map_of<M>({{k, v}, …})`。同じキーが 2 回あれば後の値を残す（`insert_or_assign` で足す。14 章の仮案 6） |
 | `minheap[…]` / `maxheap[…]` | `kp_heap_of<H>({…})`（`priority_queue` には初期化子リストのコンストラクタが無いので、`std::initializer_list<T>` で受けて 1 つずつ `push` する） |
 | 内包表記 `[e for x in a if c]` | `std::vector<T> kp_c1;` を宣言し、`for` の節ごとに 6.6 の `for` を入れ子にし、一番内側で `if (c) kp_c1.push_back(e);`。節が 1 つで条件が無く、回す値の長さが分かれば `reserve` する。要素が `bool` なら `kp_c1` を `std::vector<char>` にして `push_back((char)(e))` にする |
+| `sum(e for x in a)` など `[ ]` の無い内包表記 | 配列を作らない。`sum` は `T kp_r1 = T{};` に `kp_agg_sum<T>(kp_r1, e)`、`max`・`min` は「もう見たか」の `bool` と組にして `kp_agg_max<T, L>(kp_r1, kp_s2, e)`（同じ大きさなら先の方。空ならデバッグ用は `kp_agg_got_c` が X0008）、`any`・`all` は `bool` の一時変数で、決まったら一番外のループを抜ける（`break`、入れ子なら `goto`） |
 | `P(a, b)` | `u_P{a, b}`（集成体の初期化。要素は左から右に評価される） |
 | `P { y: e1, x: e2 }` | フィールドの定義順に並べ替えて `u_P{.u_x = e2, .u_y = e1}`。書かれた順に評価するため、並べ替えで順番が変わり、どちらかが純粋でなければ一時変数に取る |
 | `p.x` | `p.u_x` |
@@ -713,6 +714,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `nan` | 計算の結果が NaN でないかを確かめる `kp_num<T>` | `fail`。デバッグ用だけ |
 | `num` | `kp_isqrt_*`、`kp_icbrt_*`、`kp_bit_length_*`、`kp_bit_*`、`kp_gcd_*`・`kp_lcm_*`、`kp_popcount_i128`、`kp_ctz_*`、`kp_round_f64`、`kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付きで最小値のオーバーフローを検査）、`kp_abs_diff_*`（整数のデバッグ用は `_c` 付きで差のオーバーフローを検査）など | `core`（デバッグ用は `fail`） |
 | `nt` | `kp_is_prime`（ミラー・ラビン。底は最初の 12 個の素数）、`kp_factorize`（ポラード・ロー法）、`kp_divisors`、`kp_primes`（奇数だけの篩）。`factorize`・`divisors` はデバッグ用の `_c` 版で `n >= 1` を検査 | `core`（デバッグ用は `fail`） |
+| `agg` | `kp_agg_sum`・`kp_agg_max`・`kp_agg_min`・`kp_agg_got`（`[ ]` の無い内包表記の集計。6.7） | デバッグ用は `builtin`・`fail` |
 | `iter` | `kp_combinations<T>`・`kp_permutations<T>`・`kp_subsets`（`next()` と `cur`）、作る関数 `kp_make_*`（デバッグ用の `_c` 版で個数・範囲を検査）、`kp_windows_count`、`kp_items<T, C>`・`kp_range_items` | `range`・`idx`（デバッグ用は `fail`） |
 | `comb` | `kp_fact<M>`（階乗と逆元の表。足りなければ 2 倍に伸ばし、`dmint` の法が変わっていたら作り直す）、`kp_comb<M>`・`kp_perm<M>`。デバッグ用の `_c` 版で、`dmint` の法が設定済みか・法が素数か・`n` が法より小さいかを検査 | `modint`（デバッグ用は `fail`） |
 | `modint` | `kp_minv_check`、`kp_dmint_set<K>`（法を設定したか）、`kp_dmint_set_mod<K>(m)`、`kp_dmint_ready<K>` | ACL（デバッグ用は `fail`） |

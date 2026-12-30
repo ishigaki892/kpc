@@ -122,7 +122,7 @@ pub fn expr_in<'a>(hir: &'a Hir, e: &'a HirExpr, cl: bool, f: &mut dyn FnMut(Nod
             x(elem);
             x(count);
         }
-        HirExprKind::Comprehension { elem, clauses } => {
+        HirExprKind::Comprehension { elem, clauses, .. } => {
             for c in clauses {
                 expr_in(hir, &c.iter, cl, f);
                 for k in &c.conds {

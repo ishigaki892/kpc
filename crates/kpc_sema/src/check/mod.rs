@@ -788,7 +788,7 @@ impl Checker<'_> {
                 self.expr(elem);
                 self.expr(count);
             }
-            HirExprKind::Comprehension { elem, clauses } => {
+            HirExprKind::Comprehension { elem, clauses, .. } => {
                 for c in clauses {
                     self.expr(&c.iter);
                     for k in &c.conds {
