@@ -556,6 +556,9 @@ pub enum Builtin {
     Subsets,
     Windows,
     Pairwise,
+    /// `adj4(g, i, j)`・`adj8(g, i, j)`：グリッドの隣のマス。
+    Adj4,
+    Adj8,
     Segtree,
     LazySegtree,
     IntervalSet,
@@ -666,6 +669,8 @@ impl Builtin {
         ("subsets", Builtin::Subsets),
         ("windows", Builtin::Windows),
         ("pairwise", Builtin::Pairwise),
+        ("adj4", Builtin::Adj4),
+        ("adj8", Builtin::Adj8),
         ("segtree", Builtin::Segtree),
         ("lazy_segtree", Builtin::LazySegtree),
         ("interval_set", Builtin::IntervalSet),
@@ -710,6 +715,8 @@ impl Builtin {
                 | Builtin::Subsets
                 | Builtin::Windows
                 | Builtin::Pairwise
+                | Builtin::Adj4
+                | Builtin::Adj8
         )
     }
 

@@ -85,6 +85,7 @@ pub fn fragment(r: RuntimeId) -> (&'static str, &'static str) {
             include_str!("../runtime/agg.both.cpp"),
             include_str!("../runtime/agg.debug.cpp"),
         ),
+        RuntimeId::Adj => (include_str!("../runtime/adj.both.cpp"), ""),
         RuntimeId::Iter => (
             include_str!("../runtime/iter.both.cpp"),
             include_str!("../runtime/iter.debug.cpp"),

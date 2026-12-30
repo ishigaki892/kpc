@@ -745,6 +745,7 @@ impl Infer<'_> {
             }
             Deferred::Iter { elem, .. } => seeds.push(*elem),
             Deferred::Windows { out, .. } => seeds.push(*out),
+            Deferred::Grid { .. } => {}
             Deferred::Method {
                 recv, args, out, ..
             } => {

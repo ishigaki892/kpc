@@ -384,7 +384,23 @@ impl Infer<'_> {
     }
 
     pub(super) fn set_error(&mut self, v: TyVar) {
+        self.orphan_parts(v);
         self.set_state(v, State::Error);
+    }
+
+    /// 誤りになるタプルの、まだ決まっていない要素も誤りにする。`for (x, y) in 誤り` の `x` と `y` に
+    /// 「型が決まらない」を重ねない。
+    fn orphan_parts(&mut self, v: TyVar) {
+        if let State::Known(Shape::Tuple(ch)) = self.state(v) {
+            for c in ch {
+                if matches!(
+                    self.state(c),
+                    State::Open(Lower::None) | State::Known(Shape::Tuple(_))
+                ) {
+                    self.set_error(c);
+                }
+            }
+        }
     }
 
     /// 形が決まったか（4.1：確定か、下限を持つ）。
@@ -919,7 +935,11 @@ impl Infer<'_> {
         let sb = self.state(rb);
         let mut children: Vec<(TyVar, TyVar)> = Vec::new();
         let merged: Result<State, Code> = match (&sa, &sb) {
-            (State::Error, _) | (_, State::Error) => Ok(State::Error),
+            (State::Error, _) | (_, State::Error) => {
+                self.orphan_parts(ra);
+                self.orphan_parts(rb);
+                Ok(State::Error)
+            }
             (State::Known(Shape::Never), other) | (other, State::Known(Shape::Never)) => {
                 Ok(other.clone())
             }

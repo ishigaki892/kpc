@@ -1,0 +1,46 @@
+// adj4・adj8：グリッドの隣のマスを回す
+read h: int, w: int, s: [str; h]
+for (x, y) in adj4(s, 0, 0) {
+    print(x, y)
+}
+print([(x, y) for (x, y) in adj4(s, 1, 1)])
+print([p for p in adj8(s, 1, 1)])
+print(sum(1 for (x, y) in adj8(s, 0, 2) if s[x][y] == '#'))
+print(any(s[x][y] == '#' for (x, y) in adj4(s, 2, 3)))
+// 盤の外から始めても、内側の隣だけが出る
+print([(x, y) for (x, y) in adj4(s, -1, 0)], len([1 for _ in adj4(s, INT_MAX, INT_MIN)]))
+// BFS
+d = [[-1; w]; h]
+d[0][0] = 0
+q = deque[(0, 0)]
+while q {
+    (i, j) = q.pop_front()
+    for (i2, j2) in adj4(s, i, j) {
+        if s[i2][j2] == '#' || d[i2][j2] != -1 {
+            continue
+        }
+        d[i2][j2] = d[i][j] + 1
+        q.push_back((i2, j2))
+    }
+}
+for r in d {
+    print(r)
+}
+// 長さのそろわない行、本体での書き換え、位置の変数の書き換え、ラベル付きの脱出
+g = [[1], [2, 3], [4, 5, 6]]
+print([(x, y) for (x, y) in adj8(g, 1, 1)])
+i = 1
+for (x, y) in adj4(g, i, 0) {
+    i += 1
+    g[x].push(x * 10 + y)
+}
+print(i, g)
+'outer: for a in 0..3 {
+    for mut p in adj4(g, a, 0) {
+        p.0 += 1
+        if p.0 == 3 {
+            break 'outer
+        }
+        print(a, p)
+    }
+}

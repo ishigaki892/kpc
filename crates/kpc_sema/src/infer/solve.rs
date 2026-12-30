@@ -82,6 +82,31 @@ impl Infer<'_> {
                 }
                 true
             }
+            Deferred::Grid { src, span } => {
+                let row = match self.state(src) {
+                    State::Open(Lower::None) => return false,
+                    State::Error => return true,
+                    State::Known(Shape::Coll(CollTy::Vec, ts)) => Some(ts[0]),
+                    _ => None,
+                };
+                if let Some(r) = row {
+                    match self.state(r) {
+                        State::Open(Lower::None) => return false,
+                        State::Error | State::Known(Shape::Str | Shape::Coll(CollTy::Vec, _)) => {
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+                let t = self.describe(src);
+                self.error(
+                    codes::MISMATCH,
+                    span,
+                    format!("型が合わない：隣のマスを回せるのは 2 次元の配列か `[str]` で、`{t}` は使えない"),
+                    "グリッド `g` のマス (i, j) の隣なら `adj4(g, i, j)` と書く",
+                );
+                true
+            }
             Deferred::Index {
                 a,
                 i,

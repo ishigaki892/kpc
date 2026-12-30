@@ -1,0 +1,51 @@
+// 回す入れ物の式に出てくる変数を本体で書き換えても、回す入れ物は変わらない
+struct S {
+    rows: [[int]],
+}
+g = [[1, 2, 3], [10, 20, 30]]
+t = 0
+for (i, x) in enumerate(g[t]) {
+    t = 1
+    print(i, x)
+}
+t = 0
+for (x, y) in zip(g[t], g[1 - t]) {
+    t = 1
+    print(x, y)
+}
+t = 0
+for (x, y) in pairwise(g[t]) {
+    t = 1
+    print(x, y)
+}
+t = 0
+for w in windows(g[t], 2) {
+    t = 1
+    print(w)
+}
+s = [S([[1, 2], [3, 4]]), S([[5, 6], [7, 8]])]
+a = 0
+b = 1
+for (i, x) in enumerate(s[a].rows[b]) {
+    a = 1
+    b = 0
+    print(i, x)
+}
+k = [[[0, 0], [0, 0]], [[1]]]
+t = 0
+for (x, y) in adj4(k[t], 0, 0) {
+    t = 1
+    print(x, y)
+}
+u = map[0: [1, 2], 1: [3, 4]]
+t = 0
+for (i, x) in enumerate(u[t]) {
+    t = 1
+    print(i, x)
+}
+t = 1
+p = ([[1, 2], [3, 4]], 0)
+for (i, x) in enumerate(p.0[t]) {
+    t = 0
+    print(i, x)
+}

@@ -1089,7 +1089,9 @@ impl Infer<'_> {
             | B::Product
             | B::Subsets
             | B::Windows
-            | B::Pairwise => unreachable!("生成で T0022 にする"),
+            | B::Pairwise
+            | B::Adj4
+            | B::Adj8 => unreachable!("生成で T0022 にする"),
             B::Segtree | B::LazySegtree => self.acl_ctor(b, args, out, node, span),
             B::IntervalSet => {
                 if !self.arity(b, &pos, 0, 0, span) {

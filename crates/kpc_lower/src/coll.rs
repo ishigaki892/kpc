@@ -396,6 +396,51 @@ impl Builder<'_> {
         Some(CExpr::Var(t))
     }
 
+    /// 回すたびに書く入れ物の式 `g[t]` の添字（`map` ならキー）を、ループの前に決めておく。本体が `t` を
+    /// 書き換えても、回す入れ物が途中で変わらないように。
+    fn freeze(&mut self, cx: &mut FnCx, c: CExpr, out: &mut Vec<CStmt>) -> CExpr {
+        let fix = |me: &mut Self, cx: &mut FnCx, ty: CType, i: CExpr, out: &mut Vec<CStmt>| {
+            if matches!(i, CExpr::Lit(_)) {
+                return i;
+            }
+            let v = me.fresh(cx, "x");
+            out.push(CStmt::Decl {
+                ty,
+                name: v.clone(),
+                init: Some(i),
+                konst: true,
+            });
+            CExpr::Var(v)
+        };
+        match c {
+            CExpr::Index(b, i) => {
+                let b = self.freeze(cx, *b, out);
+                let i = fix(self, cx, CType::I64, *i, out);
+                CExpr::Index(Box::new(b), Box::new(i))
+            }
+            CExpr::Call {
+                f,
+                targs,
+                mut args,
+                pos,
+            } if f == "kp_map_cref" && args.len() == 2 => {
+                let key = CType::Named(format!("{}::key_type", targs[0].cpp()));
+                let k = args.pop().unwrap();
+                let m = self.freeze(cx, args.pop().unwrap(), out);
+                let k = fix(self, cx, key, k, out);
+                CExpr::Call {
+                    f,
+                    targs,
+                    args: vec![m, k],
+                    pos,
+                }
+            }
+            CExpr::Member(b, f) => CExpr::Member(Box::new(self.freeze(cx, *b, out)), f),
+            CExpr::Get(b, k) => CExpr::Get(Box::new(self.freeze(cx, *b, out)), k),
+            c => c,
+        }
+    }
+
     /// 添字の位置の式（`^k` は `(i64)a.size() - k`）。
     fn idx_part(&mut self, cx: &mut FnCx, e: &HirExpr, base: &CExpr) -> Lowered {
         if let HirExprKind::FromEnd(k) = &e.kind {
@@ -1100,6 +1145,7 @@ impl Builder<'_> {
                 Builtin::Combinations | Builtin::Permutations | Builtin::Subsets => {
                     self.state_loop(cx, id, pat, iter, b, &srcs, out, body)
                 }
+                Builtin::Adj4 | Builtin::Adj8 => self.grid_loop(cx, id, pat, b, &srcs, out, body),
                 Builtin::Enumerate if !self.indexable(cx, srcs[0]) => {
                     self.count_loop(cx, id, pat, iter, srcs[0], out, body)
                 }
@@ -1591,6 +1637,91 @@ impl Builder<'_> {
         }
     }
 
+    /// `adj4(g, i, j)`・`adj8(g, i, j)`：8 方向の表を回し（`adj4` は 1 つおき）、盤の外なら飛ばす。
+    /// 盤の大きさは回るたびに読むので、本体が `g` を書き換えてもよい。
+    #[allow(clippy::too_many_arguments)]
+    fn grid_loop(
+        &mut self,
+        cx: &mut FnCx,
+        id: Option<NodeId>,
+        pat: &HirForPat,
+        b: Builtin,
+        srcs: &[&HirExpr],
+        out: &mut Vec<CStmt>,
+        body: &mut dyn FnMut(&mut Self, &mut FnCx) -> Vec<CStmt>,
+    ) {
+        self.use_rt(RuntimeId::Adj);
+        let bin =
+            |op: &'static str, x: CExpr, y: CExpr| CExpr::Binary(op, Box::new(x), Box::new(y));
+        let int = |v: i64| CExpr::Lit(CLit::Int(v));
+        let decl = |name: &str, init: CExpr| CStmt::Decl {
+            ty: CType::I64,
+            name: name.to_string(),
+            init: Some(init),
+            konst: true,
+        };
+        let Some(g) = self.coll_operand(cx, srcs[0], out) else {
+            return;
+        };
+        let g = self.freeze(cx, g, out);
+        let Some(at) = self.operands(cx, &srcs[1..], out) else {
+            return;
+        };
+        let k = self.fresh(cx, "k");
+        let mut head = Vec::new();
+        let mut parts = Vec::new();
+        let mut near = vec![g];
+        for (v, (from, table)) in at.into_iter().zip([("i", "kp_adj_di"), ("j", "kp_adj_dj")]) {
+            let base = self.fresh(cx, from);
+            out.push(decl(&base, v));
+            let to = self.fresh(cx, from);
+            let table = CExpr::Lit(CLit::Named(table.into()));
+            let d = CExpr::Index(Box::new(table), Box::new(CExpr::var(&k)));
+            head.push(decl(
+                &to,
+                CExpr::call("kp_adj_to", vec![CExpr::var(&base), d]),
+            ));
+            near.push(CExpr::var(&to));
+            parts.push(Part {
+                expr: CExpr::Var(to),
+                ty: Ty::Int,
+                lvalue: false,
+                bool_storage: false,
+            });
+        }
+        let gt = self.cty(&self.ty(cx, srcs[0].id));
+        head.push(CStmt::If {
+            cond: CExpr::Unary(
+                "!",
+                Box::new(CExpr::Call {
+                    f: "kp_in_grid".into(),
+                    targs: vec![gt],
+                    args: near,
+                    pos: None,
+                }),
+            ),
+            then: vec![CStmt::Continue],
+            els: vec![],
+        });
+        self.bind_parts(cx, pat, parts, &mut head);
+        let (bd, brk) = self.loop_body_with(cx, id, head, None, body);
+        let step = if b == Builtin::Adj4 { 2 } else { 1 };
+        out.push(CStmt::For {
+            init: Box::new(CStmt::Decl {
+                ty: CType::I64,
+                name: k.clone(),
+                init: Some(int(0)),
+                konst: false,
+            }),
+            cond: bin("<", CExpr::var(&k), int(8)),
+            step: bin("+=", CExpr::var(&k), int(step)),
+            body: bd,
+        });
+        if let Some(lb) = brk {
+            out.push(CStmt::Label(lb));
+        }
+    }
+
     /// 添字のループ（`enumerate`・`zip`・`product`・`windows`・`pairwise`）。
     #[allow(clippy::too_many_arguments)]
     fn index_loop(
@@ -1614,6 +1745,7 @@ impl Builder<'_> {
                 let Some(c) = self.coll_operand(cx, s, out) else {
                     return;
                 };
+                let c = self.freeze(cx, c, out);
                 colls.push((c, self.ty(cx, s.id)));
             } else {
                 let Some((c, el)) = self.items(cx, s, out) else {

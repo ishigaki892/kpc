@@ -211,6 +211,11 @@ enum Deferred {
         out: TyVar,
         span: Span,
     },
+    /// `adj4(g, i, j)` の `g`：2 次元の配列か `[str]`（5.6）。
+    Grid {
+        src: TyVar,
+        span: Span,
+    },
     /// 添字（5.5）。`write` は書き込みの文脈か。
     Index {
         a: TyVar,

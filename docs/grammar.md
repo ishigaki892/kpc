@@ -205,6 +205,7 @@ print(v)                       // → 4
 | `for (x, y) in zip(a, b)` | 2 つの配列を並べて |
 | `for (k, v) in m` | map のキーと値 |
 | `for (x, y) in pairwise(a)` / `for w in windows(a, k)` | 隣り合う 2 つ / 長さ `k` の区間 |
+| `for (x, y) in adj4(g, i, j)` / `adj8(g, i, j)` | グリッド `g` のマス (i, j) の隣 4 / 8 マス。盤の外は自動で飛ばす |
 | `for (x, y) in product(a, b)` | すべての組 |
 | `for c in combinations(a, k)` / `for p in permutations(a)` / `for s in subsets(n)` | 組合せ / 順列 / `0..n` の部分集合 |
 

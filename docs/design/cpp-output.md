@@ -465,6 +465,8 @@ C++ で順番が決まっているのは、`&&`・`||`・`?:`・カンマ演算�
 
 **`loop` と `break 値`**：`while (true) { … }`。式として使う `loop` は、値の一時変数 `T kp_v1;` を前に宣言し、`break e` を `{ kp_v1 = e; break; }`（外側のループへの `break` なら `goto`）にする。
 
+**回す式の添字**：添字のループは回す式を本体の中でも書くので、`enumerate(g[t])` の `t`（`map` ならキー）はループの前に `const` の一時変数へ置く。本体が `t` を書き換えても、回す入れ物は変わらない。
+
 **`break` と `continue` の行き先**：下げは「今いる C++ のループ」の入れ子を数えながら下げる。内包表記や `zip` の展開など、下げが自分で作った C++ のループも数える。行き先の言語のループが一番内側の C++ のループなら `break;` / `continue;`、そうでなければ（ラベル付きの `break 'outer` を含む）`goto` にする。
 
 - `break` のラベル `kp_brk<n>:;` は、行き先のループの文のすぐ後ろに置く
@@ -487,6 +489,7 @@ C++ で順番が決まっているのは、`&&`・`||`・`?:`・カンマ演算�
 | `for (x, y) in zip(a, b)` | 添字のループで、回数は短い方の長さ（14 章の仮案 9）。配列・`deque`・`str` は添字で要素を取り、範囲は `kp_range_at(r, i)`（`first + i * step` を `i128` で計算する）で取る（`kp_range` は反復子を持たないため）。それ以外（`set` など）は要素を配列に写してから添字で取る（`kp_items<T, C>`）。`[bool]` から取った要素は `(bool)` を挟む |
 | `for (x, y) in product(a, b)` | 添字のループ。`m` を `b` の長さとして、`i` 番目は `(a[i / m], b[i % m])` |
 | `for (x, y) in pairwise(a)` | 添字のループ。`(a[i], a[i + 1])` |
+| `for (x, y) in adj4(g, i, j)`・`adj8` | `i`・`j` をループの前に一時変数へ置き、`for (i64 kp_k1 = 0; kp_k1 < 8; kp_k1 += 2)`（`adj8` は 1 ずつ）の先頭で隣の行と列を作って、`if (!kp_in_grid<G>(g, …)) continue;`。大きさは回るたびに読むので、本体が `g` を書き換えてもよい（X0022 の対象外） |
 | `for w in windows(a, k)` | 添字のループ。回数は `kp_windows_count(len, k)`、要素は `kp_slice_vec`・`kp_slice_str` の写し |
 | `for c in combinations(a, k)`・`permutations(a)`・`subsets(n)` | `kp_combinations<T> kp_it1 = kp_make_combinations<T>(a, k); while (kp_it1.next()) { const std::vector<T>& u_c = kp_it1.cur; … }`。`a` は構造体の中に写しを持つ（ループの中で元の配列を書き換えてもよい）。`for mut` なら `cur` の写しを渡す |
 | `for _ in …` | 変数名を `kp_u<n>` にする |
@@ -715,6 +718,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `num` | `kp_isqrt_*`、`kp_icbrt_*`、`kp_bit_length_*`、`kp_bit_*`、`kp_gcd_*`・`kp_lcm_*`、`kp_popcount_i128`、`kp_ctz_*`、`kp_round_f64`、`kp_abs_i64`・`kp_abs_i128`（デバッグ用は `_c` 付きで最小値のオーバーフローを検査）、`kp_abs_diff_*`（整数のデバッグ用は `_c` 付きで差のオーバーフローを検査）など | `core`（デバッグ用は `fail`） |
 | `nt` | `kp_is_prime`（ミラー・ラビン。底は最初の 12 個の素数）、`kp_factorize`（ポラード・ロー法）、`kp_divisors`、`kp_primes`（奇数だけの篩）。`factorize`・`divisors` はデバッグ用の `_c` 版で `n >= 1` を検査 | `core`（デバッグ用は `fail`） |
 | `agg` | `kp_agg_sum`・`kp_agg_max`・`kp_agg_min`・`kp_agg_got`（`[ ]` の無い内包表記の集計。6.7） | デバッグ用は `builtin`・`fail` |
+| `adj` | 方向の表 `kp_adj_di`・`kp_adj_dj` と `kp_adj_to`・`kp_in_grid<G>`（`adj4`・`adj8`） | `core` |
 | `iter` | `kp_combinations<T>`・`kp_permutations<T>`・`kp_subsets`（`next()` と `cur`）、作る関数 `kp_make_*`（デバッグ用の `_c` 版で個数・範囲を検査）、`kp_windows_count`、`kp_items<T, C>`・`kp_range_items` | `range`・`idx`（デバッグ用は `fail`） |
 | `comb` | `kp_fact<M>`（階乗と逆元の表。足りなければ 2 倍に伸ばし、`dmint` の法が変わっていたら作り直す）、`kp_comb<M>`・`kp_perm<M>`。デバッグ用の `_c` 版で、`dmint` の法が設定済みか・法が素数か・`n` が法より小さいかを検査 | `modint`（デバッグ用は `fail`） |
 | `modint` | `kp_minv_check`、`kp_dmint_set<K>`（法を設定したか）、`kp_dmint_set_mod<K>(m)`、`kp_dmint_ready<K>` | ACL（デバッグ用は `fail`） |

@@ -686,3 +686,41 @@ fn r0025_bare_comprehension() {
     );
     err("print(any(x for x in [1]))", &["T0001@1:11"]);
 }
+
+#[test]
+fn grid_neighbors() {
+    ok("g = [[0; 2]; 2]\nfor (x, y) in adj4(g, 0, 0) { print(g[x][y]) }");
+    ok("s = [\"ab\"]\nprint([p for p in adj8(s, 0, 0)])");
+    ok(
+        "fn f(g, i: int) { for (x, y) in adj4(g, i, 0) { print(x + y) } }\nf([[1]], 0)\nf([\"a\"], 0)",
+    );
+    // 同じ名前の宣言で隠せる
+    ok("adj4 = [1]\nprint(adj4)");
+    err(
+        "a = [1]\nfor (x, y) in adj4(a, 0, 0) { print(x, y) }",
+        &["T0001@2:20"],
+    );
+    err(
+        "m = map[0: [1]]\nfor (x, y) in adj8(m, 0, 0) { print(x, y) }",
+        &["T0001@2:20"],
+    );
+    err(
+        "g = [[0]]\nfor (x, y) in adj4(g, (0, 0)) { print(x, y) }",
+        &["T0007@2:15"],
+    );
+    err(
+        "g = [[0]]\nfor (x, y) in adj4(g, 0, 0.5) { print(x, y) }",
+        &["T0001@2:26"],
+    );
+    err("g = [[0]]\nx = adj4(g, 0, 0)", &["T0022@2:5"]);
+    // 回す式の誤りから、分解した変数に「型が決まらない」を重ねない
+    err("for (x, y) in 5 { print(x, y) }", &["T0014@1:15"]);
+    err(
+        "a = [1]\nfor (i, (x, y)) in enumerate(a) { print(i, x, y) }",
+        &["T0001@2:30"],
+    );
+    err(
+        "a = [1]\nprint([x + y for (x, y) in product(a)])",
+        &["T0007@2:28"],
+    );
+}

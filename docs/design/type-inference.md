@@ -366,10 +366,11 @@ Dec 19, 2026 · @石垣
 | `subsets(n)` | `Vec(Int)`（`n ⊑ Int`） |
 | `windows(a, k)` | `a` が `Str` なら `Str`、ほかは `Vec(a の要素)`（`k ⊑ Int`。`a` の形が決まるまで保留の制約 `Windows` で待つ） |
 | `pairwise(a)` | `Tuple(a の要素, a の要素)` |
+| `adj4(g, i, j)`・`adj8(g, i, j)` | `Tuple(Int, Int)`。`g` は `[[T]]` か `[str]`（違えば T0001）、`i`・`j` は `⊑ Int` |
 | ヒープなどそれ以外 | T0014 |
 
 - `for x in e` と `for mut x in e` は、束縛の型 `≡` 要素の型（4 章の表の下の説明）。パターン `(u, w)` は要素ごとに `≡`
-- `enumerate`・`zip`・`combinations`・`permutations`・`product`・`subsets`・`windows`・`pairwise` は `for` と内包表記の回す値の位置にだけ書ける。それ以外は T0022
+- `enumerate`・`zip`・`combinations`・`permutations`・`product`・`subsets`・`windows`・`pairwise`・`adj4`・`adj8` は `for` と内包表記の回す値の位置にだけ書ける。それ以外は T0022
 - 内包表記 `[e for ...]` の型は `Vec(α)` で、`τ(e) ⊑ α`。条件の `if` には制約を付けない。`sum(e for ...)` のように `[ ]` の無いものも同じ（配列を渡したときと同じ型になる）
 - `match` のパターンは対象の型 `S` に対して：整数リテラルは照会 `≤ S`（リテラルの行き先が `S`）、文字・文字列のリテラルは `S ≡ Char` / `Str`、範囲のパターンは両端を同じ規則、タプルのパターンは `S ≡ Tuple(新しい型変数...)`、列挙子は `S ≡ Enum`。ガードには制約を付けない
 - `match` の変数への束縛 `x` は新しい変数として `S ⊑ τ(x)`（タプルのパターンの中の束縛は、その要素の型から流入）。`match f() { x => { x = 0.5 } }` で `x` を書き換えても、対象の型や `f` の戻り値へはさかのぼらない。下げは束縛をコピーとして出す。`|` の各パターンの同じ名前の束縛は同じ変数で、それぞれから流入する
@@ -685,7 +686,7 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 - 数値（`int`・`i128`・`float`・`f80`）には `x.max(y)`・`x.min(y)` の形がある。`max(x, y)`・`min(x, y)` と同じ規則（`x ⊑ J`、`y ⊑ J`）で、引数は 1 個だけ。受け手が数値の下限だけのときも待たずに解く。`x.abs_diff(y)` も同じ形で `abs_diff(x, y)` と同じ規則
 - 整数（`int`・`i128`）には `x.bit(i)`（`i ⊑ Int` → `Bool`）がある。整数かは `NumCheck` で型の確定時に確かめる
 - `comb`・`perm` の値は保留の制約 `ModCtx` で見張る。落ち着いた呼び出しが無くなったところで（未確定のインスタンスを作る前）、ソースの早いものから 1 つずつ、同じインスタンスの中の流入の先・演算の相手と結果・複合代入の左辺・比較の相手を値の型変数から順にたどり、最初に見つかった modint にする。見つからなければ `mod` の値の `Mint`、`mod` も無ければ T0024
-- `enumerate`・`zip` と列挙（`combinations`・`permutations`・`product`・`subsets`・`windows`・`pairwise`）は `for` と内包表記の中だけで使え、型は 5.6 の `for` の規則で決める（この表には載せない）。それ以外の位置は T0022
+- `enumerate`・`zip` と列挙（`combinations`・`permutations`・`product`・`subsets`・`windows`・`pairwise`・`adj4`・`adj8`）は `for` と内包表記の中だけで使え、型は 5.6 の `for` の規則で決める（この表には載せない）。それ以外の位置は T0022
 
 ### 9.2 組み込み関数
 

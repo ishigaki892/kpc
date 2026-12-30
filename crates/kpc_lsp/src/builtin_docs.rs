@@ -90,6 +90,7 @@ fn builtin_cost(b: Builtin) -> &'static str {
         B::Adj | B::Bfs | B::Toposort => "O(n + m)（頂点数 n、辺数 m）",
         B::Dijkstra => "O((n + m) log n)（頂点数 n、辺数 m）",
         B::Enumerate | B::Zip | B::Pairwise => "O(n)",
+        B::Adj4 | B::Adj8 => "O(1)",
         B::Combinations => "O(C(n, k))（次の組に進むのは償却 O(1) から O(k)）",
         B::Permutations => "O(n! × n)",
         B::Product => "O(n × m)（それぞれの要素数 n・m）",
@@ -418,6 +419,14 @@ fn builtin_text(b: Builtin) -> Doc {
         B::Pairwise => d(
             "pairwise(a: [T]) -> (T, T) の列",
             "隣り合う 2 つの要素の組を左から回す。`for` と内包表記の中だけで使える",
+        ),
+        B::Adj4 => d(
+            "adj4(g: [[T]] | [str], i: int, j: int) -> (int, int) の列",
+            "グリッド g のマス (i, j) の上・右・下・左の隣を `(行, 列)` で回す。盤の外は飛ばす。`for` と内包表記の中だけで使える",
+        ),
+        B::Adj8 => d(
+            "adj8(g: [[T]] | [str], i: int, j: int) -> (int, int) の列",
+            "グリッド g のマス (i, j) のまわり 8 マスを、上から時計回りに `(行, 列)` で回す。盤の外は飛ばす。`for` と内包表記の中だけで使える",
         ),
         B::Zip => d(
             "zip(a, b, ...) -> (T, U, ...) の列",

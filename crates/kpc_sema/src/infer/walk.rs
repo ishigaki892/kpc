@@ -1336,6 +1336,7 @@ impl Infer<'_> {
         if let Some((b, srcs)) = special {
             let want = match b {
                 Builtin::Zip | Builtin::Product | Builtin::Combinations | Builtin::Windows => 2,
+                Builtin::Adj4 | Builtin::Adj8 => 3,
                 _ => 1,
             };
             if srcs.len() != want {
@@ -1402,10 +1403,15 @@ impl Infer<'_> {
             let sv = self.expr(s);
             let sp = self.span(s.id);
             let int_arg = b == Builtin::Subsets
-                || i == 1 && matches!(b, Builtin::Combinations | Builtin::Windows);
+                || i == 1 && matches!(b, Builtin::Combinations | Builtin::Windows)
+                || i > 0 && matches!(b, Builtin::Adj4 | Builtin::Adj8);
             if int_arg {
                 let int = self.int();
                 self.flow(sv, int, Some(self.here(s.id)), sp);
+                continue;
+            }
+            if matches!(b, Builtin::Adj4 | Builtin::Adj8) {
+                self.watch(Deferred::Grid { src: sv, span: sp }, &[sv]);
                 continue;
             }
             let ev = self.open();
@@ -1431,6 +1437,10 @@ impl Infer<'_> {
                 self.vec_of(int)
             }
             Builtin::Windows => elems[0],
+            Builtin::Adj4 | Builtin::Adj8 => {
+                let (x, y) = (self.int(), self.int());
+                self.known(Shape::Tuple(vec![x, y]))
+            }
             Builtin::Pairwise => self.known(Shape::Tuple(vec![elems[0], elems[0]])),
             Builtin::Product => self.known(Shape::Tuple(elems)),
             _ => self.vec_of(elems[0]),

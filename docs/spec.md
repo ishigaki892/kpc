@@ -334,6 +334,7 @@ power := postfix ('**' unary)?
 | `for (x, y) in product(a, b)` | 組のすべて（`b` が内側） | 添字のループに展開 |
 | `for w in windows(a, k)` | 長さ `k` の連続する区間（`[T]`。`str` なら `str`） | 添字のループに展開 |
 | `for (x, y) in pairwise(a)` | 隣り合う 2 つの要素 | 添字のループに展開 |
+| `for (x, y) in adj4(g, i, j)` | グリッド `g`（2 次元の配列か `[str]`）のマス (i, j) の上・右・下・左の隣。盤の外は飛ばす。`adj8` はまわり 8 マス（どちらも `DIR4`・`DIR8` と同じ、上から時計回り） | 方向の表のループに展開し、盤の外なら `continue` |
 | `for (x, y) in zip(a, b)` | 2 つの配列を並べて回す | 添字のループに展開 |
 | `for (u, w) in g[v]` | タプルの分割 | 構造化束縛 `const auto& [u, w]` |
 
