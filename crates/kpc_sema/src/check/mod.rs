@@ -8,6 +8,7 @@
 mod program;
 mod scope;
 mod types;
+mod unused;
 use crate::visit;
 
 use crate::hir::*;
@@ -41,6 +42,7 @@ pub mod codes {
     pub const BAD_WATCH: Code = Code::new(Stage::S, 19);
     pub const BAD_FMT: Code = Code::new(Stage::S, 20);
     pub const UNUSED_VALUE: Code = Code::new(Stage::S, 1001);
+    pub const UNUSED_VAR: Code = Code::new(Stage::S, 1002);
 }
 
 pub fn check(hir: &Hir, typed: &TypedHir, interner: &Interner, sink: &mut DiagnosticSink) {
@@ -95,6 +97,10 @@ pub fn check(hir: &Hir, typed: &TypedHir, interner: &Interner, sink: &mut Diagno
         }
     }
     c.program_checks();
+    // 誤りのある式は落としてあるので、そこでの使用が数えられない。誤りが無いときだけ出す
+    if !c.sink.has_errors() {
+        c.unused_vars();
+    }
 }
 
 pub(crate) struct Checker<'a> {

@@ -204,6 +204,7 @@ impl<'a> Writes<'a> {
                 }
             }
             Node::Expr(e) => self.expr(e),
+            Node::Stmt(_) => {}
         }
     }
 

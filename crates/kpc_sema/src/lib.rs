@@ -7,6 +7,7 @@ pub mod check;
 pub mod dump;
 pub mod hir;
 pub mod infer;
+pub mod methods;
 pub mod resolve;
 pub mod ty;
 pub mod typed;

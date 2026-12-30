@@ -1098,6 +1098,57 @@ mod tests {
     }
 
     #[test]
+    fn typo_candidates_match_the_docs() {
+        // 「もしかして」の候補（`kpc_sema::methods`）は、補完に出るメソッドと同じ
+        let int = || Ty::Int;
+        let mut types = vec![
+            Ty::Vec(Box::new(int())),
+            Ty::Str,
+            Ty::Char,
+            Ty::Range,
+            Ty::Mint(998244353),
+        ];
+        use CollTy as C;
+        for c in [
+            C::Deque,
+            C::Set,
+            C::MultiSet,
+            C::OrdSet,
+            C::OrdMultiSet,
+            C::HashSet,
+            C::MinHeap,
+            C::MaxHeap,
+            C::Map,
+            C::HashMap,
+            C::Option,
+        ] {
+            types.push(Ty::Coll(c, vec![int(); c.arity()]));
+        }
+        use OpaqueTy as O;
+        for o in [
+            O::Dsu,
+            O::Fenwick,
+            O::SccGraph,
+            O::MfGraph,
+            O::McfGraph,
+            O::TwoSat,
+            O::IntervalSet,
+            O::RollingHash,
+        ] {
+            types.push(Ty::Opaque(o));
+        }
+        for t in types {
+            let sorted = |mut v: Vec<&'static str>| {
+                v.sort_unstable();
+                v.dedup();
+                v
+            };
+            let docs = sorted(methods_for(&t).iter().map(|(n, _)| *n).collect());
+            assert_eq!(sorted(kpc_sema::methods::builtin_methods(&t)), docs, "{t}");
+        }
+    }
+
+    #[test]
     fn every_builtin_shows_a_cost() {
         // 計算量は `builtin_cost` の全件 match で書いてあり、説明の文に「計算量：」として出る
         for (name, b) in Builtin::ALL {

@@ -113,11 +113,12 @@ impl Infer<'_> {
             self.deferred[i].done = true;
             let t = l.num().unwrap().ty();
             let text = self.interner.resolve(name).to_string();
+            let hint = self.typo_member(&Shape::Num(l.num().unwrap()), &text, true);
             self.error(
                 codes::NO_METHOD,
                 name_span,
                 format!("`{t}` にメソッド `{text}` は無い"),
-                "",
+                &hint,
             );
             self.set_error(out);
         }

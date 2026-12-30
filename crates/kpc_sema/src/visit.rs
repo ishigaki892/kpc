@@ -8,6 +8,8 @@ use crate::hir::*;
 pub enum Node<'a> {
     Expr(&'a HirExpr),
     Place(&'a HirPlace),
+    /// 文（中の式と左辺より先に渡す）。
+    Stmt(&'a HirStmt),
 }
 
 pub fn expr_in<'a>(hir: &'a Hir, e: &'a HirExpr, cl: bool, f: &mut dyn FnMut(Node<'a>)) {
@@ -158,6 +160,7 @@ pub fn block_in<'a>(hir: &'a Hir, b: &'a HirBlock, cl: bool, f: &mut dyn FnMut(N
 }
 
 pub fn stmt_in<'a>(hir: &'a Hir, s: &'a HirStmt, cl: bool, f: &mut dyn FnMut(Node<'a>)) {
+    f(Node::Stmt(s));
     match &s.kind {
         HirStmtKind::Assign { lhs, rhs, .. } => {
             for e in rhs {
@@ -222,6 +225,7 @@ pub fn named_sym(n: &Node) -> Option<SymbolId> {
             HirPlaceKind::Name { sym, .. } => Some(sym),
             _ => None,
         },
+        Node::Stmt(_) => None,
     }
 }
 

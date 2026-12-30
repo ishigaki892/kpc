@@ -1230,11 +1230,15 @@ impl Infer<'_> {
                 None => {
                     let n = self.interner.resolve(*name).to_string();
                     let sn = self.interner.resolve(st.name).to_string();
+                    let names = st.fields.iter().map(|f| self.interner.resolve(f.name));
                     self.error(
                         codes::STRUCT_LIT,
                         *nspan,
                         format!("構造体 `{sn}` にフィールド `{n}` は無い"),
-                        "",
+                        &match kpc_base::similar(&n, names) {
+                            Some(c) => format!("もしかして `{c}`"),
+                            None => String::new(),
+                        },
                     );
                     bad = true;
                 }

@@ -237,6 +237,17 @@ struct Unit {
     self_sym: Option<SymbolId>,
 }
 
+/// 見つからなかった名前が、どの種類の名前を書く所にあったか（打ち間違いの候補を絞る）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+    Value,
+    Call,
+    Type,
+    Struct,
+    Enum,
+    Const,
+}
+
 /// memo[N, M] の関数 `f` の定義より前の文が呼ぶもの（終わりに呼び出しをたどって調べる）。
 struct PendingMemo {
     f: FnId,
@@ -610,12 +621,64 @@ impl<'a> Resolver<'a> {
         self.calls.entry(o).or_default().insert(callee);
     }
 
-    fn undefined(&mut self, name: Sym, span: Span) {
+    fn undefined(&mut self, name: Sym, span: Span, want: Want) {
         let text = self.name(name).to_string();
+        let help = match self.typo_of(&text, want) {
+            Some(c) => format!("もしかして `{c}`"),
+            None => "名前の綴りと、使う前に代入しているかを確かめる".into(),
+        };
         let d = self
             .err(codes::UNDEFINED, span, format!("`{text}` が見つからない"))
-            .help("名前の綴りと、使う前に代入しているかを確かめる");
+            .help(help);
         self.push(d);
+    }
+
+    /// 見えている名前のうち、`text` の打ち間違いらしいもの（内側の名前を先に見る）。
+    fn typo_of(&self, text: &str, want: Want) -> Option<String> {
+        let mut names: Vec<&str> = Vec::new();
+        if matches!(want, Want::Value | Want::Call) {
+            for sc in self.scopes.iter().rev() {
+                for &(n, b) in sc.names.iter().rev() {
+                    if matches!(b, Binding::Var(_)) || want == Want::Call {
+                        names.push(self.interner.resolve(n));
+                    }
+                }
+            }
+            if self.top_visible() {
+                let mut top: Vec<&str> = self
+                    .top_vars
+                    .keys()
+                    .map(|n| self.interner.resolve(*n))
+                    .collect();
+                top.sort_unstable();
+                names.extend(top);
+            }
+        }
+        let mut items: Vec<&str> = self
+            .items
+            .iter()
+            .filter(|(_, it)| {
+                matches!(
+                    (want, it),
+                    (Want::Value, Item::Const(_))
+                        | (Want::Call, Item::Fn(_) | Item::Struct(_))
+                        | (Want::Type, Item::Struct(_) | Item::Enum(_))
+                        | (Want::Struct, Item::Struct(_))
+                        | (Want::Enum, Item::Enum(_))
+                        | (Want::Const, Item::Const(_))
+                )
+            })
+            .map(|(n, _)| self.interner.resolve(*n))
+            .collect();
+        items.sort_unstable();
+        names.extend(items);
+        match want {
+            Want::Value => names.extend(BuiltinConst::ALL.iter().map(|(n, _)| *n)),
+            Want::Call => names.extend(Builtin::ALL.iter().map(|(n, _)| *n)),
+            Want::Type => names.push("option"),
+            _ => {}
+        }
+        kpc_base::similar(text, names).map(str::to_string)
     }
 
     fn duplicate(&mut self, name: Sym, span: Span, prev: Span) {
@@ -1127,7 +1190,7 @@ impl<'a> Resolver<'a> {
             Some(Item::Struct(s)) => MethodOf::Struct(*s),
             Some(Item::Enum(e)) => MethodOf::Enum(*e),
             _ => {
-                self.undefined(target.sym, self.span(target.id));
+                self.undefined(target.sym, self.span(target.id), Want::Type);
                 return Vec::new();
             }
         };
@@ -1450,7 +1513,7 @@ impl<'a> Resolver<'a> {
             (_, Some(Item::Enum(_))) => 0,
             (_, None) if self.name(n.sym) == "option" => 1,
             _ => {
-                self.undefined(n.sym, self.span(n.id));
+                self.undefined(n.sym, self.span(n.id), Want::Type);
                 return None;
             }
         };
@@ -1511,7 +1574,7 @@ impl<'a> Resolver<'a> {
                         _ => (None, Some(sp)),
                     },
                     _ => {
-                        self.undefined(n.sym, sp);
+                        self.undefined(n.sym, sp, Want::Const);
                         return None;
                     }
                 }
@@ -2206,7 +2269,7 @@ impl<'a> Resolver<'a> {
                     return None;
                 }
                 _ => {
-                    self.undefined(n.sym, self.span(n.id));
+                    self.undefined(n.sym, self.span(n.id), Want::Value);
                     return None;
                 }
             },
@@ -2310,7 +2373,7 @@ impl<'a> Resolver<'a> {
                     return self.dummy(e.id, value);
                 }
                 Lookup::None => {
-                    self.undefined(n.sym, sp);
+                    self.undefined(n.sym, sp, Want::Value);
                     return self.dummy(e.id, value);
                 }
             },
@@ -2507,7 +2570,7 @@ impl<'a> Resolver<'a> {
             }
             ast::ExprKind::StructLit { name, fields } => {
                 let Some(Item::Struct(sid)) = self.items.get(&name.sym).copied() else {
-                    self.undefined(name.sym, self.span(name.id));
+                    self.undefined(name.sym, self.span(name.id), Want::Struct);
                     return self.dummy(e.id, value);
                 };
                 HirExprKind::StructLit {
@@ -2650,11 +2713,11 @@ impl<'a> Resolver<'a> {
         match head {
             ast::PathHead::Name(n) => {
                 let Some(Item::Enum(eid)) = self.items.get(&n.sym).copied() else {
-                    self.undefined(n.sym, self.span(n.id));
+                    self.undefined(n.sym, self.span(n.id), Want::Enum);
                     return None;
                 };
                 let [v] = segs else {
-                    self.undefined(segs.last()?.sym, sp);
+                    self.undefined(segs.last()?.sym, sp, Want::Enum);
                     return None;
                 };
                 match self.enums[eid.index()]
@@ -2669,13 +2732,19 @@ impl<'a> Resolver<'a> {
                     None => {
                         let en = self.name(n.sym).to_string();
                         let vn = self.name(v.sym).to_string();
+                        let names = self.enums[eid.index()].variants.iter();
+                        let names = names.map(|(s, _)| self.interner.resolve(*s));
+                        let help = match kpc_base::similar(&vn, names) {
+                            Some(c) => format!("もしかして `{en}::{c}`"),
+                            None => "列挙子の綴りを確かめる".into(),
+                        };
                         let d = self
                             .err(
                                 codes::UNDEFINED,
                                 self.span(v.id),
                                 format!("列挙型 `{en}` に列挙子 `{vn}` が無い"),
                             )
-                            .help("列挙子の綴りを確かめる");
+                            .help(help);
                         self.push(d);
                         None
                     }
@@ -2767,7 +2836,7 @@ impl<'a> Resolver<'a> {
                     return self.dummy(e.id, value);
                 }
                 Lookup::None => {
-                    self.undefined(n.sym, self.span(n.id));
+                    self.undefined(n.sym, self.span(n.id), Want::Call);
                     return self.dummy(e.id, value);
                 }
             },

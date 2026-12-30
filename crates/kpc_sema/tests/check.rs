@@ -4,7 +4,14 @@
 use kpc_base::{DiagnosticSink, SourceFile, StrTable};
 use kpc_syntax::{new_interner, parse_source};
 
+/// 使わない変数の警告（S1002）は、短い断片ではほとんどの入力に付くので外す（`s1002_unused_vars` で見る）。
 fn run(src: &str) -> (Vec<String>, String) {
+    let (mut d, r) = run_all(src);
+    d.retain(|x| !x.starts_with("S1002@"));
+    (d, r)
+}
+
+fn run_all(src: &str) -> (Vec<String>, String) {
     let mut interner = new_interner();
     let mut strs = StrTable::new();
     let mut sink = DiagnosticSink::new();
@@ -579,4 +586,85 @@ fn options_and_generics() {
     err("struct Q { p: option<Q> }", &["S0015@1:8"]);
     ok("struct P<T> { x: [T] }\nstruct Q { p: P<Q> }");
     ok("struct P<T> { x: T }\ns = set[P(1)]\nh = hashset[some(P((1, 2)))]\no: option<int> = none");
+}
+
+#[test]
+fn s1002_unused_vars() {
+    #[track_caller]
+    fn t(src: &str, expected: &[&str]) {
+        let (d, r) = run_all(src);
+        assert_eq!(d, expected, "入力: {src:?}\n{r}");
+    }
+    let typo = "ans = 0\nfor x in [1] {\n    asn = ans + x\n}\nprint(ans)";
+    t(typo, &["S1002@3:5"]);
+    let r = run_all(typo).1;
+    assert!(r.contains("`ans` の打ち間違いなら直す"), "{r}");
+    // 代入と複合代入だけでは使ったことにならない。何度代入しても 1 回だけ
+    t("c = 0\nc += 1\nc = 2", &["S1002@1:1"]);
+    t("let c = 1", &["S1002@1:5"]);
+    // 呼ばれない関数の中、クロージャの中も見る。インスタンスごとには重ねない
+    t(
+        "fn f(k) { z = 1; print(k) }\nf(1)\nf(true)",
+        &["S1002@1:11"],
+    );
+    t("g = |x| { y = x; x }\nprint(g(1))", &["S1002@1:11"]);
+    // 使ったことになるもの
+    t("v = [0]\nv[0] = 1", &[]);
+    t("v = [0]\nv.push(1)", &[]);
+    t("t = 1\nchmin(t, 0)", &[]);
+    t("w = 2\nread c: [int; w]", &[]);
+    t("n = 2\nmemo[n] fn f(i: int) -> int { i }\nprint(f(1))", &[]);
+    t("n = 2\ng = || n\nprint(g())", &[]);
+    t("x = 1\nwatch x", &[]);
+    // 使わないのが普通のもの
+    t("_a = 1", &[]);
+    t("read n: int", &[]);
+    t("for i in 0..3 { print(1) }", &[]);
+    t("(p, q) = (1, 2)\nprint(p)", &[]);
+    t("fn f(k: int) { print(1) }\nf(1)", &[]);
+    t("const K = 3", &[]);
+    // 誤りがある間は出さない（誤りのある式の中の使用を数えられない）
+    t("a = 1\nprint(a + zz)", &["R0001@2:11"]);
+}
+
+#[test]
+fn typo_hints() {
+    #[track_caller]
+    fn hint(src: &str, want: &str) {
+        let r = run(src).1;
+        assert!(r.contains(want), "入力: {src:?}\n{r}");
+    }
+    let general = "名前の綴りと、使う前に代入しているかを確かめる";
+    hint("pritn(1)", "もしかして `print`");
+    hint("count = 1\nprint(cuont)", "もしかして `count`");
+    hint("print(IFN)", "もしかして `INF`");
+    hint("fn solve() { 1 }\nprint(slove())", "もしかして `solve`");
+    hint(
+        "struct Edge { a: int }\nx: Egde = Edge(1)",
+        "もしかして `Edge`",
+    );
+    hint(
+        "enum Dir { Up, Down }\nprint(Dir::Donw == Dir::Up)",
+        "もしかして `Dir::Down`",
+    );
+    // 見えない名前、種類の違う名前、似ていない名前は出さない
+    hint(
+        "fn f() { count = 1; print(count) }\nf()\nprint(cuont)",
+        general,
+    );
+    hint("print(pritn)", general);
+    hint("print(k)", general);
+    // メソッドとフィールド
+    hint("a = [1]\na.psuh(1)", "もしかして `push`");
+    hint("s = \"a\"\nprint(s.uper())", "もしかして `upper`");
+    hint("x = 1\nprint(x.abs_dif(2))", "もしかして `abs_diff`");
+    let p = "struct P { cost: int }\nimpl P { fn total(self) -> int { self.cost } }\np = P(1)\n";
+    hint(&format!("{p}print(p.cots)"), "もしかして `cost`");
+    hint(&format!("{p}print(p.toatl())"), "もしかして `total`");
+    hint(&format!("{p}print(p.cost())"), "`cost` はフィールド");
+    hint(&format!("{p}print(p.total)"), "`total` はメソッド");
+    hint(
+        "struct P { cost: int }\np = P { csot: 1 }",
+        "もしかして `cost`",
+    );
 }

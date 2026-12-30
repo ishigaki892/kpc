@@ -465,6 +465,7 @@ impl<'a> Builder<'a> {
                 }
                 self.expr(e, body);
             }
+            Node::Stmt(_) => {}
         }
     }
 

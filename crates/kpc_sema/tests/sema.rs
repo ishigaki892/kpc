@@ -29,6 +29,8 @@ fn run(src: &str) -> Out {
             let lc = file.line_col(d.span.lo);
             format!("{}@{}:{}", d.code, lc.line, lc.col)
         })
+        // 短い断片ではほとんどの入力に付く。`check.rs` の `s1002_unused_vars` で見る
+        .filter(|d| !d.starts_with("S1002@"))
         .collect();
     let dump = a
         .typed

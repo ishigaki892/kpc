@@ -8,10 +8,12 @@
 
 mod diag;
 mod intern;
+mod similar;
 mod source;
 mod span;
 
 pub use diag::{Code, Diagnostic, DiagnosticSink, Label, Severity, Stage};
 pub use intern::{Interner, StrId, StrTable, Sym};
+pub use similar::similar;
 pub use source::{LineCol, SourceFile};
 pub use span::Span;

@@ -6,7 +6,7 @@ use super::solve::MethodOfKey;
 use super::store::{Lower, Shape, State, TyVar};
 use super::{AclData, ArgV, Deferred, Infer, NumKind, codes};
 use crate::hir::*;
-use crate::ty::{CollTy, NumTy, OpaqueTy};
+use crate::ty::{CollTy, NumTy, OpaqueTy, Ty};
 use crate::typed::{AclKind, CallTarget};
 use kpc_base::Span;
 
@@ -1482,11 +1482,12 @@ impl Infer<'_> {
                 return true;
             }
             let t = self.describe(recv);
+            let hint = self.typo_member(&rs, &text, true);
             self.error(
                 codes::NO_METHOD,
                 name_span,
                 format!("`{t}` にメソッド `{text}` は無い"),
-                "",
+                &hint,
             );
             self.set_error(out);
             return true;
@@ -1532,7 +1533,7 @@ impl Infer<'_> {
                     (Shape::Coll(CollTy::MultiSet | CollTy::OrdMultiSet, _), "remove") => {
                         "1 つだけ消すなら `remove_one`、同じ値をすべて消すなら `remove_all`"
                     }
-                    _ => "",
+                    _ => &self.typo_member(&rs, &text, true),
                 };
                 self.error(
                     codes::NO_METHOD,
@@ -1547,6 +1548,36 @@ impl Infer<'_> {
                 self.set_error(out);
                 true
             }
+        }
+    }
+
+    /// 受け手 `rs` のメソッド（`call`）かフィールドのうち、`text` の打ち間違いらしいもの。
+    /// フィールドのつもりでメソッドの名前を書いたとき（とその逆）も見る。
+    pub(super) fn typo_member(&self, rs: &Shape, text: &str, call: bool) -> String {
+        let user = |fs: &[FnId]| -> Vec<&str> {
+            let fs = fs.iter().map(|f| self.hir.func(*f));
+            fs.filter(|f| f.method.is_none_or(|(_, op)| op.is_none()))
+                .map(|f| self.interner.resolve(f.name))
+                .collect()
+        };
+        let (fields, methods) = match rs {
+            Shape::Struct(s, _) => {
+                let st = &self.hir.structs[s.index()];
+                let fs = st.fields.iter().map(|f| self.interner.resolve(f.name));
+                (fs.collect(), user(&st.methods))
+            }
+            Shape::Enum(e) => (Vec::new(), user(&self.hir.enums[e.index()].methods)),
+            _ => (Vec::new(), crate::methods::builtin_methods(&kind_of(rs))),
+        };
+        let own = if call { &methods } else { &fields };
+        let other = if call { &fields } else { &methods };
+        if let Some(c) = kpc_base::similar(text, own.iter().copied()) {
+            return format!("もしかして `{c}`");
+        }
+        match other.contains(&text) {
+            true if call => format!("`{text}` はフィールド。`()` を付けずに書く"),
+            true => format!("`{text}` はメソッド。`{text}(...)` のように呼ぶ"),
+            false => String::new(),
         }
     }
 
@@ -2213,6 +2244,22 @@ impl Infer<'_> {
             }
             _ => Missing,
         }
+    }
+}
+
+/// メソッドの表を引くための型。要素の型は見ない。
+fn kind_of(s: &Shape) -> Ty {
+    let any = || Ty::Int;
+    match s {
+        Shape::Num(t) => t.ty(),
+        Shape::Char => Ty::Char,
+        Shape::Str => Ty::Str,
+        Shape::Range => Ty::Range,
+        Shape::Coll(CollTy::Vec, _) => Ty::Vec(Box::new(any())),
+        Shape::Coll(k, ts) => Ty::Coll(*k, ts.iter().map(|_| any()).collect()),
+        Shape::Acl(a) => Ty::Acl(*a),
+        Shape::Opaque(o) => Ty::Opaque(*o),
+        _ => Ty::Unit,
     }
 }
 

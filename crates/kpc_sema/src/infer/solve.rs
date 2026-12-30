@@ -723,7 +723,12 @@ impl Infer<'_> {
             return false;
         }
         let n = self.interner.resolve(name).to_string();
-        if let Some(Shape::Struct(sid, targs)) = self.shape(e) {
+        let shape = self.shape(e);
+        let typo = |me: &Self| match &shape {
+            Some(s) => me.typo_member(s, &n, false),
+            None => String::new(),
+        };
+        if let Some(Shape::Struct(sid, targs)) = shape.clone() {
             let st = &self.hir.structs[sid.index()];
             if let Some(i) = st.fields.iter().position(|f| f.name == name) {
                 let fv = self.field_vars(sid, &targs)[i];
@@ -740,15 +745,19 @@ impl Infer<'_> {
                 codes::NO_FIELD,
                 span,
                 format!("構造体 `{sn}` にフィールド `{n}` は無い"),
-                &format!("フィールドは {}", names.join("・")),
+                &match typo(self) {
+                    t if t.is_empty() => format!("フィールドは {}", names.join("・")),
+                    t => t,
+                },
             );
         } else {
             let t = self.describe(e);
+            let help = typo(self);
             self.error(
                 codes::NO_FIELD,
                 span,
                 format!("`{t}` にフィールド `{n}` は無い"),
-                "",
+                &help,
             );
         }
         self.set_error(out);

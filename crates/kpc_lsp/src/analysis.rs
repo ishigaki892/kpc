@@ -55,6 +55,7 @@ pub fn analyze_probe(
 
 /// 呼ばれない関数の警告（エディタで薄く見せる）。
 const UNCALLED: Code = Code::new(Stage::T, 1001);
+const UNUSED_VAR: Code = Code::new(Stage::S, 1002);
 
 /// 診断を LSP の `Diagnostic` に写す。直し方と注はメッセージの後ろに行を足して書く。
 pub fn to_lsp(d: &Diagnostic, index: &LineIndex, uri: &lt::Uri) -> lt::Diagnostic {
@@ -98,7 +99,7 @@ pub fn to_lsp(d: &Diagnostic, index: &LineIndex, uri: &lt::Uri) -> lt::Diagnosti
         } else {
             Some(related)
         },
-        tags: if d.code == UNCALLED {
+        tags: if d.code == UNCALLED || d.code == UNUSED_VAR {
             Some(vec![lt::DiagnosticTag::UNNECESSARY])
         } else {
             None
