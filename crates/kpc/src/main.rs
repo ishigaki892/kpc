@@ -760,6 +760,7 @@ fn profile(args: &[String]) -> ExitCode {
     if !p.finished {
         eprintln!("{limit} 秒で終わらなかったので、そこまでの回数");
     }
+    eprint!("{}", kpc::profile::slow_notes(&name, &p));
     eprint!("{}", show(&run.stderr));
     ExitCode::SUCCESS
 }

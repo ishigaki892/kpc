@@ -1,6 +1,6 @@
 //! 行ごとの実行回数（`docs/design/visual.md` 2 章）。
 
-use kpc::profile::{Profile, heat, parse, render};
+use kpc::profile::{Profile, Scan, heat, parse, render, slow_notes};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
@@ -121,6 +121,7 @@ fn view() {
     let p = Profile {
         finished: true,
         lines: vec![(1, 1), (3, 100000), (4, 0)],
+        scans: vec![],
     };
     assert_eq!(
         render(b"a\n\nb\nc\n", &p, false),
@@ -134,4 +135,81 @@ fn view() {
     assert_eq!(heat(1, 1), 0);
     assert_eq!(parse("{}"), None);
     assert_eq!(parse(""), None);
+}
+
+#[test]
+fn scanned_items() {
+    let src = "\
+a = [i for i in 0..10]
+s = \"abcde\"
+a.insert(7, 5)
+a.remove_at(0)
+print(a.index(3), a.count(2), 100 in a, 'c' in s, s.index(\"d\"))
+for i in 0..2 { print(sum(a), max(a), len(a[2..6]), len(sorted(a))) }
+s = s + \"x\"
+n = 1
+n = n + 1
+print(3 in {1, 3}, s, n, len(a + a))
+b = [true, false]
+print(false in b)
+";
+    let src = src.replace("{1, 3}", "set[1, 3]");
+    let Some(o) = profile("scan", &src, &["--json"], "") else {
+        return;
+    };
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let p = parse(&text(&o.stdout)).unwrap();
+    let got: Vec<(u32, &str, u64, u64)> = p
+        .scans
+        .iter()
+        .map(|s| (s.line, s.op.as_str(), s.calls, s.items))
+        .collect();
+    // 探すものは見つかった所まで、出し入れはずらした分だけを数える。`set` の `in` と数の足し算は数えない
+    let want = [
+        (3, "insert", 1, 3),
+        (4, "remove_at", 1, 11),
+        (5, "count", 1, 10),
+        (5, "in", 2, 13),
+        (5, "index", 2, 7),
+        (6, "max", 2, 20),
+        (6, "slice", 2, 8),
+        (6, "sorted", 2, 20),
+        (6, "sum", 2, 20),
+        (7, "s = s +", 1, 5),
+        (10, "+", 1, 20),
+        (12, "in", 1, 2),
+    ];
+    assert_eq!(got, want);
+    assert_eq!(slow_notes("main.kp", &p), "");
+}
+
+#[test]
+fn slow_code_is_reported_only_when_costly() {
+    let scan = |line, op: &str, calls, items| Scan {
+        line,
+        op: op.into(),
+        calls,
+        items,
+    };
+    let p = Profile {
+        finished: true,
+        lines: vec![],
+        scans: vec![
+            scan(3, "insert", 60000, 1_800_000_000),
+            scan(4, "in", 60000, 499_999_999),
+            scan(5, "sorted", 1000, 10_000_000),
+            // 1 回だけなら、書き方を変えても速くならない
+            scan(6, "sort", 1, 20_000_000),
+        ],
+    };
+    let r = slow_notes("main.kp", &p);
+    let heads: Vec<&str> = r.lines().filter(|l| l.starts_with("main.kp")).collect();
+    assert_eq!(
+        heads,
+        [
+            "main.kp:3: 遅い書き方: `insert` は後ろの要素を 1 つずつずらす。60,000 回で合計 1,800,000,000 個の要素を触った",
+            "main.kp:5: 遅い書き方: `sorted` は毎回並べ替える。1,000 回で合計 10,000,000 個の要素を触った",
+        ]
+    );
+    assert!(r.contains("= 直し方: 先頭と末尾だけなら `deque`"));
 }

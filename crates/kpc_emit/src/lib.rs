@@ -46,6 +46,7 @@ pub fn emit(prog: &CppProgram, src: &SourceFile, opts: &EmitOptions) -> Emitted 
         prof: Vec::new(),
         prof_at: 0,
         prof_loops: 0,
+        scans: Vec::new(),
     };
     w.header();
     // 1 段目
@@ -361,6 +362,8 @@ struct Writer<'a> {
     prof_at: u32,
     /// 今の関数で出したループの数。
     prof_loops: u32,
+    /// 要素をなめる組み込み（`a.insert(…)`・`x in a` など）を呼ぶ場所：元の位置と、操作の名前。
+    scans: Vec<(u32, &'static str)>,
 }
 
 impl Writer<'_> {
@@ -454,6 +457,67 @@ impl Writer<'_> {
         self.prof_at = at;
     }
 
+    /// 要素をなめる操作の番号。
+    fn scan_site(&mut self, op: &'static str) -> usize {
+        let key = (self.prof_at, op);
+        let i = self.scans.iter().position(|k| *k == key);
+        i.unwrap_or_else(|| {
+            self.scans.push(key);
+            self.scans.len() - 1
+        })
+    }
+
+    /// 計測用で、1 回の呼び出しが触る要素の数を足す形にした呼び出し（可視化 2.5）。対象でなければ None。
+    fn scan_call(&mut self, f: &str, targs: &str, args: &[CExpr]) -> Option<String> {
+        let op = match f {
+            "std::ranges::contains" | "kp_contains_eq" => "in",
+            "kp_vec_index" | "kp_vec_index_or" | "kp_str_index" | "kp_str_index_or" => "index",
+            "kp_vec_insert" => "insert",
+            "kp_vec_remove_at" => "remove_at",
+            "kp_vec_count" | "kp_str_count" => "count",
+            "kp_sum_coll" => "sum",
+            "kp_max_vec" | "kp_max_by" => "max",
+            "kp_min_vec" | "kp_min_by" => "min",
+            "kp_argmax" => "argmax",
+            "kp_argmin" => "argmin",
+            "std::sort" | "std::stable_sort" => "sort",
+            "std::reverse" => "rev",
+            "kp_sorted" | "kp_stable_sorted" => "sorted",
+            "kp_reversed" => "reversed",
+            "kp_slice_vec" | "kp_slice_vec_incl" | "kp_slice_str" | "kp_slice_str_incl" => "slice",
+            "kp_vec_concat" => "+",
+            _ => return None,
+        };
+        let k = self.scan_site(op);
+        let mut a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
+        let join = |a: &[String]| a.join(", ");
+        Some(match op {
+            "in" if f == "kp_contains_eq" => format!("kp_prof_in_eq{targs}({k}, {})", join(&a)),
+            "in" => format!("kp_prof_in({k}, {})", join(&a)),
+            "index" if args[0].is_pure() => {
+                format!("kp_prof_found({k}, {}, {f}{targs}({}))", a[0], join(&a))
+            }
+            "sort" | "rev" => {
+                let CExpr::MethodCall { recv, name, .. } = &args[0] else {
+                    return None;
+                };
+                a[0] = format!("kp_prof_all({k}, {}).{name}()", self.expr(recv, 1));
+                format!("{f}{targs}({})", join(&a))
+            }
+            "slice" | "+" | "sorted" | "reversed" => {
+                format!("kp_prof_made({k}, {f}{targs}({}))", join(&a))
+            }
+            "insert" | "remove_at" if args[1].is_pure() => {
+                a[0] = format!("kp_prof_tail({k}, {}, {})", a[0], a[1]);
+                format!("{f}{targs}({})", join(&a))
+            }
+            _ => {
+                a[0] = format!("kp_prof_all({k}, {})", a[0]);
+                format!("{f}{targs}({})", join(&a))
+            }
+        })
+    }
+
     /// 数える場所の表。空の配列は作れないので、1 つ余分に取る。
     fn profile_tables(&mut self) {
         let n = self.prof.len();
@@ -470,6 +534,19 @@ impl Writer<'_> {
             lines.join(", ")
         ));
         self.line(format!("const int kp_prof_size = {n};"));
+        let n = self.scans.len();
+        let lines: Vec<String> = self
+            .scans
+            .iter()
+            .map(|(lo, op)| format!("{{{}, \"{op}\"}}", self.src.line_col(*lo).line))
+            .collect();
+        self.line(format!("kp_prof_scan kp_prof_s[{}]{{}};", n + 1));
+        self.line(format!(
+            "const kp_prof_where kp_prof_at[{}] = {{{}}};",
+            n + 1,
+            lines.join(", ")
+        ));
+        self.line(format!("const int kp_prof_scans = {n};"));
         self.line("static kp_prof_guard kp_prof;".into());
     }
 
@@ -710,6 +787,23 @@ impl Writer<'_> {
                 let s = self.expr(a, PRIMARY);
                 (format!("({}){s}", ctype(t)), UNARY)
             }
+            // `s = s + x`：文字列なら毎回全部を写す（数なら何もしない）
+            CExpr::Binary("=", v, sum)
+                if self.opts.profile
+                    && matches!(&**v, CExpr::Var(_))
+                    && matches!(&**sum, CExpr::Binary("+", l, _) if l == v) =>
+            {
+                let CExpr::Binary(_, l, r) = &**sum else {
+                    unreachable!()
+                };
+                let k = self.scan_site("s = s +");
+                let v = self.expr(l, PRIMARY);
+                let r = self.child("+", r, binop_prec("+") + 1);
+                (
+                    format!("{v} = kp_prof_text({k}, {v}) + {r}"),
+                    binop_prec("="),
+                )
+            }
             CExpr::Binary(op, a, b) => {
                 let p = binop_prec(op);
                 let (lmin, rmin) = if p == 1 { (p + 1, p) } else { (p, p + 1) };
@@ -729,6 +823,17 @@ impl Writer<'_> {
                 args,
                 pos,
             } => {
+                let t = if targs.is_empty() {
+                    String::new()
+                } else {
+                    let ts: Vec<String> = targs.iter().map(ctype).collect();
+                    format!("<{}>", ts.join(", "))
+                };
+                if self.opts.profile
+                    && let Some(s) = self.scan_call(f, &t, args)
+                {
+                    return (s, PRIMARY);
+                }
                 let mut a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
                 let name = match (pos, self.mode) {
                     (Some(p), Mode::Debug) => {
@@ -737,17 +842,15 @@ impl Writer<'_> {
                     }
                     _ => f.clone(),
                 };
-                let t = if targs.is_empty() {
-                    String::new()
-                } else {
-                    let ts: Vec<String> = targs.iter().map(ctype).collect();
-                    format!("<{}>", ts.join(", "))
-                };
                 (format!("{name}{t}({})", a.join(", ")), PRIMARY)
             }
             CExpr::MethodCall { recv, name, args } => {
                 let r = self.expr(recv, PRIMARY);
                 let a: Vec<String> = args.iter().map(|x| self.expr(x, 1)).collect();
+                if self.opts.profile && name == "contains" && args.len() == 1 {
+                    let k = self.scan_site("in");
+                    return (format!("kp_prof_has({k}, {r}, {})", a[0]), PRIMARY);
+                }
                 (format!("{r}.{name}({})", a.join(", ")), PRIMARY)
             }
             CExpr::Init { ty, elems } => {

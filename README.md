@@ -18,7 +18,7 @@ kpc build --debug main.kp    # デバッグ用（実行時の検査・#line 付�
 kpc test main.kp             # sample をすべて動かして照合する
 kpc stress main.kp           # gen の入力で本体と brute を比べる
 kpc build --trace main.kp    # watch した変数の値の移り変わりを記録する C++ を main.trace.cpp に書く
-kpc profile main.kp < in.txt # 1 回動かして、行ごとの実行回数を表示する（--gen なら gen の入力）
+kpc profile main.kp < in.txt # 1 回動かして、行ごとの実行回数と、遅い書き方の行を表示する（--gen なら gen の入力）
 kpc fmt main.kp              # 空白・字下げ・空行をそろえ、1 行に書いた if などを改行する（--check で変わるかだけ調べる）
 kpc lsp                      # 言語サーバー（エディタから使う）
 kpc --help
