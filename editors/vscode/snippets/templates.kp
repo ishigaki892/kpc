@@ -44,10 +44,27 @@ inv_mod(x, m)       m を法とする x の逆元
 
 // 4方向・8方向
 /*
+盤の中の隣だけを回す（範囲の判定は要らない。g は 2 次元の配列か [str]）
+for (x, y) in adj4(g, i, j) {      // 斜めも含めるなら adj8
+    if g[x][y] == '#' { continue }
+}
+
+向きそのものを使うとき
 for (di, dj) in DIR4 {      // 斜めも含めるなら DIR8
     ni, nj = i + di, j + dj
     if !(0 <= ni < h && 0 <= nj < w) { continue }
 }
+*/
+
+// 集計（sum・max・min・any・all は [ ] なしで書ける。配列を作らないので速い）
+/*
+sum(x * x for x in a)                             2 乗の合計
+max(abs(x) for x in a)                            絶対値の最大（min も同じ）
+sum(x for x in a if x % 2 == 0)                   条件に合うものの合計
+sum(1 for x in a if x > k)                        条件に合うものの個数
+any(x == k for x in a)                            1 つでも合うか（見つけたら止まる）
+all(x > 0 for x in a)                             すべて合うか（外れたら止まる）
+sum(1 for (x, y) in adj8(g, i, j) if g[x][y] == '#')    周りの # の個数
 */
 
 // ビット
