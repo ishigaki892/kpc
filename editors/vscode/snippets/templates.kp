@@ -151,3 +151,14 @@ seg.apply(l..r, f)                     [l, r) に操作 f をかける
 (降順, 昇順)
 a.sort_by_key(|x| (-x.0, x.1))
 */
+
+// 偏角ソート
+/*
+要素は (x, y) で始まる int のタプル。x 軸の正の向きから反時計回りに並ぶ（原点は先頭。誤差なし）
+a.sort_by_arg()                        その場で並べ替える
+b = a.sorted_by_arg()                  並べ替えた新しい配列（a は変わらない）
+
+点 (px, py) のまわりで並べる（i は元の番号）
+b = [(x - px, y - py, i) for (i, (x, y)) in enumerate(a)]
+b.sort_by_arg()
+*/
