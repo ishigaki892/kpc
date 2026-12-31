@@ -42,6 +42,25 @@ mint(b) ** e        先頭の mod での累乗
 inv_mod(x, m)       m を法とする x の逆元
 */
 
+// グラフ（辺の入力 → 隣接リスト）
+/*
+int1 は 1 始まりの入力を 0 始まりにして読む。有向グラフなら undirected を directed にする
+
+重みなし（g[u] は隣の頂点の配列）
+read n: int, m: int, edges: [(int1, int1); m]
+g = adj(n, edges, undirected)
+for v in g[u] { }
+
+重み付き（g[u] は (行き先, 重み) の配列）
+read n: int, m: int, edges: [(int1, int1, int); m]
+g = adj(n, edges, undirected)
+for (v, w) in g[u] { }
+
+木（辺は n - 1 本）
+read n: int, edges: [(int1, int1); n - 1]
+g = adj(n, edges, undirected)
+*/
+
 // 4方向・8方向
 /*
 盤の中の隣だけを回す（範囲の判定は要らない。g は 2 次元の配列か [str]）
