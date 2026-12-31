@@ -1,0 +1,21 @@
+read n: int, a: [(int, int); n]
+b = a.sorted_by_arg()
+print(b, sep = "\n")
+print(a[0])
+a.sort_by_arg()
+print(a == b)
+// 同じ向きは元の順。3 つ目以降は並びに関わらない
+c = [(2, 2, 0), (0, 0, 1), (1, 1, 2), (-1, 0, 3), (3, 3, 4), (1, 0, 5), (-5, 0, 6)]
+c.sort_by_arg()
+print([p.2 for p in c])
+// 小数では区別できない角度と、int の端
+d = [(1000000000, 999999999), (999999999, 999999998)]
+print([p.0 for p in d.sorted_by_arg()])
+e = [(INT_MAX, INT_MAX), (INT_MAX, INT_MAX - 1), (INT_MIN, INT_MIN), (INT_MIN, INT_MAX), (INT_MAX, INT_MIN)]
+e.sort_by_arg()
+for (x, y) in e { print(x, y) }
+// 点 (1, 1) のまわり、一時的な配列、空の配列
+print([(x - 1, y - 1) for (x, y) in [(1, 0), (2, 1), (0, 1), (1, 2)]].sorted_by_arg()[3])
+f: [(int, int)] = []
+f.sort_by_arg()
+print(len(f))

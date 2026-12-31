@@ -249,3 +249,26 @@ struct kp_key_less {
         return Less{}((*f)(a), (*f)(b));
     }
 };
+// sort_by_arg の比較（C++出力 7.1）：先頭の 2 つを (x, y) と見て、x 軸の正の向きから反時計回り。
+// 原点は先頭。割り算も小数も使わないので誤差が無い。積は i128 で比べる。
+template <class T>
+struct kp_arg_less {
+    static int half(i64 x, i64 y) {
+        if (y != 0) {
+            return y > 0 ? 1 : 2;
+        }
+        return x == 0 ? 0 : (x > 0 ? 1 : 2);
+    }
+    bool operator()(const T& a, const T& b) const {
+        const i64 ax = std::get<0>(a);
+        const i64 ay = std::get<1>(a);
+        const i64 bx = std::get<0>(b);
+        const i64 by = std::get<1>(b);
+        const int ha = half(ax, ay);
+        const int hb = half(bx, by);
+        if (ha != hb) {
+            return ha < hb;
+        }
+        return (i128)ax * by > (i128)ay * bx;
+    }
+};

@@ -21,6 +21,8 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
             "dedup",
             "sort_by_key",
             "sorted_by_key",
+            "sort_by_arg",
+            "sorted_by_arg",
             "map",
         ],
         Ty::Coll(CollTy::Deque, _) => &["push_front", "push_back", "pop_front", "pop_back"],

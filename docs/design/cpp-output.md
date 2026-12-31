@@ -776,6 +776,7 @@ testcases(n) { … }     →   const i64 kp_T1 = n;   // n は 1 回だけ評価
 | `sum(a)` | `kp_sum_coll<C>(a)`（配列・`deque`・`set`・`multiset`・`ordset`・`hashset`。整数はデバッグ用でオーバーフローを検査）、`range` は `kp_range_sum(r)` |
 | `sorted(a)`・`a.sort()`・`a.rev()`・`a.dedup()` | `kp_sorted<C, L>(a)`（`C` は `std::vector<T>` か `std::string`）・`std::sort(a.begin(), a.end(), L{})`・`std::reverse(…)`・`a.erase(std::unique(a.begin(), a.end(), E{}), a.end())`。`L`・`E` は標準で足りれば `std::less<T>`・`std::equal_to<T>`、生成物なら `kp_less_<型>`・`kp_eq_<型>`。`str` と `[char]` の並べ替えの `L` は `kp_less_char`（`char` の `<` は符号付きのため。4.2） |
 | `a.sort_by_key(f)`・`a.map(f)` | 7.1 |
+| `a.sort_by_arg()`・`a.sorted_by_arg()` | `std::stable_sort(a.begin(), a.end(), kp_arg_less<T>{})`・`kp_stable_sorted<C, kp_arg_less<T>>(a)`。`kp_arg_less` は、原点・[0, π)・[π, 2π) の 3 つに分けてから、外積の符号を `i128` の積の大小で比べる（両モード同じ） |
 | `all(a)`・`any(a)` | `kp_all_vec_bool(a)`・`kp_any_vec_bool(a)` |
 | `prefix(a)`・`compress(a)`・`rle(a)` | `kp_prefix<T>(a)`・`kp_compress<T, L>(a)`・`kp_rle<T, E>(a)`（`L`・`E` は 4.3 の比較と等しさ。標準で足りれば `std::less<T>`・`std::equal_to<T>`）。`[bool]` の `rle` は `kp_rle_vec_bool(a)` で `std::vector<std::pair<bool, i64>>` を作る |
 | `lower_bound(a, x)`・`upper_bound(a, x)` | `(i64)(std::lower_bound(a.begin(), a.end(), x, L{}) - a.begin())` を持つ `kp_lower_bound<T, L>(a, x)`（`L` は 4.3 の比較）。`[bool]` は `x` を `(char)` にして渡す |

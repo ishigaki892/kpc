@@ -1754,12 +1754,21 @@ impl Infer<'_> {
                         self.elem_out(t, out, span);
                         Done(false)
                     }
-                    (CollTy::Vec, "sort" | "rev" | "dedup") => {
+                    (CollTy::Vec, "sort" | "sort_by_arg" | "rev" | "dedup") => {
                         if !self.method_arity(name, n, 0, 0, span) {
                             return Bad;
                         }
                         self.set_out(out, Shape::Unit, span);
                         Done(true)
+                    }
+                    // 要素の型（先頭の 2 つが int のタプル）は、型が決まった後に意味検査で確かめる
+                    (CollTy::Vec, "sorted_by_arg") => {
+                        if !self.method_arity(name, n, 0, 0, span) {
+                            return Bad;
+                        }
+                        let v = self.vec_of(t);
+                        self.unify(out, v, span);
+                        Done(false)
                     }
                     (CollTy::Vec, "sort_by_key" | "sorted_by_key") => {
                         if !self.method_arity(name, n, 1, 1, span) {

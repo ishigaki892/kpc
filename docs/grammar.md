@@ -361,7 +361,7 @@ print(o == some(4), none < some(-100))          // → true true
 
 | 型 | 作り方 | 主な操作 |
 | --- | --- | --- |
-| `[T]` | `[1, 2]`、`[0; n]` | `push` `pop` `insert(i, x)` `remove_at(i)` `extend` `sort` `sort_by_key` `sorted_by_key` `rev` `dedup` `map` `count` `index` |
+| `[T]` | `[1, 2]`、`[0; n]` | `push` `pop` `insert(i, x)` `remove_at(i)` `extend` `sort` `sort_by_key` `sorted_by_key` `sort_by_arg` `sorted_by_arg` `rev` `dedup` `map` `count` `index` |
 | `deque<T>` | `deque[1, 2]` | `push_front` `push_back` `pop_front` `pop_back` |
 | `set<T>` | `set[3, 1]` | `insert` `remove` `min` `max` `ge` `gt` `le` `lt` |
 | `multiset<T>` | `multiset[1, 1]` | `insert` `remove_one` `remove_all` `count`、探索は `set` と同じ |
@@ -496,7 +496,7 @@ print(sqrt(2))                 // → 1.414
 | そのほかの ACL | `convolution` `scc_graph(n)` `max_flow(n)` `mcf_graph(n)` `two_sat(n)` |
 
 - `max(a, b)`・`min(a, b)`・`abs_diff(a, b)` は `a.max(b)` のようにも書ける
-- その場で変えるものと新しい値を返すものがある：`a.sort()` と `sorted(a)`、`a.sort_by_key(f)` と `a.sorted_by_key(f)`、`a.rev()` と `reversed(a)`
+- その場で変えるものと新しい値を返すものがある：`a.sort()` と `sorted(a)`、`a.sort_by_key(f)` と `a.sorted_by_key(f)`、`a.sort_by_arg()` と `a.sorted_by_arg()`、`a.rev()` と `reversed(a)`
 
 配列 `a` をまとめて扱うものは、次の形で書ける（× の形は無い）。
 
@@ -505,6 +505,8 @@ print(sqrt(2))                 // → 1.414
 | × | `a.map(f)` | 各要素に `f` を当てた配列 |
 | × | `a.sort_by_key(f)` | 無し（その場で並べ替える。同じキーなら元の順） |
 | × | `a.sorted_by_key(f)` | 並べ替えた新しい配列（同じキーなら元の順） |
+| × | `a.sort_by_arg()` | 無し（その場で偏角の順に並べ替える。`a` は `[(x, y)]` か `[(x, y, …)]`。x 軸の正の向きから反時計回りで、原点は先頭。誤差は無い） |
+| × | `a.sorted_by_arg()` | 偏角の順に並べ替えた新しい配列 |
 | `sorted(a)` | `a.sorted()` | 並べ替えた新しい配列 |
 | `reversed(a)` | `a.reversed()` | 逆順の新しい配列 |
 | `fold(a, init, f)` | `a.fold(init, f)` | `f(f(init, a[0]), a[1])` …… の値 |

@@ -422,6 +422,18 @@ fn array_functions() {
     );
 }
 
+/// 偏角で並べる要素は `(int, int, …)`（S0021）。
+#[test]
+fn sort_by_arg_elements() {
+    ok("a = [(1, 2)]\na.sort_by_arg()\nb: [(int, int)] = a.sorted_by_arg()\nprint(b)");
+    ok("a = [(1, 2, \"x\")]\na.sort_by_arg()\nprint(a[0].2)");
+    ok("a = []\na.push((1, 2))\na.sort_by_arg()\nprint(a)");
+    err("a = [1, 2]\na.sort_by_arg()", &["S0021@2:1"]);
+    err("a = [(1, 1.5)]\nprint(a.sorted_by_arg())", &["S0021@2:7"]);
+    err("fn f(a: [(int, int)]) { a.sort_by_arg() }", &["S0002@1:25"]);
+    err("a = [(1, 2)]\na.sort_by_arg(1)", &["T0007@2:1"]);
+}
+
 #[test]
 fn number_max_min_methods() {
     ok("x = 3\ny: int = x.max(5)\nz: float = x.min(1.5)\nw: i128 = i128(2).max(x)\nprint(y, z, w)");

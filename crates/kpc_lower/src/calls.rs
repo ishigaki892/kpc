@@ -816,7 +816,7 @@ impl Builder<'_> {
         let r = vs.remove(0);
         // 長さを変えるもの。集合への `insert` は、使っている途中の要素を動かさない
         if mutates
-            && !matches!(name, "sort" | "sort_by_key" | "rev")
+            && !matches!(name, "sort" | "sort_by_key" | "sort_by_arg" | "rev")
             && (name != "insert" || matches!(rt, Ty::Vec(_)))
         {
             self.touch(&r, &rt, self.pos(self.span(e.id)), &mut pre);
@@ -1080,6 +1080,28 @@ impl Builder<'_> {
                 self.use_rt(RuntimeId::Coll);
                 vs.insert(0, r);
                 value(pre, helper("kp_map_get_or", vec![c], vs, None))
+            }
+            (Ty::Vec(el), "sort_by_arg" | "sorted_by_arg") => {
+                self.use_rt(RuntimeId::Coll);
+                let less = format!("kp_arg_less<{}>", self.elem_storage(el).cpp());
+                if name == "sorted_by_arg" {
+                    self.use_rt(RuntimeId::Builtin);
+                    return value(
+                        pre,
+                        helper(
+                            "kp_stable_sorted",
+                            vec![c, CType::Named(less)],
+                            vec![r],
+                            None,
+                        ),
+                    );
+                }
+                let mut a = begin_end(&r);
+                a.push(CExpr::Init {
+                    ty: CType::Named(less),
+                    elems: vec![],
+                });
+                unit_stmt(pre, CExpr::call("std::stable_sort", a))
             }
             (Ty::Vec(el), "sort_by_key" | "sorted_by_key") => {
                 // クロージャを一時変数に置き、安定なソートにする（7.1、14 章の仮案 3）。

@@ -735,6 +735,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "dedup",
     "sort_by_key",
     "sorted_by_key",
+    "sort_by_arg",
+    "sorted_by_arg",
     "is_some",
     "is_none",
     "map",

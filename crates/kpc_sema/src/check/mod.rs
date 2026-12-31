@@ -41,6 +41,7 @@ pub mod codes {
     pub const FLOAT_RANGE: Code = Code::new(Stage::S, 18);
     pub const BAD_WATCH: Code = Code::new(Stage::S, 19);
     pub const BAD_FMT: Code = Code::new(Stage::S, 20);
+    pub const BAD_VECTOR: Code = Code::new(Stage::S, 21);
     pub const UNUSED_VALUE: Code = Code::new(Stage::S, 1001);
     pub const UNUSED_VAR: Code = Code::new(Stage::S, 1002);
 }
@@ -906,6 +907,29 @@ impl Checker<'_> {
         }
     }
 
+    /// 偏角で並べる要素は、先頭の 2 つがベクトルの (x, y) を表す `int` のタプルだけ（S0021）。
+    fn vector_elem(&mut self, what: &str, t: &Ty, at: Span) {
+        if t.is_error() {
+            return;
+        }
+        let ok = matches!(t, Ty::Tuple(ts) if ts.len() >= 2 && ts[..2].iter().all(|x| *x == Ty::Int || x.is_error()));
+        if ok {
+            return;
+        }
+        let d = Diagnostic::new(
+            codes::BAD_VECTOR,
+            at,
+            format!(
+                "`{what}` の要素は `(x, y)` で始まる `int` のタプルでなければならないが、`{}` である",
+                self.show(t)
+            ),
+        )
+        .help(
+            "`(x, y)` か `(x, y, 番号)` の配列にする。小数の座標なら `sort_by_key(|p| atan2(p.1, p.0))` と書く",
+        );
+        self.push(d);
+    }
+
     /// クロージャの式の戻り値の型。
     fn closure_ret(&self, f: &HirExpr) -> Option<Ty> {
         match self.ty(f.id) {
@@ -1043,6 +1067,9 @@ impl Checker<'_> {
                         }
                         "dedup" | "rle" | "count" | "index" => {
                             self.needs(name, &el, false, self.span(e.id))
+                        }
+                        "sort_by_arg" | "sorted_by_arg" => {
+                            self.vector_elem(name, &el, self.span(e.id))
                         }
                         _ => {}
                     }

@@ -635,7 +635,9 @@ fn method_cost(r: Recv, name: &str) -> &'static str {
     match (r, name) {
         (R::Vec, "push" | "pop")
         | (R::Deque, "push_front" | "push_back" | "pop_front" | "pop_back") => "O(1)（償却）",
-        (R::Vec, "sort" | "sort_by_key" | "sorted_by_key") => "O(n log n)",
+        (R::Vec, "sort" | "sort_by_key" | "sorted_by_key" | "sort_by_arg" | "sorted_by_arg") => {
+            "O(n log n)"
+        }
         (R::Num, "max" | "min" | "abs_diff") => "O(1)",
         (R::Num, "bit") => "O(1)",
         (R::Vec, "insert" | "remove_at" | "count" | "index") => "O(n)",
@@ -783,6 +785,14 @@ fn method_text(recv: Option<&Ty>, name: &str) -> Option<Doc> {
         (R::Vec | R::Other, "sorted_by_key") => d(
             "a.sorted_by_key(f: |x: T| -> K) -> [T]",
             "f の値の昇順に並べた新しい配列（安定）。a は変わらない",
+        ),
+        (R::Vec | R::Other, "sort_by_arg") => d(
+            "a.sort_by_arg()",
+            "偏角の昇順にその場で並べる（安定）。要素は `(x, y)` で始まる int のタプル。x 軸の正の向きから反時計回りで、原点は先頭。誤差は出ない",
+        ),
+        (R::Vec | R::Other, "sorted_by_arg") => d(
+            "a.sorted_by_arg() -> [T]",
+            "偏角の昇順に並べた新しい配列（安定）。並び方は `sort_by_arg` と同じ。a は変わらない",
         ),
         (R::Vec | R::Other, "sort_by_key") => d(
             "a.sort_by_key(f: |x: T| -> K)",

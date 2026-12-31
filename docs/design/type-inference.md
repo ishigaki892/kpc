@@ -761,6 +761,8 @@ main.kp:4:8: エラー[T0026]: make の戻り値の要素の型 int を、呼び
 |  | `count(x)` | `x ≤ T` → `Int` |
 |  | `sort_by_key(f)` 【書】 | `f` の仮引数 `≡ T` → `Unit` |
 |  | `sorted_by_key(f)` | `f` の仮引数 `≡ T` → `Vec(T)` |
+|  | `sort_by_arg()` 【書】 | → `Unit`。`T` が `(int, int, …)` かは意味検査で見る（S0021） |
+|  | `sorted_by_arg()` | → `Vec(T)`。同上 |
 |  | `map(f)` | `f` の仮引数 `≡ T` → `Vec(f の戻り値)` |
 | `Deque(T)` | `push_front(x)` / `push_back(x)` 【書】 | `x ⊑ T` → `Unit` |
 |  | `pop_front()` / `pop_back()` 【書】 | → `T` |
